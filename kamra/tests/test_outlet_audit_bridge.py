@@ -464,7 +464,7 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		self.assertEqual(receipt["posted_by"], "Administrator")
 		self.assertEqual(
 			daily["by_cashier_tender"],
-			[{"posted_by": "cashier@example.org", "mode": "Cash", "home_amount": 75}],
+			[{"posted_by": "cashier@example.org", "posted_by_id": "cashier@example.org", "mode": "Cash", "home_amount": 75}],
 		)
 
 	def test_opening_float_attribution(self):

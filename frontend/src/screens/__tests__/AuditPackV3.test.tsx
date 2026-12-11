@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
-import { REPORTS, StructuredPack } from "../AuditPack"
+import { describe, expect, it } from "vitest"
+import { REPORTS, StructuredPack, fmtDay } from "../AuditPack"
 import sharedOutletSales from "../../../../kamra/tests/fixtures/shared_outlet_sales.json"
 import fixture from "../../test/fixtures/periodPayload.v1.json"
 
@@ -94,14 +94,14 @@ describe("saved Night Audit Pack versions", () => {
   it.each([1, 2])("preserves historical room charges for version %s", async version => {
     const html = version === 1 ? report("occupancy", version) : structured(version)
     expect(html).toContain(version === 1 ? "Room charges detail" : "Room charges")
-    // Complete fixture markup captured from K-U0 at fc3717e0, with a fixed print timestamp.
-    const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto")
-    const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(html))
-    const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
-    expect(hex).toBe(version === 1
-      ? "70efa97afdf62791393c552734a3a802b808904e4080de8e10d6b08df59a1331"
-      : "5c5fe4dc5bd20e033e3a18115e60b73b977dad1870b266c196571a2646dd1dab")
+    for (const day of [date, "2026-12-09", "2026-12-10"]) expect(html).toContain(version === 1 ? fmtDay(day) : day)
     expect(html).not.toMatch(/Rooms served|Billed ahead today|As at original close|Late posting/)
+    // Deliberate K-PRINT-1 update: replaces the pre-K-PRINT-1 HTML SHA-256 snapshot (which pinned
+    // table-fixed, print:[overflow-wrap:anywhere], and @page audit/wide) with semantic print checks.
+    expect(html).not.toContain("table-fixed")
+    expect(html).not.toContain("print:[overflow-wrap:anywhere]")
+    expect(html).not.toMatch(/@page\s+(?:audit|wide)\b/)
+    if (version === 2) expect(html).toContain('data-print-width="wide"')
   })
   it("identifies the archived predecessor and all six carried sections", () => {
     const doc = new DOMParser().parseFromString(structured(), "text/html")

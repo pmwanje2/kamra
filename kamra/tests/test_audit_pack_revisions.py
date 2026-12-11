@@ -99,9 +99,9 @@ class TestPackRevisions(AuditTestCase):
 		for offset in (0, 1, 2):
 			self.charge(folio, "Room", TODAY, d(offset), 100, "1000")
 		pack = self.build()
-		self.assertEqual([(r["room"], str(r["stay_date"])) for r in pack["room_charges"]], [(room, TODAY)])
+		self.assertEqual([(r["room"], r["room_id"], str(r["stay_date"])) for r in pack["room_charges"]], [("106", room, TODAY)])
 		ahead = pack["billed_ahead_room_charges"]
-		self.assertEqual([(r["room"], str(r["stay_date"])) for r in ahead], [(room, d(1)), (room, d(2))])
+		self.assertEqual([(r["room"], r["room_id"], str(r["stay_date"])) for r in ahead], [("106", room, d(1)), ("106", room, d(2))])
 		self.assertEqual(sum(r["total"] for r in pack["room_charges"] + ahead), 300)
 
 	def test_prebilled_and_voided_service_nights(self):
