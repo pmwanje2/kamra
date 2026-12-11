@@ -96,10 +96,16 @@ describe("saved Night Audit Pack versions", () => {
     expect(html).toContain(version === 1 ? "Room charges detail" : "Room charges")
     for (const day of [date, "2026-12-09", "2026-12-10"]) expect(html).toContain(version === 1 ? fmtDay(day) : day)
     expect(html).not.toMatch(/Rooms served|Billed ahead today|As at original close|Late posting/)
+    if (version === 1) expect(html).toContain("Rooms sold / available")
+    // K-FIGURES-1 (§7.6): Occupancy stat label deliberately updated from "Rooms sold" to
+    // "Rooms sold / available" (with available_rooms ?? total_rooms fallback for old packs).
+    // Normalising that single label keeps the full historical markup SHA-256 pin byte-identical
+    // against K-PRINT-1 / K-U0 so any unintended markup change still fails immediately.
+    const pinnedHtml = version === 1 ? html.replace(">Rooms sold / available<", ">Rooms sold<") : html
     // Structural SHA-256 pin verified byte-identical to pre-K-PRINT-1 base e42d66003 once only
     // print-layout attributes (data-kind, data-dense, data-print-width, class, style) and the
     // @page <style> block are stripped, preserving full DOM, column, room, date & amount pinning.
-    const stripped = html
+    const stripped = pinnedHtml
       .replace(/\s+(?:data-kind|data-dense|data-print-width|class|style)="[^"]*"/g, "")
       .replace(/<style>[\s\S]*?<\/style>/g, "<style/>")
     const { webcrypto } = await vi.importActual<{ webcrypto: Crypto }>("node:crypto")
@@ -110,7 +116,7 @@ describe("saved Night Audit Pack versions", () => {
       : "d577cc4e1e746674430d7e1af71350fdc9f9af42d2b24c39f694ae35f2d0bb06")
     // Full head-markup SHA-256 pin (Opus R2 P3-A) keeps all remaining classes (text-end,
     // tabular-nums, etc.) and inline --table-min styles pinned against regressions.
-    const fullDigest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(html))
+    const fullDigest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(pinnedHtml))
     const fullHex = Array.from(new Uint8Array(fullDigest), byte => byte.toString(16).padStart(2, "0")).join("")
     expect(fullHex).toBe(version === 1
       ? "cdb44253828ba5714e07a7bd72d0924e199d3247a1070ede6d38e6b155f5188e"

@@ -88,7 +88,9 @@ class TestRevenueBasis(AuditTestCase):
 			                                  amount=amount, reference=reference))
 			row.db_insert()
 			ledger.record_payment_ledger(doc, row.as_dict(), opening_deposit=True)
-		for day, revenue, tax, movement, lhs in [(D1, 0, 2, 134, 181), (D2, 130, 4, -134, 0)]:
+		# K-FIGURES-1 (§7.3 #3): department tax is earned (aligned with earned revenue), so
+		# the billed-ahead room tax (2) defers from D1 (movement 136, tax 0) to D2 (movement -136, tax 6).
+		for day, revenue, tax, movement, lhs in [(D1, 0, 0, 136, 181), (D2, 130, 6, -136, 0)]:
 			period = audit_report._period(PROP_A, "Day", day, day, 1)
 			proof = period["departmental_reconciliation"]
 			self.assertEqual((period["total_revenue"], period["tax"]), (revenue, tax))

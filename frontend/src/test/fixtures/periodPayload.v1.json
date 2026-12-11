@@ -125,5 +125,10 @@
     "transfers": []
   },
   "projected": null,
+  "revenue_basis": {
+    "mode": "standalone",
+    "label": "as_posted",
+    "vat_rate": null
+  },
   "warnings": []
 }
