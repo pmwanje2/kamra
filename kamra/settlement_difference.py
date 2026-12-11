@@ -162,6 +162,15 @@ def _parse_nonneg_decimal(raw, *, max_value: Decimal | None = None) -> Decimal |
 	return val
 
 
+def _parse_positive_decimal(raw) -> Decimal | None:
+	val = _parse_nonneg_decimal(raw)
+	return val if val is not None and val > 0 else None
+
+
+def _is_unset_tier_config(raw) -> bool:
+	return not isinstance(raw, bool) and raw in (None, "", 0)
+
+
 def _canonical_tier_key(label: str) -> str:
 	norm = label.strip().casefold()
 	return "kamra agent" if norm == "ai assistant" else norm
@@ -275,13 +284,15 @@ def parse_tolerance_tiers(raw, *, strict: bool = False) -> dict[str, dict] | Non
 	raises ``ValueError`` when ``strict=True`` and returns ``None`` otherwise
 	so callers fail closed to 0.
 	"""
-	if raw is None or raw == "" or raw == 0:
-		return {}
-
 	def _fail(reason: str):
 		if strict:
 			raise ValueError(reason)
 		return None
+
+	if isinstance(raw, bool):
+		return _fail("boolean is not a valid tolerance tier")
+	if raw is None or raw == "" or raw == 0:
+		return {}
 
 	if isinstance(raw, dict):
 		out: dict[str, dict] = {}
@@ -319,7 +330,7 @@ def parse_tolerance_tiers(raw, *, strict: bool = False) -> dict[str, dict] | Non
 		stripped = line.strip()
 		if not stripped or stripped.startswith("#"):
 			continue
-		name, sep, body = stripped.partition(":")
+		name, sep, body = stripped.rpartition(":")
 		label = name.strip()
 		if not sep or not label or not body.strip():
 			return _fail(f"invalid line: {stripped}")
@@ -383,7 +394,7 @@ def evaluate_payment_tolerance(
 
 	role_limit: Decimal | None = None
 	parsed_roles: dict[str, dict] | None = {}
-	if role_limits not in (None, "", 0):
+	if not _is_unset_tier_config(role_limits):
 		parsed_roles = parse_tolerance_tiers(role_limits, strict=False)
 		if parsed_roles is None:
 			role_limit = Decimal(0)
@@ -397,7 +408,7 @@ def evaluate_payment_tolerance(
 				role_limit = max((_eval_tier_limit(t, direction, pay) for t in matched), default=Decimal(0))
 
 	customer_limit: Decimal | None = None
-	if customer_limits not in (None, "", 0):
+	if not _is_unset_tier_config(customer_limits):
 		parsed_cust = parse_tolerance_tiers(customer_limits, strict=False)
 		if parsed_cust is None:
 			customer_limit = Decimal(0)
@@ -465,6 +476,22 @@ def decompose_residual(
 		fx_h = Decimal(0)
 		p_h = h_res
 	else:
+		tender_quotes: list[Decimal | None] = []
+		for tender in tenders:
+			t_cur = _row_get(tender, "currency") or home_currency_code
+			if t_cur == home_currency_code:
+				tender_quotes.append(None)
+			else:
+				q_raw = _row_get(tender, "quoted_rate")
+				if q_raw is None:
+					q_raw = _row_get(tender, "quoted_exchange_rate")
+				q_i = _parse_positive_decimal(q_raw)
+				if q_i is None:
+					raise ValueError(
+						f"Invalid quoted_rate for foreign tender ({t_cur}): {q_raw!r}. Must be finite and > 0."
+					)
+				tender_quotes.append(q_i)
+
 		same_fx_currency = bool(
 			foreign_currency
 			and foreign_currency != home_currency_code
@@ -480,10 +507,10 @@ def decompose_residual(
 				),
 				Decimal(0),
 			)
-			if tendered > 0:
+			if tendered != 0:
 				charges_x = round_rate_amount(_money(foreign_charges_exact), 0, currency=foreign_currency)
 				paid_x = round_rate_amount(tendered, 0, currency=foreign_currency)
-				exact_fx_match = charges_x == paid_x
+				exact_fx_match = charges_x != 0 and charges_x == paid_x
 
 		if exact_fx_match:
 			# Guest tendered the exact foreign bill (within currency X minor unit);
@@ -492,16 +519,12 @@ def decompose_residual(
 			fx_h = h_res
 		else:
 			covered_h = Decimal(0)
-			for tender in tenders:
+			for tender, q_i in zip(tenders, tender_quotes, strict=True):
 				t_cur = _row_get(tender, "currency") or home_currency_code
 				t_amt = _money(_row_get(tender, "amount"))
 				if t_cur == home_currency_code:
 					covered_h += t_amt
 				else:
-					q_raw = _row_get(tender, "quoted_rate")
-					if q_raw is None:
-						q_raw = _row_get(tender, "quoted_exchange_rate")
-					q_i = _money(q_raw)
 					fx_signed = abs(_money(_row_get(tender, "fx_amount"))).copy_sign(t_amt)
 					covered_h += round_rate_amount(fx_signed * q_i, 0, currency=home_currency_code)
 			fx_h = round_rate_amount(covered_h - receipts_h, 0, currency=home_currency_code)
@@ -563,6 +586,8 @@ def _foreign_analysis(doc, charges, payments, home):
 		foreign += _money(row.total) / rate
 		rates.add(rate)
 
+	weighted_quote_rate: Decimal | None = None
+	explicit_quotes: list[Decimal] | None = None
 	if not all_charges_match_contract:
 		# Allow home-currency billed folios ONLY when no charge has conflicting contract FX
 		# and every foreign payment carries an explicit positive finite quoted_exchange_rate.
@@ -571,8 +596,8 @@ def _foreign_analysis(doc, charges, payments, home):
 		explicit_quotes = []
 		for p in payments:
 			q_raw = _row_get(p, "quoted_exchange_rate")
-			q_val = _parse_nonneg_decimal(q_raw)
-			if q_val is None or q_val <= 0:
+			q_val = _parse_positive_decimal(q_raw)
+			if q_val is None:
 				return {}, None
 			explicit_quotes.append(q_val)
 		rates = set(explicit_quotes)
@@ -580,10 +605,18 @@ def _foreign_analysis(doc, charges, payments, home):
 		if len(rates) == 1:
 			foreign = charges_h / next(iter(rates))
 		else:
-			total_fx_p = sum((abs(_money(p.fx_amount)) for p in payments), Decimal(0))
-			if total_fx_p <= 0:
+			signed_fx = [abs(_money(p.fx_amount)).copy_sign(_money(p.amount)) for p in payments]
+			net_fx_p = sum(signed_fx, Decimal(0))
+			if net_fx_p == 0:
 				return {}, None
-			avg_q = sum((abs(_money(p.fx_amount)) * q for p, q in zip(payments, explicit_quotes, strict=True)), Decimal(0)) / total_fx_p
+			weighted_home_q = sum(
+				(fx_s * q for fx_s, q in zip(signed_fx, explicit_quotes, strict=True)),
+				Decimal(0),
+			)
+			avg_q = weighted_home_q / net_fx_p
+			if not avg_q.is_finite() or avg_q <= 0:
+				return {}, None
+			weighted_quote_rate = avg_q
 			foreign = charges_h / avg_q
 
 	tendered = sum(abs(_money(p.fx_amount)).copy_sign(_money(p.amount)) for p in payments)
@@ -611,9 +644,29 @@ def _foreign_analysis(doc, charges, payments, home):
 	elif single_posting_rate is not None:
 		quote_rate_dec = single_posting_rate
 		posting_rate = float(single_posting_rate)
+	elif weighted_quote_rate is not None:
+		quote_rate_dec = weighted_quote_rate
+		posting_rate = float(weighted_quote_rate)
 	elif foreign:
 		quote_rate_dec = sum(_money(c.total) for c in charges) / foreign
 		posting_rate = float(quote_rate_dec)
+
+	if explicit_quotes is not None:
+		payment_quote_rates = explicit_quotes
+	else:
+		payment_quote_rates = []
+		for p in payments:
+			q_raw = _row_get(p, "quoted_exchange_rate")
+			if q_raw in (None, ""):
+				if quote_rate_dec is None or not quote_rate_dec.is_finite() or quote_rate_dec <= 0:
+					return {}, None
+				payment_quote_rates.append(quote_rate_dec)
+			else:
+				q_val = _parse_positive_decimal(q_raw)
+				if q_val is None:
+					return {}, None
+				payment_quote_rates.append(q_val)
+
 	if len(stated_payment_rates) == len(payments) and len(payment_rates_9dp) == 1:
 		payment_rate = float(next(iter(payment_rates_9dp)))
 	else:
@@ -629,11 +682,12 @@ def _foreign_analysis(doc, charges, payments, home):
 	fx_meta = {
 		"single_posting_rate": single_posting_rate,
 		"single_rate_match": single_rate_match,
-		"fx_equal": bool(tendered > 0 and charges_x == paid_x),
+		"fx_equal": bool(tendered != 0 and charges_x != 0 and charges_x == paid_x),
 		"currency": currency,
 		"n_lines": len(charges),
 		"foreign_exact": foreign,
 		"quote_rate": quote_rate_dec,
+		"payment_quote_rates": payment_quote_rates,
 	}
 	return foreign_dict, fx_meta
 
@@ -694,7 +748,7 @@ def _payment_tolerance(doc, direction: str, *, user: str | None = None) -> dict:
 	role_limits = get_setting(prop, "settlement_difference_limits_by_role")
 	customer_limits = get_setting(prop, "settlement_difference_customer_limits")
 	user_roles = frappe.get_roles(user) if user else frappe.get_roles()
-	customer_keys = _customer_keys(doc) if customer_limits not in (None, "", 0) else ()
+	customer_keys = _customer_keys(doc) if not _is_unset_tier_config(customer_limits) else ()
 	return evaluate_payment_tolerance(
 		_money(doc.payments_total),
 		direction,
@@ -848,10 +902,7 @@ def preview(doc, *, for_update=False, include_cleared=False, user=None):
 
 	if is_fx_present and fx_meta:
 		tenders = []
-		for p in payments:
-			p_q = _row_get(p, "quoted_exchange_rate")
-			if p_q is None:
-				p_q = fx_meta["quote_rate"]
+		for p, p_q in zip(payments, fx_meta["payment_quote_rates"], strict=True):
 			tenders.append({
 				"currency": p.currency or home,
 				"amount": p.amount,

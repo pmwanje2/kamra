@@ -1160,6 +1160,8 @@ def _validate(spec: S, val):
 					_(spec.label)
 				)
 			)
+		if isinstance(val, dict):
+			return json.dumps(val, allow_nan=False, default=str)
 		return str(val or "").strip()
 	if spec.key == "restriction_override_roles":
 		roles = []
