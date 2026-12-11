@@ -8403,12 +8403,21 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	# what the walk-in counter did itself, recorded under this operator
 	from kamra.checkin import record_step
 	res_doc = frappe.get_doc("Reservation", reservation)
-	if id_fields:
+	reg_id_fields = {k: v for k, v in id_fields.items() if k in ("id_type", "id_number")}
+	if reg_id_fields:
 		from kamra.public_api import precheckin_registration
 		reg = precheckin_registration(res_doc)
-		merged_reg = {**reg, **id_fields}
-		frappe.db.set_value("Reservation", res_doc.name, "precheckin_registration", frappe.as_json(merged_reg))
-		res_doc.precheckin_registration = frappe.as_json(merged_reg)
+		merged_reg = {**reg, **reg_id_fields}
+		if merged_reg != reg:
+			payload = frappe.as_json(merged_reg)
+			frappe.db.set_value(
+				"Reservation",
+				res_doc.name,
+				"precheckin_registration",
+				payload,
+				update_modified=False,
+			)
+			res_doc.precheckin_registration = payload
 	record_step(res_doc, "billing_check", "done", note="Walk-in",
 	            payer="Company" if company else "Guest")
 	if id_fields.get("id_number"):
@@ -13068,20 +13077,29 @@ def _sellable_room_types(property: str, room_type_names: list[str]) -> set[str]:
 	return {rt for rt in room_type_names if rt in with_rooms or has_active_sius(property, rt)}
 
 
-def _is_non_sleeping_room_type(rt: dict) -> bool:
-	"""True for conference/meeting/function-space room types until OD-9 adds inventory_class."""
-	import re
-
-	haystack = f"{rt.get('room_type_name') or ''} {rt.get('room_type_code') or ''}".strip()
-	if not haystack:
+def _plan_uses_tariff_list(plan_name: str | None, plans: list[dict]) -> bool:
+	"""True when `plan_name` (or an ancestor via base_rate_plan) carries a governed tariff price list."""
+	if not plan_name:
 		return False
-	return bool(
-		re.search(
-			r"\b(conference|meeting|boardroom|banquet|ballroom|event\s+hall|function\s+(?:room|hall|space)|venue|auditorium)\b",
-			haystack,
-			re.IGNORECASE,
-		)
-	)
+	by_name = {p.get("name"): p for p in plans if p.get("name")}
+	seen: set[str] = set()
+	current = plan_name
+	while current and current not in seen and len(seen) < 8:
+		seen.add(current)
+		row = by_name.get(current)
+		if row is None and hasattr(frappe, "db") and hasattr(frappe.db, "get_value"):
+			row = frappe.db.get_value(
+				"Rate Plan",
+				current,
+				["name", "custom_tariff_price_list", "base_rate_plan"],
+				as_dict=True,
+			) or {}
+		if not row:
+			return False
+		if row.get("custom_tariff_price_list"):
+			return True
+		current = row.get("base_rate_plan")
+	return False
 
 
 def _default_booking_room_type(
@@ -13089,65 +13107,69 @@ def _default_booking_room_type(
 	sellable_types: list[dict],
 	default_plan: str | None,
 	plans: list[dict],
-	business_date: str | None,
+	pricing_date: str | None,
 ) -> str | None:
-	"""Select the booking dialog's default sleeping room type (P2-01).
+	"""Select the booking dialog's default room type (P2-01 / P2-2 / P3-7).
 
-	Prefers sleeping room types (excluding conference/function spaces when
-	sleeping types exist, preferring types with a configured `bed_type`), and
-	when the default plan uses governed tariffs, picks the cheapest sleeping
-	type priced on that default plan before falling back to cheapest `base_price`.
+	Until OD-9 adds Room Type.inventory_class, picks purely from the default
+	plan's priced room types (cheapest priced type on the default plan),
+	falling back to `sellable_types[0]` (cheapest base_price per #549) when
+	the default plan has no governed tariffs or none are priced. Zero hardcoded
+	room-type name regexes or bed_type priority jumps.
 	"""
 	if not sellable_types:
 		return None
-	sleeping = [rt for rt in sellable_types if not _is_non_sleeping_room_type(rt)]
-	candidates = sleeping or list(sellable_types)
-	with_beds = [rt for rt in candidates if (rt.get("bed_type") or "").strip()]
-	if with_beds:
-		candidates = with_beds
+	if len(sellable_types) == 1:
+		return sellable_types[0]["name"]
 
-	if default_plan and business_date:
-		plan_row = next((p for p in plans if p.get("name") == default_plan), None)
-		if plan_row and (plan_row.get("custom_tariff_price_list") or plan_row.get("base_rate_plan")):
-			try:
-				from kamra.pricing import ContractRateRefused, contract_list_nightly
-			except Exception:
-				contract_list_nightly = None
-				ContractRateRefused = Exception
-			if contract_list_nightly is not None:
-				directory: dict = {}
-				priced: list[tuple[float, float, str, str]] = []
-				for rt in candidates:
-					adults = max(1, min(2, int(rt.get("adults_capacity") or 2)))
-					try:
-						res = contract_list_nightly(
-							property, rt["name"], default_plan, business_date, adults, directory=directory
-						)
-					except ContractRateRefused:
-						continue
-					except Exception:
-						priced = []
-						break
-					if res is not None:
-						_, nightly = res
-						priced.append(
-							(
-								float(nightly),
-								float(rt.get("base_price") or 0),
-								str(rt.get("room_type_name") or rt["name"]),
-								rt["name"],
-							)
-						)
-				if priced:
-					priced.sort(key=lambda item: (item[0], item[1], item[2]))
-					return priced[0][3]
+	if default_plan and pricing_date and _plan_uses_tariff_list(default_plan, plans):
+		try:
+			from kamra.pricing import ContractRateRefused, contract_list_nightly
+		except Exception:
+			contract_list_nightly = None
+			ContractRateRefused = Exception
+		if contract_list_nightly is not None:
+			directory: dict = {}
+			priced: list[tuple[float, float, str, str]] = []
+			before_msg = len(getattr(getattr(frappe, "local", None), "message_log", None) or [])
+			for rt in sellable_types:
+				adults = max(1, min(2, int(rt.get("adults_capacity") or 2)))
+				try:
+					res = contract_list_nightly(
+						property, rt["name"], default_plan, pricing_date, adults, directory=directory
+					)
+				except ContractRateRefused:
+					msg_log = getattr(getattr(frappe, "local", None), "message_log", None)
+					if isinstance(msg_log, list) and len(msg_log) > before_msg:
+						del msg_log[before_msg:]
+					continue
+				except Exception:
+					msg_log = getattr(getattr(frappe, "local", None), "message_log", None)
+					if isinstance(msg_log, list) and len(msg_log) > before_msg:
+						del msg_log[before_msg:]
+					priced = []
+					break
+				if res is None:
+					break
+				_, nightly = res
+				priced.append(
+					(
+						float(nightly),
+						float(rt.get("base_price") or 0),
+						str(rt.get("room_type_name") or rt["name"]),
+						rt["name"],
+					)
+				)
+			if priced:
+				priced.sort(key=lambda item: (item[0], item[1], item[2]))
+				return priced[0][3]
 
-	return candidates[0]["name"]
+	return sellable_types[0]["name"]
 
 
 @frappe.whitelist()
 @require_roles("Front Desk", "Kamra Agent")
-def booking_options(property: str):
+def booking_options(property: str, date: str | None = None):
 	"""Everything the booking form needs to render its dropdowns."""
 	from kamra.channel_manager import channel_commission_pcts
 	from kamra.rates import all_active_plans_use_tariffs, booking_default_plan, picker_currency
@@ -13166,8 +13188,6 @@ def booking_options(property: str):
 	rt_fields = ["name", "room_type_code", "room_type_name", "base_price",
 	             "adults_capacity", "children_capacity", "room_category",
 	             "max_extra_beds"]
-	if frappe.get_meta("Room Type").has_field("bed_type"):
-		rt_fields.append("bed_type")
 	all_room_types = frappe.get_all(
 		"Room Type", filters={"property": property, "disabled": 0},
 		fields=rt_fields,
@@ -13201,8 +13221,14 @@ def booking_options(property: str):
 	from kamra.fixed_rate import booking_options_for_rates
 	from kamra.reservation_state import DEFAULT_HOLD_MINUTES, MAX_HOLD_MINUTES
 	prop_policy = _booking_property_policy(property)
+	pricing_date = prop_policy.get("business_date")
+	if date:
+		try:
+			pricing_date = str(getdate(date))
+		except Exception:
+			pass
 	default_rt = _default_booking_room_type(
-		property, sellable_room_types, default, plans, prop_policy.get("business_date")
+		property, sellable_room_types, default, plans, pricing_date
 	)
 	return {
 		**booking_options_for_rates(property),
@@ -14241,17 +14267,44 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 	if isinstance(instructions, str):
 		instructions = frappe.parse_json(instructions)
 	if instructions:
+		from datetime import date as _date
 		from kamra.business_date import get_business_date
 		from kamra.traces import _compute_trace_status
-		trace_bd = get_business_date(property)
+
+		trace_bd = str(getdate(get_business_date(property)))
+		default_tdate = str(getdate(check_in_date))
+		if default_tdate < trace_bd:
+			default_tdate = trace_bd
 		for ins in instructions:
 			if ins.get("instruction"):
-				tdate = ins.get("trace_date") or check_in_date
+				raw_tdate = ins.get("trace_date")
+				if raw_tdate in (None, ""):
+					tdate = default_tdate
+				elif isinstance(raw_tdate, _date):
+					tdate = raw_tdate.strftime("%Y-%m-%d")
+				elif isinstance(raw_tdate, str):
+					cleaned = raw_tdate.strip()
+					if not cleaned:
+						tdate = default_tdate
+					elif len(cleaned) == 10 and cleaned[4] == "-" and cleaned[7] == "-":
+						try:
+							tdate = _date.fromisoformat(cleaned).isoformat()
+						except ValueError:
+							frappe.throw(_("Invalid trace date."), frappe.ValidationError)
+					else:
+						frappe.throw(_("Invalid trace date."), frappe.ValidationError)
+				else:
+					frappe.throw(_("Invalid trace date."), frappe.ValidationError)
+				if tdate < trace_bd:
+					tdate = trace_bd
+				tstatus = _compute_trace_status("Open", tdate, trace_bd)
+				activated_on = trace_bd if tstatus in ("Open", "Overdue") else None
 				doc.append("instructions", {
 					"department": ins.get("department") or "Front Desk",
 					"instruction": ins["instruction"],
 					"trace_date": tdate,
-					"trace_status": _compute_trace_status("Open", tdate, trace_bd),
+					"trace_status": tstatus,
+					"activated_on": activated_on,
 				})
 	# One-tap service flags become instructions for the right department, so
 	# a pickup or a valet request reaches the people who fulfil it.

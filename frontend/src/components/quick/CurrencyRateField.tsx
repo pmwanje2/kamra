@@ -255,7 +255,7 @@ export default function CurrencyRateField({
             }
           >
             <Pencil size={14} aria-hidden />
-            <span>{t("Set rate")}</span>
+            <span>{t("Set nightly rate")}</span>
           </button>
         </>
       ) : (

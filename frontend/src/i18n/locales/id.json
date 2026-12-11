@@ -1627,5 +1627,6 @@
   "Enter a valid email address.": "Masukkan alamat email yang valid.",
   "Leaving early: {n} night unused": "Check-out lebih awal: {n} malam tidak terpakai",
   "Leaving early: {n} nights unused": "Check-out lebih awal: {n} malam tidak terpakai",
-  "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Dipesan hingga {booked}. Pemendekan mengakhiri menginap pada {date} dan mengembalikan kamar untuk dijual; biaya check-out lebih awal ({fee}) berlaku untuk malam yang tidak terpakai."
+  "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Dipesan hingga {booked}. Pemendekan mengakhiri menginap pada {date} dan mengembalikan kamar untuk dijual; biaya check-out lebih awal ({fee}) berlaku untuk malam yang tidak terpakai.",
+  "Set nightly rate": "Atur tarif per malam"
 }

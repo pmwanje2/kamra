@@ -1627,5 +1627,6 @@
   "Enter a valid email address.": "Geben Sie eine gültige E-Mail-Adresse ein.",
   "Leaving early: {n} night unused": "Vorzeitige Abreise: {n} ungenutzte Nacht",
   "Leaving early: {n} nights unused": "Vorzeitige Abreise: {n} ungenutzte Nächte",
-  "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Gebucht bis {booked}. Die Verkürzung beendet den Aufenthalt am {date} und gibt das Zimmer wieder zum Verkauf frei; für ungenutzte Nächte fällt eine Gebühr für vorzeitige Abreise ({fee}) an."
+  "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "Gebucht bis {booked}. Die Verkürzung beendet den Aufenthalt am {date} und gibt das Zimmer wieder zum Verkauf frei; für ungenutzte Nächte fällt eine Gebühr für vorzeitige Abreise ({fee}) an.",
+  "Set nightly rate": "Übernachtungspreis festlegen"
 }

@@ -773,11 +773,11 @@ export function stayNights(checkIn: string, checkOut: string): number {
   const start = parseDate(checkIn)
   const end = parseDate(checkOut)
   if (!start || !end) return 1
-  return Math.round(
-    (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
-      Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) /
-      86_400_000,
-  )
+  const startUtc = new Date(0)
+  startUtc.setUTCFullYear(start.getFullYear(), start.getMonth(), start.getDate())
+  const endUtc = new Date(0)
+  endUtc.setUTCFullYear(end.getFullYear(), end.getMonth(), end.getDate())
+  return Math.round((endUtc.getTime() - startUtc.getTime()) / 86_400_000)
 }
 
 export function planSellsStay(
@@ -859,21 +859,14 @@ export function resolveOvernightPlan(
   return untyped ? untyped.name : ""
 }
 
-const NON_SLEEPING_ROOM_RE =
-  /\b(conference|meeting|boardroom|banquet|ballroom|event\s+hall|function\s+(?:room|hall|space)|venue|auditorium)\b/i
-
-export function defaultRoomType(options: Options | null | undefined): string {
+export function defaultRoomType(
+  options: { room_types?: { name: string }[]; default_room_type?: string | null } | null | undefined,
+): string {
   const types = options?.room_types ?? []
   if (!types.length) return ""
   const serverDefault = options?.default_room_type
   if (serverDefault && types.some((rt) => rt.name === serverDefault)) return serverDefault
-  const sleeping = types.filter(
-    (rt) => !NON_SLEEPING_ROOM_RE.test(`${rt.room_type_name ?? ""} ${rt.room_type_code ?? ""}`),
-  )
-  const pool = sleeping.length ? sleeping : types
-  const withBed = pool.filter((rt) => Boolean(rt.bed_type?.trim()))
-  const chosen = withBed.length ? withBed : pool
-  return chosen[0]?.name ?? types[0].name
+  return types[0].name
 }
 
 export function applyStayDates(
@@ -891,10 +884,12 @@ export function applyStayDates(
   if (
     "check_in_date" in patch &&
     !("check_out_date" in patch) &&
-    (nextCheckIn > prev.check_out_date || (prevNights > 0 && nextCheckIn >= prev.check_out_date))
+    nextCheckIn !== prev.check_in_date &&
+    nextCheckOut === prev.check_out_date
   ) {
-    const keepNights = prevNights > 0 ? prevNights : canSellDayUse(options) ? 0 : 1
-    const shifted = shiftDate(nextCheckIn, keepNights)
+    const preservedNights =
+      prevNights === 0 && canSellDayUse(options) ? 0 : Math.max(1, prevNights)
+    const shifted = shiftDate(nextCheckIn, preservedNights)
     if (shifted) {
       nextCheckOut = shifted
       effectivePatch = { ...patch, check_out_date: shifted }
@@ -984,7 +979,7 @@ export function validateStay(s: Stay, options: Options | null) {
   if (!s.guest_name.trim()) issues.push(["booking-guest", "Enter the guest name."])
   if (s.phone && !isPhoneComplete(s.phone, options?.property?.country))
     issues.push(["booking-phone", "Enter a valid guest phone."])
-  if (s.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.email.trim()))
+  if (s.mode !== "Walk-in" && s.rooms.length === 1 && s.email?.trim() && !s.email.includes("@"))
     issues.push(["booking-email", "Enter a valid email address."])
   if (s.mode === "Walk-in" && !s.rooms[0].room) issues.push(["", "Select a room."])
   const validDates = Boolean(parseDate(s.check_in_date) && parseDate(s.check_out_date))

@@ -90,7 +90,10 @@ export default function QuickReservationDialog({
   }, [])
   useEffect(() => {
     let live = true
-    call<Options>("kamra.api.booking_options", { property })
+    call<Options>("kamra.api.booking_options", {
+      property,
+      ...(initial.date ? { date: initial.date } : {}),
+    })
       .then((o) => {
         if (!live) return
         setOptions(o)
@@ -380,19 +383,27 @@ export default function QuickReservationDialog({
         </header>
         {partial ? (
           <>
-            <p role="alert">
-              {t("Group booking result")} {partial}
-            </p>
-            <button onClick={onClose}>{t("Close")}</button>
+            <div data-booking-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
+              <p role="alert">
+                {t("Group booking result")} {partial}
+              </p>
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line pt-2">
+              <button onClick={onClose}>{t("Close")}</button>
+            </footer>
           </>
         ) : deposit ? (
           <>
-            <DepositPanel
-              {...deposit}
-              guestPhone={s.phone}
-              onChanged={(d) => setDeposit({ ...deposit, deposit: d })}
-            />
-            <button onClick={onClose}>{t("Close")}</button>
+            <div data-booking-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
+              <DepositPanel
+                {...deposit}
+                guestPhone={s.phone}
+                onChanged={(d) => setDeposit({ ...deposit, deposit: d })}
+              />
+            </div>
+            <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line pt-2">
+              <button onClick={onClose}>{t("Close")}</button>
+            </footer>
           </>
         ) : (
           <>

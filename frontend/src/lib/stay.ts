@@ -4,17 +4,22 @@
  *  YYYY-MM-DD (toISOString would shift them a day east of UTC). */
 
 const pad = (n: number) => String(n).padStart(2, "0")
+const padYear = (n: number) => String(n).padStart(4, "0")
 
 export function isoDate(d: Date) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return `${padYear(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 /** A real calendar date, or null (2026-02-31 and "kamra-demo-palace" are not). */
 export function parseDate(s?: string | null): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s ?? "")
   if (!m) return null
-  const d = new Date(+m[1], +m[2] - 1, +m[3])
-  return d.getMonth() === +m[2] - 1 ? d : null
+  const year = +m[1]
+  const month = +m[2] - 1
+  const day = +m[3]
+  const d = new Date(2000, 0, 1)
+  d.setFullYear(year, month, day)
+  return d.getFullYear() === year && d.getMonth() === month && d.getDate() === day ? d : null
 }
 
 export function todayPlus(days: number) {

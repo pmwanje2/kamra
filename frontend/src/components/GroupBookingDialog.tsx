@@ -9,6 +9,7 @@ import {
   type BookingOptions,
   type QuoteDisplays,
 } from "../lib/api"
+import { defaultRoomType } from "../lib/quickReservation"
 import { serverError } from "../lib/resource"
 import { fmtMoney, moneyStep, roundMoney } from "../lib/money"
 import { useT } from "../lib/i18n"
@@ -127,7 +128,7 @@ export default function GroupBookingDialog(props: {
 }) {
   const { t } = useT()
   const today = ymd(new Date())
-  const [options, setOptions] = useState<BookingOptions | null>(null)
+  const [options, setOptions] = useState<(BookingOptions & { default_room_type?: string | null }) | null>(null)
   const [step, setStep] = useState(1)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -162,10 +163,10 @@ export default function GroupBookingDialog(props: {
   const [more, setMore] = useState(false)
 
   useEffect(() => {
-    call<BookingOptions>("kamra.api.booking_options", { property: getCurrentProperty() })
+    call<BookingOptions & { default_room_type?: string | null }>("kamra.api.booking_options", { property: getCurrentProperty() })
       .then((o) => {
         setOptions(o)
-        setBlocks([{ room_type: o.room_types[0]?.name ?? "", count: 1, rate: "", nightly: null }])
+        setBlocks([{ room_type: defaultRoomType(o), count: 1, rate: "", nightly: null }])
       })
       .catch((e) => setError(serverError(e)))
   }, [])
@@ -613,7 +614,7 @@ export default function GroupBookingDialog(props: {
               })}
               <div className="flex flex-wrap items-center gap-3">
                 <Button variant="outline" onClick={() =>
-                  setBlocks((bs) => [...bs, { room_type: options?.room_types[0]?.name ?? "", count: 1, rate: "", nightly: null }])}>
+                  setBlocks((bs) => [...bs, { room_type: defaultRoomType(options), count: 1, rate: "", nightly: null }])}>
                   <Plus className="size-4" />{t("Add room type")}
                 </Button>
                 <button type="button" className="text-sm font-medium text-accent-ink hover:underline" onClick={() => setMore((m) => !m)}>

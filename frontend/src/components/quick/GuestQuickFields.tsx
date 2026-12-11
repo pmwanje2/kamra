@@ -79,7 +79,14 @@ export default function GuestQuickFields({
             autoComplete="off"
             value={stay.guest_name}
             aria-invalid={invalid && !stay.guest_name.trim()}
-            onChange={(e) => change({ guest_name: e.target.value, guest: "", vip: false })}
+            onChange={(e) =>
+              change({
+                guest_name: e.target.value,
+                guest: "",
+                vip: false,
+                ...(stay.guest ? { email: "" } : {}),
+              })
+            }
           />
         </label>
         {hits.map((h) => (
