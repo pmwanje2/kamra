@@ -398,7 +398,7 @@ if _real_frappe is not None:
 				"is_active": 1,
 			}).insert(ignore_permissions=True).name
 			_real_frappe.db.set_value("Rate Plan", blank_rp, "rate_plan_name", "")
-			blank_user = ensure_user("blank.fullname@example.com", "Front Desk")
+			blank_user = ensure_user("blank.fullname@example.com", ["Front Desk"])
 			_real_frappe.db.set_value("User", blank_user, "full_name", "")
 
 			res_blank = make_reservation(

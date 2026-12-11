@@ -108,6 +108,13 @@ describe("saved Night Audit Pack versions", () => {
     expect(hex).toBe(version === 1
       ? "9e80d3871c406fa0845c5251d07f9b431556bfd55bc8b759812e4f5fb58b5076"
       : "d577cc4e1e746674430d7e1af71350fdc9f9af42d2b24c39f694ae35f2d0bb06")
+    // Full head-markup SHA-256 pin (Opus R2 P3-A) keeps all remaining classes (text-end,
+    // tabular-nums, etc.) and inline --table-min styles pinned against regressions.
+    const fullDigest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(html))
+    const fullHex = Array.from(new Uint8Array(fullDigest), byte => byte.toString(16).padStart(2, "0")).join("")
+    expect(fullHex).toBe(version === 1
+      ? "cdb44253828ba5714e07a7bd72d0924e199d3247a1070ede6d38e6b155f5188e"
+      : "609edf79f6ceebf64c495ce6384ac9b2622f95426ea0cc77f49a402322f7c532")
     expect(html).not.toContain("table-fixed")
     expect(html).not.toContain("print:[overflow-wrap:anywhere]")
     expect(html).not.toMatch(/@page\s+(?:audit|wide)\b/)
