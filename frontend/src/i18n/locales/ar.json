@@ -8179,5 +8179,20 @@
   "Unreconciled difference": "فرق غير مسوّى",
   "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "تشمل تحويلات المنافذ ضريبة القيمة المضافة المحتسبة في الفاتورة الضريبية للمنفذ، ويُبلَّغ عنها في الصناديق ومنافذ البيع.",
   "Revenue is shown including tax because the ERP tax basis could not be read.": "تُعرض الإيرادات شاملة الضريبة لتعذّر قراءة أساس الضريبة من نظام ERP.",
-  "Outlet transfers (VAT included per outlet tax invoice)": "تحويلات المنافذ (شاملة ضريبة القيمة المضافة وفق الفاتورة الضريبية للمنفذ)"
+  "Outlet transfers (VAT included per outlet tax invoice)": "تحويلات المنافذ (شاملة ضريبة القيمة المضافة وفق الفاتورة الضريبية للمنفذ)",
+  "Occupied now": "مشغولة الآن",
+  "Day-use rooms": "غرف الاستخدام النهاري",
+  "Day-use revenue": "إيرادات الاستخدام النهاري",
+  "Target to date": "المستهدف حتى تاريخه",
+  "Full-month target": "مستهدف الشهر كاملاً",
+  "Room status differs from in-house stays": "حالة الغرف لا تطابق الإقامات الحالية",
+  "Closed-bill credit notes": "إشعارات دائنة للفواتير المغلقة",
+  "Revenue total (net of VAT)": "إجمالي الإيرادات (بدون ضريبة القيمة المضافة)",
+  "Order total (as rung)": "إجمالي الطلب (كما سُجّل)",
+  "Outlet sales are reported from ERP POS": "تُعرض مبيعات المنافذ من نقاط بيع نظام ERP",
+  "Revenue kind": "نوع الإيراد",
+  "Net amount": "المبلغ الصافي",
+  "Source ref": "مرجع المصدر",
+  "Reversal of": "عكس لـ",
+  "Class": "الفئة"
 }

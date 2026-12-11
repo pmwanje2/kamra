@@ -2376,5 +2376,21 @@
   "Unreconciled difference": "Hindi tugmang diperensya",
   "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "Kasama sa mga transfer mula sa outlet ang VAT sa tax invoice ng outlet; iniuulat ang VAT na iyon sa POS at mga sangay.",
   "Revenue is shown including tax because the ERP tax basis could not be read.": "Ipinapakita ang kita nang may buwis dahil hindi mabasa ang batayan ng buwis mula sa ERP.",
-  "Outlet transfers (VAT included per outlet tax invoice)": "Mga transfer mula sa outlet (kasama ang VAT ayon sa tax invoice ng outlet)"
+  "Outlet transfers (VAT included per outlet tax invoice)": "Mga transfer mula sa outlet (kasama ang VAT ayon sa tax invoice ng outlet)",
+  "Occupied now": "Okupado ngayon",
+  "Day-use rooms": "Mga kuwartong paggamit sa araw",
+  "Day-use revenue": "Kita mula sa paggamit sa araw",
+  "Target to date": "Target hanggang ngayon",
+  "Full-month target": "Target para sa buong buwan",
+  "Room status differs from in-house stays": "Hindi tugma ang status ng kuwarto sa mga kasalukuyang nakatira",
+  "Closed-bill credit notes": "Mga credit note ng saradong bill",
+  "Revenue total (net of VAT)": "Kabuuang kita (net ng VAT)",
+  "Order total (as rung)": "Kabuuan ng order (ayon sa naitala)",
+  "Outlet sales are reported from ERP POS": "Iniuulat ang benta ng outlet mula sa ERP POS",
+  "Revenue kind": "Uri ng kita",
+  "Net amount": "Halagang net",
+  "Source ref": "Sanggunian ng pinagmulan",
+  "Reversal of": "Pagbaligtad ng",
+  "Class": "Klase",
+  "NC": "Walang bayad"
 }

@@ -107,6 +107,7 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 		by_category=by,
 		occupancy_rooms=sellable,
 		currency_places=places,
+		day_use_revenue=room.get("day_use_revenue", 0),
 	)
 	tree, bridge = audit_report._department_tree(
 		property,
@@ -132,6 +133,14 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 		projected = _projected_room_revenue(property, str(start), sellable)
 	warning = outlet_checks.outlet_warning("outlet_provider_failed") if snapshot.get("reason") else None
 	if details is not None:
+		day_use_excluded = (
+			(
+				float(room.get("day_use_revenue", 0) or 0)
+				- sum(by[c].get("day_use_revenue", 0) for c in rules.out_of.get("adr", ()) if c in by)
+			)
+			if room_statistics.ADR_EXCLUDES_DAY_USE_REVENUE
+			else 0
+		)
 		details.update(
 			by_category=by,
 			rooms_by_category=figures["rooms_by_category"],
@@ -141,7 +150,8 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 			paid_rooms=room["rooms_sold"]
 			- sum(by[c]["rooms"] for c in rules.out_of.get("adr", ()) if c in by),
 			adr_revenue=room["room_revenue"]
-			- sum(by[c]["revenue"] for c in rules.out_of.get("adr", ()) if c in by),
+			- sum(by[c]["revenue"] for c in rules.out_of.get("adr", ()) if c in by)
+			- day_use_excluded,
 			revpar_revenue=room["room_revenue"]
 			- sum(by[c]["revenue"] for c in rules.out_of.get("revpar", ()) if c in by),
 		)
@@ -163,6 +173,8 @@ def period(property, start, end, *, id="day", outlet_data=None, details=None):
 			"earned": room["room_revenue"],
 			"billed": room["billed_revenue"],
 			"deferral": room["deferral"],
+			"day_use_rooms": room.get("day_use_rooms", 0),
+			"day_use_revenue": room.get("day_use_revenue", 0),
 			**{k: figures[k] for k in ("occupancy_pct", "adr", "revpar")},
 		},
 		"departments": departments,

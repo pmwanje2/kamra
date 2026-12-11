@@ -8073,5 +8073,20 @@
   "Unreconciled difference": "Diferença não conciliada",
   "Outlet transfers include VAT charged on the outlet's tax invoice; that VAT is reported in POS & Outlets.": "As transferências de pontos de venda incluem o IVA cobrado na fatura fiscal do ponto de venda; esse IVA é reportado em PDV e pontos de venda.",
   "Revenue is shown including tax because the ERP tax basis could not be read.": "A receita é exibida com impostos porque não foi possível ler a base fiscal do ERP.",
-  "Outlet transfers (VAT included per outlet tax invoice)": "Transferências de pontos de venda (IVA incluído conforme fatura fiscal do ponto de venda)"
+  "Outlet transfers (VAT included per outlet tax invoice)": "Transferências de pontos de venda (IVA incluído conforme fatura fiscal do ponto de venda)",
+  "Occupied now": "Ocupados agora",
+  "Day-use rooms": "Quartos de uso diurno",
+  "Day-use revenue": "Receita de uso diurno",
+  "Target to date": "Meta até a data",
+  "Full-month target": "Meta do mês inteiro",
+  "Room status differs from in-house stays": "O status dos quartos difere das estadias em curso",
+  "Closed-bill credit notes": "Notas de crédito de faturas encerradas",
+  "Revenue total (net of VAT)": "Total da receita (líquido de IVA)",
+  "Order total (as rung)": "Total do pedido (conforme registrado)",
+  "Outlet sales are reported from ERP POS": "As vendas dos pontos de venda são reportadas pelo POS do ERP",
+  "Revenue kind": "Tipo de receita",
+  "Net amount": "Valor líquido",
+  "Source ref": "Ref. de origem",
+  "Reversal of": "Estorno de",
+  "Class": "Classe"
 }

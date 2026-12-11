@@ -104,27 +104,42 @@ def _period_inventory(property_name, start_date, end_date):
 		raise ValueError("start_date must be on or before end_date")
 	open_day = getdate(get_business_date(property_name))
 	rooms = frappe.db.sql("""
-		SELECT name, COALESCE(inventory_from_date, DATE(creation)), housekeeping_status
-		FROM `tabRoom` WHERE property=%s AND COALESCE(inventory_from_date, DATE(creation))<=%s
+		SELECT r.name, COALESCE(r.inventory_from_date, DATE(r.creation)), r.housekeeping_status,
+		       IFNULL(rt.disabled, 0)
+		FROM `tabRoom` r
+		LEFT JOIN `tabRoom Type` rt ON rt.name = r.room_type
+		WHERE r.property=%s AND COALESCE(r.inventory_from_date, DATE(r.creation))<=%s
 		""", (property_name, end))
 	off_sale, maintenance = _room_block_spans(property_name, end)
 	long_term = _long_term_spans(maintenance)
+	scheduled_on_open = {room for room, lo, hi in maintenance if lo <= open_day < hi}
 	one_day = timedelta(days=1)
 	closed = _closed_counts(property_name, start, min(end, open_day - one_day)) if start < open_day else {}
 	days = []
 	available = 0
 	for offset in range((end - start).days + 1):
 		day = start + offset * one_day
-		physical = sum(first <= day for _, first, _ in rooms)
-		ooo_rooms = {room for room, lo, hi in maintenance if lo <= day < hi}
+		active_rooms = {
+			name: status
+			for name, first, status, rt_disabled in rooms
+			if first <= day and (day < open_day or not rt_disabled)
+		}
+		physical = len(active_rooms)
+		ooo_rooms = {room for room, lo, hi in maintenance if lo <= day < hi and room in active_rooms}
 		oos = 0
 		live_ooo = set()
 		if day == open_day:
-			live_ooo = {room for room, first, status in rooms if first <= day and status == "Out of Order"}
-			oos = sum(first <= day and status == "Out of Service" for _, first, status in rooms)
+			live_ooo = {room for room, status in active_rooms.items() if status == "Out of Order"}
+			oos = sum(status == "Out of Service" for status in active_rooms.values())
+		elif day > open_day:
+			live_ooo = {
+				room
+				for room, status in active_rooms.items()
+				if status == "Out of Order" and room not in scheduled_on_open
+			}
 		ooo_rooms.update(live_ooo)
 		ooo = len(ooo_rooms)
-		usali_excluded = sum(lo <= day < hi for _, lo, hi in long_term)
+		usali_excluded = sum(lo <= day < hi and room in active_rooms for room, lo, hi in long_term)
 		complete = day >= open_day
 		saved_available = None
 		if day in closed:
@@ -136,7 +151,7 @@ def _period_inventory(property_name, start_date, end_date):
 				# Both sources identify outages, but their overlap is unknown.
 				complete = False
 		sellable = max(0, physical - ooo)
-		off_sale_rooms = {room for room, lo, hi in off_sale if lo <= day < hi} | ooo_rooms
+		off_sale_rooms = {room for room, lo, hi in off_sale if lo <= day < hi and room in active_rooms} | ooo_rooms
 		if saved_available is None:
 			available += max(0, sellable - len(off_sale_rooms - ooo_rooms))
 		else:

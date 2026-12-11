@@ -128,10 +128,12 @@ function segment(b: TapeBooking): { label: string; dot: string; vip: boolean } {
 interface PositionCell {
   date: string
   sold: number
+  sellable?: number
   capacity: number
   occupancy: number
   limit: number
   overbooked: boolean
+  day_use_rooms?: number
   premium_pct: number
   min_rate: number
 }
@@ -1248,27 +1250,42 @@ export default function TapeChart() {
                     )
                   })}
                 </div>
-                {/* house position: sold/capacity per day, demand premium, overbooking */}
+                {/* house position: sold/sellable per day, demand premium, overbooking */}
+                {(() => {
+                  const hasSellable = (data?.position ?? []).some((p) => p.sellable != null)
+                  return (
                 <div className="flex border-b border-line bg-surface text-[10px]">
                   <div
                     style={{ width: ROOM_COL_W }}
-                    title={t("Sold out of total rooms on the chart (includes Out of Order rooms)")}
+                    title={
+                      hasSellable
+                        ? t("Sellable rooms")
+                        : t("Sold out of total rooms on the chart (includes Out of Order rooms)")
+                    }
                     className="sticky start-0 z-10 flex shrink-0 items-baseline justify-between gap-1 border-e border-line bg-surface px-3 py-1 font-medium uppercase tracking-wide text-muted-ink"
                   >
                     <span>{t("Position")}</span>
                     <span className="text-[9px] font-normal normal-case tracking-normal text-muted-ink">
-                      {t("total rooms")}
+                      {hasSellable ? t("Sellable rooms") : t("total rooms")}
                     </span>
                   </div>
-                  {data?.position?.map((p) => (
+                  {data?.position?.map((p) => {
+                    const denom = p.sellable ?? p.capacity
+                    return (
                     <div key={p.date} style={{ width: cellW }}
                       title={[
-                        t("{sold}/{capacity} total rooms ({occupancy}%)", {
-                          sold: p.sold,
-                          capacity: p.capacity,
-                          occupancy: p.occupancy,
-                        }),
-                        p.limit > p.capacity ? t("can sell to {limit} (overbooking)", { limit: p.limit }) : null,
+                        p.sellable != null
+                          ? t("{sold}/{capacity} sold ({occupancy}%)", {
+                              sold: p.sold,
+                              capacity: denom,
+                              occupancy: p.occupancy,
+                            })
+                          : t("{sold}/{capacity} total rooms ({occupancy}%)", {
+                              sold: p.sold,
+                              capacity: denom,
+                              occupancy: p.occupancy,
+                            }),
+                        p.limit > denom ? t("can sell to {limit} (overbooking)", { limit: p.limit }) : null,
                         p.premium_pct ? t("demand premium +{premium}%", { premium: p.premium_pct }) : null,
                         p.min_rate ? t("hurdle {amount}", { amount: fmtMoney(p.min_rate) }) : null,
                       ].filter(Boolean).join(" · ")}
@@ -1276,12 +1293,14 @@ export default function TapeChart() {
                         p.overbooked ? "bg-danger-subtle font-bold text-danger-text"
                           : p.occupancy >= 80 ? "bg-success-subtle font-semibold text-success-ink"
                             : p.occupancy >= 50 ? "text-warning-text" : "text-muted-ink")}>
-                      {p.sold}/{p.capacity}
+                      {p.sold}/{denom}
                       {p.premium_pct > 0 && <span className="ms-0.5 text-success-text">▲</span>}
                       {p.overbooked && translate(" OB")}
                     </div>
-                  ))}
+                  )})}
                 </div>
+                  )
+                })()}
 
                 {data &&
                   groups.map((g) => {

@@ -362,17 +362,12 @@ def _revenue(property: str, start, end) -> dict:
 			{"p": property, "s": start, "e": end, "t": nowdate()},
 		)[0][0]
 	)
-	# a credit note on a closed bill writes no charge line (on an open one
-	# it is an Allowance line, already counted above); the P&L is before
-	# tax, so it takes off what is credited less the tax given back
-	rev["allowances"] -= flt(
-		frappe.db.sql(
-			"""SELECT COALESCE(SUM(cn.amount - IFNULL(cn.tax_amount, 0)), 0)
-		   FROM `tabCredit Note` cn"""
-			+ CLOSED_BILL_CREDIT_NOTES,
-			{"p": property, "s": start, "e": end},
-		)[0][0]
-	)
+	# Closed-bill credit notes (Kamra standalone + ERP returns/rebills)
+	# reduce operating allowances net of tax; rebills carry positive net.
+	from kamra.credit_note_basis import closed_bill_allowances
+
+	for cn in closed_bill_allowances(property, start, end):
+		rev["allowances"] += flt(cn["net"])
 	places = _places(property)
 	rounded = {k: _r(v, places) for k, v in rev.items()}
 	if external_pos:
@@ -380,14 +375,8 @@ def _revenue(property: str, start, end) -> dict:
 	return rounded
 
 
-# SQL from `tabCredit Note` cn: the period's issued credit notes on closed
-# bills (on an open bill a credit note is an Allowance line, counted there)
-CLOSED_BILL_CREDIT_NOTES = """
-		   WHERE cn.property = %(p)s AND cn.status = 'Issued'
-		     AND cn.issue_date BETWEEN %(s)s AND %(e)s
-		     AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` fc
-		                     WHERE fc.parent = cn.folio AND fc.charge_type = 'Allowance'
-		                       AND fc.description LIKE CONCAT('Credit note ', cn.credit_note_number, ':%%'))"""
+# Re-exported from credit_note_basis for backwards compatibility.
+from kamra.credit_note_basis import CLOSED_BILL_CREDIT_NOTES as CLOSED_BILL_CREDIT_NOTES  # noqa: E402
 
 
 def tax_collected(property: str, start, end) -> float:
@@ -426,13 +415,10 @@ def tax_collected(property: str, start, end) -> float:
 		     AND {BANQUET_HELD} AND IFNULL(posted_to_folio, 0) = 0""",
 		{"p": property, "s": start, "e": end, "t": nowdate()},
 	)[0][0]
-	credited = frappe.db.sql(
-		"""SELECT COALESCE(SUM(IFNULL(cn.tax_amount, 0)), 0)
-		   FROM `tabCredit Note` cn"""
-		+ CLOSED_BILL_CREDIT_NOTES,
-		{"p": property, "s": start, "e": end},
-	)[0][0]
-	return _r(flt(folio) + flt(banquet) - flt(credited), _places(property))
+	from kamra.credit_note_basis import closed_bill_allowances
+
+	credited_vat = sum(flt(cn["vat"]) for cn in closed_bill_allowances(property, start, end))
+	return _r(flt(folio) + flt(banquet) + credited_vat, _places(property))
 
 
 def _bills_in(property: str, start, end):

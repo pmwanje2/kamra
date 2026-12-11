@@ -5,7 +5,7 @@ import { call, getCurrentProperty } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
-import { cur, fmtAmount, roundMoney } from "../lib/money"
+import { cur, fmtAmount } from "../lib/money"
 import { BasisBadge } from "../components/analytics"
 import type { DepartmentRevenueRow, PeriodPayload } from "../types/analytics"
 import { t as translate, useUILanguage } from "../lib/i18n"
@@ -17,8 +17,12 @@ interface BvaRow {
   key: string
   actual: number
   target: number
-  variance: number
-  attainment: number | null
+  target_full_month?: number
+  target_to_date?: number
+  variance?: number
+  attainment?: number | null
+  variance_full_month?: number
+  attainment_full_month?: number | null
 }
 interface Bva {
   period: string
@@ -38,8 +42,9 @@ interface Bva {
 }
 interface Contrib {
   by: string
+  basis?: string
   total: number
-  rows: { label: string; bookings: number; room_nights: number; revenue: number; commission: number; share: number }[]
+  rows: { label: string; bookings: number; room_nights: number; revenue: number; commission: number; share: number | null }[]
 }
 
 function shiftMonth(period: string, by: number) {
@@ -89,7 +94,10 @@ function BudgetVsActual() {
       setCutoff(budget.days_elapsed > 0 ? end : "")
       setActuals({})
       setData(budget)
-      setDraft(Object.fromEntries(budget.rows.map(r => [r.key, r.target ? String(r.target) : ""])))
+      setDraft(Object.fromEntries(budget.rows.map(r => {
+        const full = r.target_full_month ?? r.target
+        return [r.key, full ? String(full) : ""]
+      })))
       if (budget.days_elapsed > 0) {
         const flash = await call<RevenueFlash>("kamra.reports.manager_flash", { property, date: end })
         if (!active) return
@@ -168,53 +176,69 @@ function BudgetVsActual() {
         {data && (
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-line text-left text-xs font-medium uppercase tracking-wider text-muted-ink">
-                <th className="py-2 pr-3">{translate("Metric")}</th>
-                <th className="py-2 pr-3 text-right">{translate("Actual (MTD)")}</th>
-                <th className="py-2 pr-3 text-right">{translate("Target")} ({translate(edit ? "Monthly" : "MTD")})</th>
-                <th className="py-2 pr-3 text-right">{translate("Variance")}</th>
-                <th className="py-2 text-right">{translate("Attainment")}</th>
+              <tr className="border-b border-line text-start text-xs font-medium uppercase tracking-wider text-muted-ink">
+                <th className="py-2 pe-3">{translate("Metric")}</th>
+                <th className="py-2 pe-3 text-end">{translate("Actual (MTD)")}</th>
+                <th className="py-2 pe-3 text-end">{translate("Target to date")}</th>
+                <th className="py-2 pe-3 text-end">{translate("Full-month target")}</th>
+                <th className="py-2 pe-3 text-end">{translate("Variance")}</th>
+                <th className="py-2 text-end">{translate("Attainment")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
               {data.rows.map((r) => {
                 const actual = actuals[r.key]
-                const target = r.key === "room_revenue" ? roundMoney(r.target * data.days_elapsed / data.total_days, data.currency) : r.target
-                const variance = actual == null ? null : actual - target
-                const attainment = actual != null && target ? Math.round(actual / target * 100) : null
+                const fullTarget = r.target_full_month ?? r.target
+                const targetToDate = r.target_to_date ?? fullTarget
+                const useApiDiff = actual != null && actual === r.actual
+                const variance = actual == null
+                  ? null
+                  : (useApiDiff && r.variance != null ? r.variance : actual - targetToDate)
+                const attainment = actual == null
+                  ? null
+                  : (useApiDiff && r.attainment !== undefined
+                    ? r.attainment
+                    : (targetToDate ? Math.round(actual / targetToDate * 100) : null))
                 return (
                 <tr key={r.key}>
-                  <td className="py-2.5 pr-3 font-medium">{translate(r.metric)}</td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums">
+                  <td className="py-2.5 pe-3 font-medium">{translate(r.metric)}</td>
+                  <td className="py-2.5 pe-3 text-end tabular-nums">
                     {actual == null ? translate("Unavailable") : fmt(r.key, actual, data.currency)}
                   </td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums">
+                  <td className="py-2.5 pe-3 text-end tabular-nums">
+                    {targetToDate ? (
+                      fmt(r.key, targetToDate, data.currency)
+                    ) : (
+                      <span className="text-muted-ink">-</span>
+                    )}
+                  </td>
+                  <td className="py-2.5 pe-3 text-end tabular-nums">
                     {edit ? (
                       <input
                         type="number"
-                        className="w-24 rounded-lg border border-control px-2 py-1 text-right text-sm"
+                        className="w-24 rounded-lg border border-control px-2 py-1 text-end text-sm"
                         value={draft[r.key] ?? ""}
                         onChange={(e) =>
                           setDraft((d) => ({ ...d, [r.key]: e.target.value }))
                         }
                       />
-                    ) : r.target ? (
-                      fmt(r.key, target, data.currency)
+                    ) : fullTarget ? (
+                      fmt(r.key, fullTarget, data.currency)
                     ) : (
                       <span className="text-muted-ink">-</span>
                     )}
                   </td>
                   <td
                     className={
-                      "py-2.5 pr-3 text-right tabular-nums " +
+                      "py-2.5 pe-3 text-end tabular-nums " +
                       ((variance ?? 0) >= 0 ? "text-success-text" : "text-danger-text")
                     }
                   >
-                    {target && variance != null
+                    {targetToDate && variance != null
                       ? ((variance ?? 0) >= 0 ? "+" : "") + fmt(r.key, variance, data.currency)
                       : "-"}
                   </td>
-                  <td className="py-2.5 text-right">
+                  <td className="py-2.5 text-end">
                     {attainment !== null ? (
                       <span
                         className={
@@ -377,15 +401,17 @@ function Contribution() {
                   <td className="py-2.5 pr-3 text-right tabular-nums">{r.room_nights}</td>
                   <td className="py-2.5 pr-3 text-right tabular-nums">{inr(r.revenue)}</td>
                   <td className="py-2.5 pr-3 text-right tabular-nums">{r.commission ? inr(r.commission) : "-"}</td>
-                  <td className="py-2.5 text-right">
+                  <td className="py-2.5 text-end">
                     <div className="flex items-center justify-end gap-2">
                       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-subtle">
                         <div
                           className="h-full rounded-full bg-accent-fill"
-                          style={{ width: `${r.share}%` }}
+                          style={{ width: `${r.share ?? 0}%` }}
                         />
                       </div>
-                      <span className="w-10 text-right tabular-nums">{r.share}%</span>
+                      <span className="w-10 text-end tabular-nums">
+                        {r.share == null ? "-" : `${r.share}%`}
+                      </span>
                     </div>
                   </td>
                 </tr>
@@ -393,14 +419,14 @@ function Contribution() {
             </tbody>
             <tfoot>
               <tr className="border-t border-line font-semibold">
-                <td className="py-2 pr-3">{translate("Total")}</td>
+                <td className="py-2 pe-3">{translate("Total")}</td>
                 <td />
                 <td />
-                <td className="py-2 pr-3 text-right tabular-nums">{inr(data.total)}</td>
-                <td className="py-2 pr-3 text-right tabular-nums">
+                <td className="py-2 pe-3 text-end tabular-nums">{inr(data.total)}</td>
+                <td className="py-2 pe-3 text-end tabular-nums">
                   {inr(data.rows.reduce((s, r) => s + (r.commission || 0), 0))}
                 </td>
-                <td className="py-2 text-right">100%</td>
+                <td className="py-2 text-end">{data.total ? "100%" : "-"}</td>
               </tr>
             </tfoot>
           </table>

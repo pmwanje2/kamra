@@ -426,7 +426,10 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 		WHERE f.property = %(p)s AND (""" + basis.EARNED_IN_PERIOD + """ OR """ + basis.BILLED_IN_PERIOD + ")"
 		+ _OPERATING_FILTER + _folio_revenue_origin() + _exclude_refs(refs)
 		+ " GROUP BY 1, 2, 3, 4 ORDER BY 1", params)
-	breakdown = dict.fromkeys(("rooms", "fnb", "other", "unallocated", "prior_day_corrections"), 0.)
+	breakdown = dict.fromkeys(
+		("rooms", "fnb", "other", "unallocated", "prior_day_corrections", "closed_bill_credit_notes"),
+		0.0,
+	)
 	by_kind = defaultdict(lambda: [0., 0.])
 	movement = 0.
 	# Opening imports are signed ledger balances regardless of the code's configured revenue group.
@@ -463,6 +466,14 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 			fnb.append(line("Food and beverage on folios", net, tax, gross_exact=net + tax))
 		elif kind != "Opening Balance":
 			others.append(line(kind, net, tax, gross_exact=net + tax))
+	from kamra.credit_note_basis import closed_bill_allowances
+
+	for cn in closed_bill_allowances(property, start, end):
+		cn_net = flt(cn["net"])
+		cn_vat = flt(cn["vat"])
+		breakdown["closed_bill_credit_notes"] += cn_net
+		allowances += cn_net
+		allowance_tax += cn_vat
 	if catering and banquet["functions"]:
 		catering.append(line("Venue bookings", banquet["total"], banquet["tax"]))
 	banquets = (parent("Banquets & Catering", catering) if catering else
@@ -668,7 +679,8 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	# ADR, RevPAR and occupancy as every report counts them, by the
 	# property's rate categories (kamra.room_statistics)
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=nights,
-	                       by_category=rooms["by_category"], occupancy_rooms=available, currency_places=places)
+	                       by_category=rooms["by_category"], occupancy_rooms=available, currency_places=places,
+	                       day_use_revenue=rooms.get("day_use_revenue", 0))
 	# discounts and allowances given after a charge (negative) get their own
 	# column: inside "other" they made it negative and hid the other income
 	tree, bridge = _department_tree(property, start, end, refs, rooms, outlets, banq, places)
@@ -728,6 +740,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		              "allowance_applied": _round_currency(-sum(r["allowance"] for r in reconciliation), places)},
 		"revenue_summary": {"pms_net": _round_currency(total - pos_net - banq["total"], places),
 		                    "pos_net": _round_currency(pos_net, places), "banquet_net": _round_currency(banq["total"], places),
+		                    "closed_bill_credit_notes": bridge["allowance_breakdown"]["closed_bill_credit_notes"],
 		                    "property_net": _round_currency(total, places), "property_tax": _round_currency(tax, places),
 		                    "property_gross": _round_currency(total + tax, places)},
 		"collections": {k: collections[k] for k in ("modes", "transfers", "grand_total")},
@@ -744,7 +757,7 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		"food": _round_currency(food, places), "beverage": _round_currency(bev, places),
 		"banquets": net_by_department["Banquets & Catering"], "meal_plan_minibar": f["meal_plan_minibar"],
 		"other": net_by_department["Other Operated Departments"] + sum(o["other"] for o in fnb),
-		"allowances": f["allowances"],
+		"allowances": net_by_department["Allowances & Discounts"],
 		"total_revenue": _round_currency(total, places),
 		"outlets": outlets, "banquet": banq,
 	}
@@ -1079,6 +1092,13 @@ def _city_ledger(property: str, d, start=None) -> dict:
 		           SELECT 1 FROM `tabFolio Payment` fp JOIN `tabFolio` f ON f.name=fp.parent
 		           WHERE f.property=e.property AND fp.parent=e.folio AND fp.posting_date=e.posting_date
 		             AND fp.reference=CONCAT('city-ledger-back:',e.account) AND fp.amount=e.debit-e.credit
+		       ) AND NOT EXISTS (
+		           SELECT 1 FROM `tabCredit Note` cn
+		           WHERE cn.property=e.property AND cn.status='Issued'
+		             AND cn.credit_note_number=e.invoice_number AND cn.issue_date=e.posting_date
+		             AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` fc
+		                             WHERE fc.parent=cn.folio AND fc.charge_type='Allowance'
+		                               AND fc.description LIKE CONCAT('Credit note ', cn.credit_note_number, ':%%'))
 		       ) THEN e.credit-e.debit END),0)
 		FROM `tabCity Ledger Entry` e WHERE e.property=%(p)s AND e.posting_date<=%(d)s""",
 		{"p": property, "d": str(d), "s": str(start or d)})[0]

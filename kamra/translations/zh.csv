@@ -2594,3 +2594,14 @@ Agreed FX Date,协议汇率日期
 Checked-out folio totals do not reconcile,已退房账单合计不平
 Revenue is shown including tax because the ERP tax basis could not be read.,无法读取 ERP 计税依据，收入按含税显示。
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,账单的销售发票缺失或已取消；增值税按物业税率估算。
+Revenue total (net of VAT),收入合计（不含增值税）
+Order total (as rung),订单合计（按录入）
+Outlet sales are reported from ERP POS,营业点销售由 ERP POS 报告
+POS & Outlets,收银与营业点
+Day-use rooms,钟点房间数
+Revenue kind,收入类别
+Net amount,净额
+Source ref,来源单号
+Reversal of,冲销自
+Class,分类
+NC,免单

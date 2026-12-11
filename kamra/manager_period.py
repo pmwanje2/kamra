@@ -61,7 +61,8 @@ def room_summary(property, start, end, inventory, rooms, rules, total, places):
 	             **manager_inventory,
 	             "physical_minus_ooo": sellable, "ooo_nights": counts["ooo"]}
 	figures = room_figures(rules, room_revenue=rooms["room_revenue"], rooms_sold=sold,
-	                       by_category=rooms["by_category"], occupancy_rooms=sellable, currency_places=places)
+	                       by_category=rooms["by_category"], occupancy_rooms=sellable, currency_places=places,
+	                       day_use_revenue=rooms.get("day_use_revenue", 0))
 	data = dict(inventory, sold=sold,
 	            complimentary=0, house_use=0, adults=0, children=0, no_shows=0, day_use=0,
 	            reservations_confirmed=0, reservations_unconfirmed=0, walk_ins=0,

@@ -264,3 +264,14 @@ Agreed FX Date,Tanggal kurs tukar disepakati
 Checked-out folio totals do not reconcile,Total folio check-out tidak cocok
 Revenue is shown including tax because the ERP tax basis could not be read.,Pendapatan ditampilkan termasuk pajak karena dasar pajak ERP tidak dapat dibaca.
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Faktur penjualan folio tidak ada atau dibatalkan; PPN diperkirakan dengan tarif properti.
+Revenue total (net of VAT),Total pendapatan (neto tanpa PPN)
+Order total (as rung),Total pesanan (sesuai input)
+Outlet sales are reported from ERP POS,Penjualan outlet dilaporkan dari POS ERP
+POS & Outlets,POS dan gerai
+Day-use rooms,Kamar pemakaian siang
+Revenue kind,Jenis pendapatan
+Net amount,Jumlah neto
+Source ref,Referensi sumber
+Reversal of,Pembalikan dari
+Class,Kelas
+NC,Gratis
