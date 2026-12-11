@@ -694,6 +694,224 @@ if _real_frappe is not None:
 				self.assertEqual(p_pair["allowances"]["closed_bill_credit_notes"], -50000.0)
 				self.assertEqual(p_pair["total_revenue"], 450000.0)
 
+		def test_erp_return_against_rebill_included_in_closed_bill_allowances(self):
+			"""R1 P1(a): submitted ERP return against a rebilled invoice (empty kamra_ref) is included in closed_bill_allowances."""
+			from kamra import credit_note_basis
+
+			day = d(-1)
+			rt_u = make_room_type(PROP_UGX, "STD", base_price=590000)
+			rm_u = self._make_room(PROP_UGX, rt_u, "201")
+			_, f_u = self._make_stay(PROP_UGX, rt_u, day, TODAY, room=rm_u, check_out_business_date=TODAY)
+			self._charge(f_u, posting_date=day, stay_date=day, amount=590000)
+			_real_frappe.db.set_value("Folio", f_u, {"status": "Closed", "sales_invoice": "ACC-SINV-R1A-ROOT"})
+
+			# Root SI -> RET0 -> RB1 (empty kamra_ref) -> RET1 (return against rebill RB1)
+			self._insert_si("ACC-SINV-R1A-ROOT", posting_date=day, net_total=500000, tax=90000, kamra_ref=f_u)
+			self._insert_si(
+				"ACC-SINV-R1A-RET0",
+				posting_date=day,
+				net_total=-500000,
+				tax=-90000,
+				is_return=1,
+				kamra_ref="",
+				return_against="ACC-SINV-R1A-ROOT",
+			)
+			self._insert_si(
+				"ACC-SINV-R1A-RB1",
+				posting_date=day,
+				net_total=400000,
+				tax=72000,
+				is_return=0,
+				kamra_ref="",
+				kamra_rebill_of="ACC-SINV-R1A-ROOT",
+			)
+			self._insert_si(
+				"ACC-SINV-R1A-RET1",
+				posting_date=day,
+				net_total=-400000,
+				tax=-72000,
+				is_return=1,
+				kamra_ref="",
+				return_against="ACC-SINV-R1A-RB1",
+			)
+
+			with self._bridge_stack():
+				rows = credit_note_basis.closed_bill_allowances(PROP_UGX, day, day)
+				docs = [r["document"] for r in rows]
+				self.assertEqual(len(docs), len(set(docs)), f"Duplicate allowance rows: {docs}")
+				self.assertIn("ACC-SINV-R1A-RET1", docs)
+				self.assertEqual(
+					set(docs),
+					{"ACC-SINV-R1A-RET0", "ACC-SINV-R1A-RB1", "ACC-SINV-R1A-RET1"},
+				)
+				self.assertEqual(sum(r["net"] for r in rows), -500000.0)
+				self.assertEqual(sum(r["vat"] for r in rows), -90000.0)
+
+		def test_second_gen_rebill_resolves_root_folio_property_cycle_safe(self):
+			"""R1 P1(b): 2nd-gen rebill (RB2 -> RB1 with submitted return RET1 -> ROOT) resolves root folio property without cross-property leaks or cycle hangs."""
+			from kamra import credit_note_basis
+
+			day = d(-1)
+			rt_u = make_room_type(PROP_UGX, "STD", base_price=590000)
+			rm_u = self._make_room(PROP_UGX, rt_u, "201")
+			_, f_u = self._make_stay(PROP_UGX, rt_u, day, TODAY, room=rm_u, check_out_business_date=TODAY)
+			self._charge(f_u, posting_date=day, stay_date=day, amount=590000)
+			_real_frappe.db.set_value("Folio", f_u, {"status": "Closed", "sales_invoice": "ACC-SINV-R1B-ROOT"})
+
+			# Other property folio chain on the same day must stay isolated
+			rt_o = make_room_type(PROP_USD, "STD", base_price=500)
+			rm_o = self._make_room(PROP_USD, rt_o, "101")
+			_, f_o = self._make_stay(PROP_USD, rt_o, day, TODAY, room=rm_o, check_out_business_date=TODAY)
+			self._charge(f_o, posting_date=day, stay_date=day, amount=500.0)
+			_real_frappe.db.set_value("Folio", f_o, {"status": "Closed", "sales_invoice": "ACC-SINV-R1B-OTHER-ROOT"})
+			self._insert_si("ACC-SINV-R1B-OTHER-ROOT", posting_date=day, net_total=500, tax=50, kamra_ref=f_o)
+			self._insert_si(
+				"ACC-SINV-R1B-OTHER-RET0",
+				posting_date=day,
+				net_total=-500,
+				tax=-50,
+				is_return=1,
+				return_against="ACC-SINV-R1B-OTHER-ROOT",
+			)
+			self._insert_si(
+				"ACC-SINV-R1B-OTHER-RB1",
+				posting_date=day,
+				net_total=400,
+				tax=40,
+				kamra_ref="",
+				kamra_rebill_of="ACC-SINV-R1B-OTHER-ROOT",
+			)
+
+			# Malformed cycle without any folio must never infinite-loop or leak into results
+			self._insert_si(
+				"ACC-SINV-R1B-CYC-A",
+				posting_date=day,
+				net_total=10000,
+				tax=1800,
+				kamra_ref="",
+				kamra_rebill_of="ACC-SINV-R1B-CYC-B",
+			)
+			self._insert_si(
+				"ACC-SINV-R1B-CYC-B",
+				posting_date=day,
+				net_total=-10000,
+				tax=-1800,
+				is_return=1,
+				kamra_ref="",
+				return_against="ACC-SINV-R1B-CYC-A",
+				kamra_rebill_of="ACC-SINV-R1B-CYC-A",
+			)
+
+			# Root SI -> RET0 -> RB1 -> RET1 -> RB2 (2nd-gen rebill with empty kamra_ref)
+			self._insert_si("ACC-SINV-R1B-ROOT", posting_date=day, net_total=500000, tax=90000, kamra_ref=f_u)
+			self._insert_si(
+				"ACC-SINV-R1B-RET0",
+				posting_date=day,
+				net_total=-500000,
+				tax=-90000,
+				is_return=1,
+				kamra_ref="",
+				return_against="ACC-SINV-R1B-ROOT",
+			)
+			self._insert_si(
+				"ACC-SINV-R1B-RB1",
+				posting_date=day,
+				net_total=400000,
+				tax=72000,
+				is_return=0,
+				kamra_ref="",
+				kamra_rebill_of="ACC-SINV-R1B-ROOT",
+			)
+			self._insert_si(
+				"ACC-SINV-R1B-RET1",
+				posting_date=day,
+				net_total=-400000,
+				tax=-72000,
+				is_return=1,
+				kamra_ref="",
+				return_against="ACC-SINV-R1B-RB1",
+			)
+			self._insert_si(
+				"ACC-SINV-R1B-RB2",
+				posting_date=day,
+				net_total=350000,
+				tax=63000,
+				is_return=0,
+				kamra_ref="",
+				kamra_rebill_of="ACC-SINV-R1B-RB1",
+			)
+
+			with self._bridge_stack():
+				rows = credit_note_basis.closed_bill_allowances(PROP_UGX, day, day)
+				docs = [r["document"] for r in rows]
+				self.assertEqual(len(docs), len(set(docs)), f"Duplicate allowance rows: {docs}")
+				self.assertIn("ACC-SINV-R1B-RB2", docs)
+				self.assertEqual(
+					set(docs),
+					{"ACC-SINV-R1B-RET0", "ACC-SINV-R1B-RB1", "ACC-SINV-R1B-RET1", "ACC-SINV-R1B-RB2"},
+				)
+				self.assertEqual(sum(r["net"] for r in rows), -150000.0)
+				self.assertEqual(sum(r["vat"] for r in rows), -27000.0)
+
+				p_b = kpi.period(PROP_UGX, day, day)
+				self.assertEqual(p_b["allowances"]["closed_bill_credit_notes"], -150000.0)
+				self.assertEqual(p_b["total_revenue"], 350000.0)
+
+				ar_b = audit_report._period(PROP_UGX, "Day", day, day, 1)
+				self.assertEqual(ar_b["revenue_summary"]["property_net"], 350000.0)
+				self.assertEqual(ar_b["revenue_summary"]["property_tax"], 63000.0)
+
+				pnl_b = books.profit_and_loss(PROP_UGX, day, day)
+				self.assertEqual(pnl_b["tax_collected"], 63000.0)
+
+		def test_rebill_of_cancelled_without_return_invoice_is_not_counted(self):
+			"""R1 P1(c): rebilling a cancelled-without-return SI (docstatus=2, no return) must not double-count revenue or VAT."""
+			from kamra import credit_note_basis
+
+			day = d(-1)
+			rt_u = make_room_type(PROP_UGX, "STD", base_price=590000)
+			rm_u = self._make_room(PROP_UGX, rt_u, "202")
+			_, f_u = self._make_stay(PROP_UGX, rt_u, day, TODAY, room=rm_u, check_out_business_date=TODAY)
+			self._charge(f_u, posting_date=day, stay_date=day, amount=590000)
+			_real_frappe.db.set_value("Folio", f_u, {"status": "Closed", "sales_invoice": "ACC-SINV-R1-CANCELLED"})
+
+			self._insert_si(
+				"ACC-SINV-R1-CANCELLED",
+				posting_date=day,
+				net_total=500000,
+				tax=90000,
+				docstatus=2,
+				is_return=0,
+				kamra_ref=f_u,
+			)
+			self._insert_si(
+				"ACC-SINV-R1-REBILL-NO-RET",
+				posting_date=day,
+				net_total=500000,
+				tax=90000,
+				docstatus=1,
+				is_return=0,
+				kamra_ref="",
+				kamra_rebill_of="ACC-SINV-R1-CANCELLED",
+			)
+
+			with self._bridge_stack():
+				rows = credit_note_basis.closed_bill_allowances(PROP_UGX, day, day)
+				self.assertEqual(rows, [])
+
+				p = kpi.period(PROP_UGX, day, day)
+				self.assertEqual(p["allowances"]["closed_bill_credit_notes"], 0.0)
+				self.assertEqual(p["total_revenue"], 500000.0)
+
+				pnl = books.profit_and_loss(PROP_UGX, day, day)
+				rev = {r["key"]: r["amount"] for r in pnl["revenue"]}
+				self.assertEqual(rev["allowances"], 0.0)
+				self.assertEqual(pnl["tax_collected"], 90000.0)
+
+				ar = audit_report._period(PROP_UGX, "Day", day, day, 1)
+				self.assertEqual(ar["revenue_summary"]["property_net"], 500000.0)
+				self.assertEqual(ar["revenue_summary"]["property_tax"], 90000.0)
+
 		# ── §8.3 reports.contribution ────────────────────────────────────────
 
 		def test_contribution_matches_custom_report_earned_net(self):
@@ -878,6 +1096,88 @@ if _real_frappe is not None:
 			# Tonight equals Dashboard's forecast[0]
 			self.assertEqual(dash_mgr["tonight"]["sold"], dash_mgr["forecast"][0]["booked"])
 			self.assertEqual(dash_mgr["tonight"]["occupancy_pct"], dash_mgr["forecast"][0]["occupancy_pct"])
+
+		def test_room_discrepancies_includes_active_checked_in_day_use(self):
+			"""R1 P2-1(a): active Checked In day-use stay with Occupied room must not flag hk_occupied_without_stay while overnight metrics still exclude day-use."""
+			rt = make_room_type(PROP_USD, "STD", base_price=100)
+			rm_du = self._make_room(PROP_USD, rt, "101", occ="Vacant")
+			make_reservation(PROP_USD, rt, TODAY, TODAY, status="Checked In", room=rm_du, is_day_use=1)
+			self.assertEqual(_real_frappe.db.get_value("Room", rm_du, "occupancy_status"), "Occupied")
+
+			disc = dashboards.room_discrepancies(PROP_USD)
+			self.assertEqual(disc["hk_occupied_without_stay"], [])
+			self.assertEqual(disc["in_house_without_hk_occupied"], [])
+
+			# Overnight occupancy (tonight & in_house_by_category) still excludes day-use
+			rules = room_statistics.category_rules(PROP_USD)
+			self.assertEqual(room_statistics.in_house_by_category(rules, PROP_USD, TODAY), {})
+			dash = dashboards.property_dashboard(PROP_USD, TODAY)
+			self.assertEqual(dash["tonight"]["sold"], 0)
+			self.assertEqual(dash["tonight"]["day_use_rooms"], 1)
+			self.assertEqual(dash["room_discrepancies"]["hk_occupied_without_stay"], [])
+
+		def test_room_discrepancies_expands_composite_sellable_unit_stays(self):
+			"""R1 P2-1(b): Checked In composite/sellable-unit stays expand member rooms even when Reservation.room is empty."""
+			rt_bed = make_room_type(PROP_USD, "BED", base_price=100)
+			rm_a = self._make_room(PROP_USD, rt_bed, "201", occ="Vacant")
+			rm_b = self._make_room(PROP_USD, rt_bed, "202", occ="Vacant")
+			rt_fam = make_room_type(PROP_USD, "FAM", base_price=250)
+			unit = _real_frappe.get_doc(
+				{
+					"doctype": "Sellable Unit",
+					"property": PROP_USD,
+					"room_type": rt_fam,
+					"unit_name": "UT KF2 Family Suite",
+					"unit_kind": "composite",
+					"is_active": 1,
+					"physical_rooms": [{"room": rm_a}, {"room": rm_b}],
+				}
+			).insert(ignore_permissions=True)
+
+			stay_comp = make_reservation(PROP_USD, rt_fam, TODAY, d(1), sellable_unit=unit.name)
+			api.check_in(stay_comp.name)
+			stay_comp.reload()
+			self.assertFalse(stay_comp.room)
+			for rm in (rm_a, rm_b):
+				self.assertEqual(_real_frappe.db.get_value("Room", rm, "occupancy_status"), "Occupied")
+
+			self.assertEqual(
+				dashboards.room_discrepancies(PROP_USD),
+				{"hk_occupied_without_stay": [], "in_house_without_hk_occupied": []},
+			)
+
+			# Also verify sellable_unit fallback when occupied_members snapshot is absent
+			_real_frappe.db.delete("Reservation Occupied Room", {"parent": stay_comp.name})
+			self.assertEqual(
+				dashboards.room_discrepancies(PROP_USD),
+				{"hk_occupied_without_stay": [], "in_house_without_hk_occupied": []},
+			)
+
+		def test_room_discrepancies_expands_entire_place_stays(self):
+			"""R1 P2-1(b): Checked In entire-place Villa stays expand member rooms via occupied_members and entire_place_rooms when Reservation.room is empty."""
+			rt_std = make_room_type(PROP_UGX, "STD", base_price=100000)
+			rm_v1 = self._make_room(PROP_UGX, rt_std, "301", occ="Vacant")
+			rm_v2 = self._make_room(PROP_UGX, rt_std, "302", occ="Vacant")
+			rt_vil = make_room_type(PROP_UGX, "VIL", base_price=300000, room_category="Villa")
+
+			stay_vil = make_reservation(PROP_UGX, rt_vil, TODAY, d(1))
+			api.check_in(stay_vil.name)
+			stay_vil.reload()
+			self.assertFalse(stay_vil.room)
+			for rm in (rm_v1, rm_v2):
+				self.assertEqual(_real_frappe.db.get_value("Room", rm, "occupancy_status"), "Occupied")
+
+			self.assertEqual(
+				dashboards.room_discrepancies(PROP_UGX),
+				{"hk_occupied_without_stay": [], "in_house_without_hk_occupied": []},
+			)
+
+			# Also verify entire_place_rooms fallback when occupied_members snapshot is absent
+			_real_frappe.db.delete("Reservation Occupied Room", {"parent": stay_vil.name})
+			self.assertEqual(
+				dashboards.room_discrepancies(PROP_UGX),
+				{"hk_occupied_without_stay": [], "in_house_without_hk_occupied": []},
+			)
 
 		def test_occupancy_now_dict_unchanged(self):
 			"""Guard: dashboards.occupancy_now preserves its exact 3-key dictionary contract."""
@@ -1193,3 +1493,33 @@ if _real_frappe is not None:
 			self.assertEqual(erp_payload["notice"]["message"], "Outlet sales are reported from ERP POS")
 			self.assertEqual(erp_payload["notice"]["link_label"], "POS & Outlets")
 			self.assertTrue(erp_payload["notice"]["link_url"])
+
+		def test_pos_orders_available_in_datasets_and_fnb_pack_when_erp_pos_active(self):
+			"""R1 P2-2: when erp_pos_url() is set + bridge active + fnb enabled, list_report_datasets & _pack_sections expose pos_orders (and hide it when fnb is disabled)."""
+			# Default property has fnb enabled
+			self.assertIn("fnb", api.enabled_modules(PROP_UGX))
+			with self._bridge_stack(pos_url="/pos"):
+				datasets = custom_reports.list_report_datasets(PROP_UGX)
+				dataset_ids = {row["id"] for row in datasets}
+				self.assertIn("pos_orders", dataset_ids)
+				self.assertNotIn("pos_items", dataset_ids)
+				self.assertNotIn("kitchen_times", dataset_ids)
+
+				fnb_sections = custom_reports._pack_sections(PROP_UGX, "fnb")
+				fnb_datasets = {sec["dataset"] for sec in fnb_sections}
+				self.assertIn("pos_orders", fnb_datasets)
+				self.assertEqual(fnb_datasets, {"pos_orders"})
+
+				# Matches _run_dataset availability
+				payload = custom_reports._run_dataset(PROP_UGX, "pos_orders", TODAY, TODAY)
+				self.assertIsNotNone(payload.get("notice"))
+
+			# When fnb module is disabled on the property, pos_orders remains hidden everywhere
+			_real_frappe.db.set_value("Property", PROP_UGX, "enabled_modules", "front-desk,admin")
+			self.assertNotIn("fnb", api.enabled_modules(PROP_UGX))
+			with self._bridge_stack(pos_url="/pos"):
+				disabled_ids = {row["id"] for row in custom_reports.list_report_datasets(PROP_UGX)}
+				self.assertNotIn("pos_orders", disabled_ids)
+				self.assertEqual(custom_reports._pack_sections(PROP_UGX, "fnb"), [])
+				with self.assertRaises(_real_frappe.ValidationError):
+					custom_reports._run_dataset(PROP_UGX, "pos_orders", TODAY, TODAY)

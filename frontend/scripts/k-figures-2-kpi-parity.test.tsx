@@ -143,6 +143,22 @@ describe("K-FIGURES-2 RevenueReports Budget vs Actual API target_to_date (§8.4)
     // Share null renders gracefully (never "null%")
     expect(host.textContent).not.toContain("null%")
   })
+
+  it("uses only logical directional classes (text-start, text-end, pe-3) in the Contribution table", async () => {
+    const screenPath = path.resolve(__dirname, "../src/screens/RevenueReports.tsx")
+    const src = fs.readFileSync(screenPath, "utf8")
+    const contribStart = src.indexOf("function Contribution()")
+    const contribEnd = src.indexOf("export default function RevenueReports()")
+    expect(contribStart).toBeGreaterThan(-1)
+    expect(contribEnd).toBeGreaterThan(contribStart)
+    const contribSrc = src.slice(contribStart, contribEnd)
+
+    const physicalHits = contribSrc.match(/\b(?:text-left|text-right|pr-3|pl-3)\b/g) ?? []
+    expect(physicalHits, `Physical directional classes in RevenueReports Contribution table: ${physicalHits.join(", ")}`).toEqual([])
+    expect(contribSrc).toContain("text-start")
+    expect(contribSrc).toContain("text-end")
+    expect(contribSrc).toContain("pe-3")
+  })
 })
 
 describe("K-FIGURES-2 TapeChart {sold}/{sellable} house position (§8.5)", () => {
