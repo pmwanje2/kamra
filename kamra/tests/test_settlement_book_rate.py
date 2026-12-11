@@ -65,13 +65,29 @@ class BookRateTests(unittest.TestCase):
 		load_functions("ledger.py", "_money round_cents fx_to_home _settlement_rate _settlement_terms _tender_currencies _payment_fx_age settlement_rate payment_rate list_exchange_rates currency_calculator validate_exchange_terms", ns)
 		load_functions("pos_interface.py", "_convert_to_home", ns)
 		self.fn = SimpleNamespace(**ns)
+		def _matrix_allows(matrix, mode, currency, tender_type, *, property, home):
+			if currency == home and tender_type == "Foreign Cash":
+				return False
+			if currency != home and tender_type not in ("Cash", "Foreign Cash", "Bank Transfer"):
+				return False
+			return matrix is None or any(row["mode"] == mode and currency in row["currencies"] for row in matrix)
+
 		self.enterContext(patch.dict(sys.modules, {
 			"frappe": frappe, "frappe.utils": SimpleNamespace(add_days=add_days, flt=frappe_flt, getdate=lambda d: date.fromisoformat(str(d))),
 			"babel.numbers": SimpleNamespace(get_currency_precision=lambda c: 0 if c == "UGX" else 2),
 			"kamra.ledger": self.fn, "kamra.business_date": self.fn,
 			"kamra.cashier": SimpleNamespace(cashier_allowed_modes=lambda p: self.allowed),
 			"kamra.settings": SimpleNamespace(list_setting=lambda p, key: ["gbp"], get_setting=lambda p, key, default=0: default),
-			"kamra.localization": SimpleNamespace(tender_modes=lambda p: self.matrix),
+			"kamra.localization": SimpleNamespace(
+				tender_modes=lambda p: self.matrix,
+				foreign_cash_posting_mode=lambda p: "Foreign Cash",
+				_matrix_allows=_matrix_allows,
+			),
+			"kamra.masters": SimpleNamespace(
+				disabled_payment_methods=lambda p: set(),
+				is_system_payment_method=lambda mode, p=None: mode in ("Cash", "Foreign Cash", "Card", "Bank Transfer"),
+				payment_tender_type=lambda mode, p=None: "Bank Transfer" if mode == "Wire" else mode,
+			),
 			"kamra.pricing": SimpleNamespace(**ns, _minor_unit=lambda c: 2,
 			    posting_fx_status=lambda p,c,d: dict(currency=c, rate=float(self.book[c]), date="2026-12-01", status="Available")),
 		}))

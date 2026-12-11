@@ -207,6 +207,9 @@ class TestPaymentRateTenderableSiteless(unittest.TestCase):
 						FOREIGN_CURRENCY_TENDER_TYPES=("Cash", "Foreign Cash", "Bank Transfer"),
 						tender_modes=lambda prop: self.matrix,
 						_foreign_cash_mapping=foreign_cash_mapping,
+						foreign_cash_posting_mode=lambda prop: (
+							None if "Foreign Cash" in self.disabled_methods else "Foreign Cash"
+						),
 						_matrix_allows=_matrix_allows,
 					),
 					"kamra.masters": SimpleNamespace(
@@ -344,6 +347,40 @@ class TestPaymentRateTenderableSiteless(unittest.TestCase):
 		self.assertEqual(fn(self.prop, mode="Card"), {"UGX"})
 		self.assertEqual(fn(self.prop), {"UGX"})
 
+	def test_r2_p3_1_grouped_cash_bridge_with_cash_only_cashier_matches_posting(self):
+		"""Opus R2 P3-1: Cash-grouped bridge + cashier allowed only Cash -> USD is NOT tenderable."""
+		fn = self.ns["_tender_currencies"]
+		self.matrix = [{"mode": "Cash", "currencies": ["UGX", "USD"]}]
+		self.allowed_modes = ["Cash"]
+		self.assertEqual(fn(self.prop, mode="Cash"), {"UGX"})
+		self.assertEqual(fn(self.prop), {"UGX"})
+		with self.assertRaises(_ValidationError) as ctx:
+			self.ns["payment_rate"](self.prop, "USD", amount=50, mode="Cash")
+		self.assertIn("KMR-FX-003", str(ctx.exception))
+
+	def test_r2_p3_2_direct_imports_honor_sys_modules_and_fail_closed(self):
+		"""Opus R2 P3-2 + bench siteless fix: direct submodule imports honor sys.modules and drop getattr fallbacks."""
+		fn = self.ns["_tender_currencies"]
+		kamra_pkg = sys.modules["kamra"]
+
+		class _Poison:
+			def __getattr__(self, name):
+				raise AssertionError(f"touched stale kamra package attribute .{name} instead of sys.modules")
+
+		with (
+			patch.object(kamra_pkg, "localization", _Poison(), create=True),
+			patch.object(kamra_pkg, "masters", _Poison(), create=True),
+		):
+			self.assertEqual(fn(self.prop, mode="Cash"), {"UGX", "USD"})
+
+		# Fail closed (ImportError) if kamra.masters loses a required helper instead of silently falling back
+		with patch.dict(
+			sys.modules,
+			{"kamra.masters": SimpleNamespace(payment_tender_type=lambda m, p=None: self.tender_types.get(m))},
+		):
+			with self.assertRaises(ImportError):
+				fn(self.prop, mode="Cash")
+
 	def test_p3_2_payment_fx_age_reuses_shared_staleness_helpers(self):
 		ledger_src = (KAMRA / "ledger.py").read_text(encoding="utf-8")
 		fixed_src = (KAMRA / "fixed_rate.py").read_text(encoding="utf-8")
@@ -458,3 +495,21 @@ if _real_frappe is not None:
 				set_setting(PROP_TENDERABLE, "fx_stale_warning_days", 0)
 				q_off = _kamra_ledger.payment_rate(PROP_TENDERABLE, "USD", amount=50)
 				self.assertEqual((q_off["rate_date"], q_off["age_days"], q_off["stale"]), (d(-9), 9, False))
+
+		def test_grouped_cash_matrix_cash_only_cashier_matches_authorized_posting_mode(self):
+			from kamra.cashier import authorized_posting_mode
+
+			self.publish(TODAY, 4198.45, currency="USD", property=PROP_TENDERABLE)
+			matrix = [{"mode": "Cash", "currencies": ["UGX", "USD"]}]
+			with (
+				patch("kamra.localization.tender_modes", return_value=matrix),
+				patch("kamra.cashier.cashier_allowed_modes", return_value=["Cash"]),
+				patch.object(_kamra_ledger, "_settlement_window", return_value=14),
+			):
+				with self.assertRaises(_real_frappe.PermissionError):
+					authorized_posting_mode(PROP_TENDERABLE, "Cash", foreign=True)
+				self.assertEqual(_kamra_ledger._tender_currencies(PROP_TENDERABLE, mode="Cash"), {"UGX"})
+				self.assertEqual(_kamra_ledger._tender_currencies(PROP_TENDERABLE), {"UGX"})
+				with self.assertRaises(_real_frappe.ValidationError) as ctx:
+					_kamra_ledger.payment_rate(PROP_TENDERABLE, "USD", amount=50, mode="Cash")
+				self.assertIn("KMR-FX-003", str(ctx.exception))

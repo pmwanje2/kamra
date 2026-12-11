@@ -71,7 +71,16 @@ class TestV280CarrierContract(unittest.TestCase):
 			"frappe.utils": utils,
 			"babel.numbers": numbers,
 			"kamra.cashier": SimpleNamespace(cashier_allowed_modes=lambda p: None),
-			"kamra.localization": SimpleNamespace(tender_modes=lambda p: None),
+			"kamra.localization": SimpleNamespace(
+				tender_modes=lambda p: None,
+				foreign_cash_posting_mode=lambda p: "Foreign Cash",
+				_matrix_allows=lambda *a, **k: True,
+			),
+			"kamra.masters": SimpleNamespace(
+				disabled_payment_methods=lambda p: set(),
+				is_system_payment_method=lambda mode, p=None: False,
+				payment_tender_type=lambda mode, p=None: mode,
+			),
 			"kamra.settings": SimpleNamespace(list_setting=lambda p, k: ["USD"], get_setting=lambda p, k, d=0: d),
 		}):
 			exec(compile(module, str(KAMRA / "ledger.py"), "exec"), namespace)
