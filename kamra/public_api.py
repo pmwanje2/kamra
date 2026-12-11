@@ -302,7 +302,7 @@ def _central_login_policy() -> bool | None:
 
 def _social_logins(central_login: bool, paired_floor_device: bool = False) -> list[dict]:
 	"""Public display names only; generate OAuth state when a guest selects one."""
-	if frappe.session.user != "Guest":
+	if frappe.session.user != "Guest" or (not central_login and paired_floor_device):
 		return []
 	try:
 		filters = {"enable_social_login": 1}
@@ -319,7 +319,6 @@ def _social_logins(central_login: bool, paired_floor_device: bool = False) -> li
 	return [
 		{"name": key.name, "provider_name": key.provider_name or key.name}
 		for key in keys
-		if central_login or not paired_floor_device or key.name != "maximus"
 	]
 
 
@@ -348,7 +347,7 @@ def start_social_login(provider: str):
 		paired_floor_device = bool(str(cookies.get("ury_floor_device") or "").strip())
 		if central_login is None or (central_login and provider != "maximus"):
 			return {"auth_url": None}
-		if not central_login and paired_floor_device and provider == "maximus":
+		if not central_login and paired_floor_device:
 			return {"auth_url": None}
 		if isinstance(provider, str) and provider and frappe.db.exists(
 			"Social Login Key", {"name": provider, "enable_social_login": 1}

@@ -190,7 +190,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={clearSignOutError}
-            className="rounded border border-white/40 px-2 py-0.5 text-xs hover:bg-white/10"
+            className="rounded border border-on-solid/40 px-2 py-0.5 text-xs hover:bg-on-solid/10"
           >
             {t("Dismiss")}
           </button>

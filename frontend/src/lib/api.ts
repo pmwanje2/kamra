@@ -41,6 +41,30 @@ export type SessionChangeKind = "logout" | "login" | "changed"
 const SESSION_EVENT_KEY = "kamra_session_event"
 const PROPERTY_KEY = "kamra_property"
 const PROPERTY_USER_KEY = "kamra_property_user"
+
+function safeGetStorage(key: string): string | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null
+  } catch {
+    return null
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, value)
+  } catch {
+    /* private mode / quota / restricted storage */
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(key)
+  } catch {
+    /* ignore */
+  }
+}
 const TAB_ID =
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
@@ -93,13 +117,7 @@ function announceSessionChange(kind: SessionChangeKind = "changed") {
   } catch {
     /* ignore */
   }
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.setItem(SESSION_EVENT_KEY, JSON.stringify(payload))
-    } catch {
-      /* private mode / quota */
-    }
-  }
+  safeSetStorage(SESSION_EVENT_KEY, JSON.stringify(payload))
 }
 
 /** Subscribe to cross-tab sign-out and user-switch notifications via
@@ -333,7 +351,13 @@ export async function login(usr: string, pwd: string) {
 }
 
 export async function logout(options?: { onConfirmed?: () => void }) {
-  await doFetch("/api/method/logout", { method: "POST" })
+  try {
+    await doFetch("/api/method/logout", { method: "POST" })
+  } catch (err) {
+    // HTTP 401 means the server session has already expired/ended; complete
+    // local cleanup and redirect rather than trapping the user in authed state.
+    if ((err as { status?: number })?.status !== 401) throw err
+  }
   clearCurrentProperty()
   ;(window as unknown as { csrf_token?: string }).csrf_token = undefined
   try { sessionStorage.removeItem("kamra:app") } catch { /* ignore */ }
@@ -917,13 +941,12 @@ export const getDefaultProperty = () =>
 
 // Active property - set by the header switcher, read at call time.
 let currentProperty =
-  (typeof localStorage !== "undefined" ? localStorage.getItem(PROPERTY_KEY) : null) ||
+  safeGetStorage(PROPERTY_KEY) ||
   (whiteLabel() ? "" : DEMO_PROPERTY)
 
 // A stored selection (or demo default) is only a hint until hydration.
 let confirmedProperty = ""
-let currentPropertyUser =
-  typeof localStorage !== "undefined" ? localStorage.getItem(PROPERTY_USER_KEY) || "" : ""
+let currentPropertyUser = safeGetStorage(PROPERTY_USER_KEY) || ""
 
 export function getCurrentProperty(options?: { confirmedOnly: boolean }) {
   return options?.confirmedOnly && currentProperty !== confirmedProperty ? "" : currentProperty
@@ -933,14 +956,8 @@ export function clearCurrentProperty() {
   confirmedProperty = ""
   currentProperty = ""
   currentPropertyUser = ""
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.removeItem(PROPERTY_KEY)
-      localStorage.removeItem(PROPERTY_USER_KEY)
-    } catch {
-      /* ignore */
-    }
-  }
+  safeRemoveStorage(PROPERTY_KEY)
+  safeRemoveStorage(PROPERTY_USER_KEY)
 }
 
 export function setCurrentProperty(p: string, options?: { confirmed?: boolean; user?: string }) {
@@ -948,15 +965,9 @@ export function setCurrentProperty(p: string, options?: { confirmed?: boolean; u
   if (options?.confirmed) confirmedProperty = p.trim() ? p : ""
   else if (p !== currentProperty) confirmedProperty = ""
   currentProperty = p
-  if (typeof localStorage !== "undefined") {
-    try {
-      if (p) localStorage.setItem(PROPERTY_KEY, p)
-      else localStorage.removeItem(PROPERTY_KEY)
-      if (currentPropertyUser) localStorage.setItem(PROPERTY_USER_KEY, currentPropertyUser)
-    } catch {
-      /* ignore */
-    }
-  }
+  if (p) safeSetStorage(PROPERTY_KEY, p)
+  else safeRemoveStorage(PROPERTY_KEY)
+  if (currentPropertyUser) safeSetStorage(PROPERTY_USER_KEY, currentPropertyUser)
 }
 
 /** Bind stored kamra_property to the active authenticated user.
@@ -967,26 +978,26 @@ export function bindPropertyUser(user: string | null): boolean {
     clearCurrentProperty()
     return false
   }
-  const storedProperty = typeof localStorage !== "undefined" ? localStorage.getItem(PROPERTY_KEY) || "" : ""
-  const storedOwner = typeof localStorage !== "undefined" ? localStorage.getItem(PROPERTY_USER_KEY) || "" : ""
+  const storedProperty = safeGetStorage(PROPERTY_KEY) || ""
+  const storedOwner = safeGetStorage(PROPERTY_USER_KEY) || ""
   const owner = storedOwner || currentPropertyUser
   if (owner && owner !== user) {
     clearCurrentProperty()
     currentPropertyUser = user
-    if (typeof localStorage !== "undefined") {
-      try { localStorage.setItem(PROPERTY_USER_KEY, user) } catch { /* ignore */ }
-    }
+    safeSetStorage(PROPERTY_USER_KEY, user)
+    announceSessionChange("login")
     return false
   }
   if (!storedProperty) {
-    if (currentProperty && currentProperty !== (whiteLabel() ? "" : DEMO_PROPERTY)) {
+    if (
+      (currentPropertyUser && currentPropertyUser !== user) ||
+      (currentProperty && currentProperty !== (whiteLabel() ? "" : DEMO_PROPERTY))
+    ) {
       currentProperty = ""
     }
     confirmedProperty = ""
     currentPropertyUser = user
-    if (typeof localStorage !== "undefined") {
-      try { localStorage.setItem(PROPERTY_USER_KEY, user) } catch { /* ignore */ }
-    }
+    safeSetStorage(PROPERTY_USER_KEY, user)
     return false
   }
   if (!owner) {
@@ -1008,19 +1019,11 @@ export function validateCurrentProperty(properties: Pick<PropertyRow, "name">[],
   if (properties.length === 0) {
     confirmedProperty = ""
     currentProperty = ""
-    if (typeof localStorage !== "undefined") {
-      try {
-        localStorage.removeItem(PROPERTY_KEY)
-        if (currentPropertyUser) localStorage.setItem(PROPERTY_USER_KEY, currentPropertyUser)
-      } catch {
-        /* ignore */
-      }
-    }
+    safeRemoveStorage(PROPERTY_KEY)
+    if (currentPropertyUser) safeSetStorage(PROPERTY_USER_KEY, currentPropertyUser)
     return ""
   }
-  const candidate =
-    currentProperty ||
-    (typeof localStorage !== "undefined" ? localStorage.getItem(PROPERTY_KEY) || "" : "")
+  const candidate = currentProperty || safeGetStorage(PROPERTY_KEY) || ""
   const valid = properties.find(p => p.name === candidate)
   const selected = (valid ?? properties[0]).name
   setCurrentProperty(selected, { confirmed: true, user: currentPropertyUser || user })

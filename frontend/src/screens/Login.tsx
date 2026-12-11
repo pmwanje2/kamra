@@ -93,7 +93,7 @@ export default function Login(props: { onSuccess: () => void }) {
       await login(u, p)
       // Navigation + the production CSRF re-boot are handled by the /login
       // route (LoginPage.onSuccess).
-      sessionStorage.removeItem("kamra_session_ended")
+      try { sessionStorage.removeItem("kamra_session_ended") } catch { /* ignore */ }
       props.onSuccess()
     } catch {
       setError(t("Wrong email, username, or password."))
@@ -131,7 +131,7 @@ export default function Login(props: { onSuccess: () => void }) {
     )
   }
 
-  const providers = info.social_logins ?? []
+  const providers = !info.central_login && info.paired_floor_device ? [] : (info.social_logins ?? [])
   const version = versionLabel(info)
 
   if (info.central_login) {
@@ -153,7 +153,12 @@ export default function Login(props: { onSuccess: () => void }) {
     )
   }
 
-  const sessionEnded = sessionStorage.getItem("kamra_session_ended") === "1"
+  let sessionEnded = false
+  try {
+    sessionEnded = sessionStorage.getItem("kamra_session_ended") === "1"
+  } catch {
+    /* restricted storage */
+  }
 
   return (
     <div
