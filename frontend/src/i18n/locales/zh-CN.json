@@ -8092,5 +8092,11 @@
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "离店日期必须在入住日期当天或之后。当日入住需要钟点房房价。",
   "Fewer nights": "减少晚数",
   "More nights": "增加晚数",
-  "Due {foreign} ≈ {home}": "应付 {foreign} ≈ {home}"
+  "Due {foreign} ≈ {home}": "应付 {foreign} ≈ {home}",
+  "More details ▾": "更多详情 ▾",
+  "{contract} / night": "{contract} / 晚",
+  "{date}: {contract}": "{date}：{contract}",
+  "Enter a valid email address.": "请输入有效的电子邮箱地址。",
+  "Leaving early: {n} night unused": "提前离店：{n} 晚未使用",
+  "Booked to {booked}. Shortening ends the stay {date} and puts the room back on sale; an early-departure charge ({fee}) applies for unused nights.": "原订至 {booked}。缩短后住宿于 {date} 结束，客房恢复销售；未使用间夜适用提前离店费用（{fee}）。"
 }

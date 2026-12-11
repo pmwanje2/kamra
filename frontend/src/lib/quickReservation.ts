@@ -23,7 +23,12 @@ export interface PriceCurrency {
   age_days?: number | null
   stale?: boolean
 }
-export interface Options extends BookingOptions {
+export interface Options extends Omit<BookingOptions, "room_types"> {
+  room_types: (BookingOptions["room_types"][number] & {
+    bed_type?: string | null
+    room_type_code?: string | null
+  })[]
+  default_room_type?: string | null
   price_currencies?: PriceCurrency[]
   salutations?: (Choice | string)[]
   origin_codes?: (Choice | string)[]
@@ -99,7 +104,7 @@ export interface Line {
   dirtyRoomSupervisor?: string
   dirtyRoomPin?: string
 }
-export function newStay(initial: BookingInitial) {
+export function newStay(initial: BookingInitial & { email?: string }) {
   const date = initial.date || todayPlus(0)
   const first: Line = {
     id: 1,
@@ -125,6 +130,7 @@ export function newStay(initial: BookingInitial) {
     guest_name: initial.guest_name || "",
     salutation: initial.salutation || "",
     phone: initial.phone || "",
+    email: initial.email || "",
     compSupervisor: "",
     compPin: "",
     staff_beneficiary: "",
@@ -685,9 +691,12 @@ export function bookingRequest(
     method: "kamra.api.create_booking",
     args: {
       ...args,
+      email: s.email?.trim() || undefined,
       source: s.source || undefined,
       market_segment: s.market_segment || undefined,
-      instructions: s.notes ? [{ department: "Front Desk", instruction: s.notes }] : undefined,
+      instructions: s.notes
+        ? [{ department: "Front Desk", instruction: s.notes, trace_date: s.check_in_date }]
+        : undefined,
       stay_details: s.eta ? { arrival_datetime: s.check_in_date + " " + s.eta } : undefined,
       status: s.mode === "Hold" ? "Held" : s.status,
       ...(holdExpiresOn ? { hold_expires_on: holdExpiresOn } : {}),
@@ -738,6 +747,7 @@ export function handoff(s: Stay) {
     guest: s.guest,
     guest_name: s.guest_name,
     phone: s.phone,
+    email: s.email,
     salutation: s.salutation,
   }
 }
@@ -849,6 +859,23 @@ export function resolveOvernightPlan(
   return untyped ? untyped.name : ""
 }
 
+const NON_SLEEPING_ROOM_RE =
+  /\b(conference|meeting|boardroom|banquet|ballroom|event\s+hall|function\s+(?:room|hall|space)|venue|auditorium)\b/i
+
+export function defaultRoomType(options: Options | null | undefined): string {
+  const types = options?.room_types ?? []
+  if (!types.length) return ""
+  const serverDefault = options?.default_room_type
+  if (serverDefault && types.some((rt) => rt.name === serverDefault)) return serverDefault
+  const sleeping = types.filter(
+    (rt) => !NON_SLEEPING_ROOM_RE.test(`${rt.room_type_name ?? ""} ${rt.room_type_code ?? ""}`),
+  )
+  const pool = sleeping.length ? sleeping : types
+  const withBed = pool.filter((rt) => Boolean(rt.bed_type?.trim()))
+  const chosen = withBed.length ? withBed : pool
+  return chosen[0]?.name ?? types[0].name
+}
+
 export function applyStayDates(
   prev: Stay,
   patch: Partial<Stay>,
@@ -856,12 +883,25 @@ export function applyStayDates(
   rememberedOvernight?: Record<number, string>,
 ): Partial<Stay> {
   const nextCheckIn = patch.check_in_date ?? prev.check_in_date
-  const nextCheckOut = patch.check_out_date ?? prev.check_out_date
+  let nextCheckOut = patch.check_out_date ?? prev.check_out_date
   if (!parseDate(nextCheckIn) || !parseDate(nextCheckOut)) return patch
   const prevValid = Boolean(parseDate(prev.check_in_date) && parseDate(prev.check_out_date))
   const prevNights = prevValid ? stayNights(prev.check_in_date, prev.check_out_date) : 1
+  let effectivePatch = patch
+  if (
+    "check_in_date" in patch &&
+    !("check_out_date" in patch) &&
+    (nextCheckIn > prev.check_out_date || (prevNights > 0 && nextCheckIn >= prev.check_out_date))
+  ) {
+    const keepNights = prevNights > 0 ? prevNights : canSellDayUse(options) ? 0 : 1
+    const shifted = shiftDate(nextCheckIn, keepNights)
+    if (shifted) {
+      nextCheckOut = shifted
+      effectivePatch = { ...patch, check_out_date: shifted }
+    }
+  }
   const nextNights = stayNights(nextCheckIn, nextCheckOut)
-  const baseRooms = patch.rooms ?? prev.rooms
+  const baseRooms = effectivePatch.rooms ?? prev.rooms
 
   if (nextNights === 0 && canSellDayUse(options)) {
     let roomsChanged = false
@@ -884,8 +924,8 @@ export function applyStayDates(
     const timePatch: Partial<Stay> = {}
     if (
       prevNights > 0 &&
-      !("check_in_time" in patch) &&
-      !("check_out_time" in patch) &&
+      !("check_in_time" in effectivePatch) &&
+      !("check_out_time" in effectivePatch) &&
       prev.check_in_time &&
       prev.check_out_time &&
       prev.check_out_time <= prev.check_in_time
@@ -894,7 +934,7 @@ export function applyStayDates(
       timePatch.check_out_time = "18:00"
     }
     return {
-      ...patch,
+      ...effectivePatch,
       ...timePatch,
       ...(roomsChanged ? { rooms: updatedRooms } : {}),
     }
@@ -919,8 +959,8 @@ export function applyStayDates(
     const timePatch: Partial<Stay> = {}
     if (
       prevNights === 0 &&
-      !("check_in_time" in patch) &&
-      !("check_out_time" in patch) &&
+      !("check_in_time" in effectivePatch) &&
+      !("check_out_time" in effectivePatch) &&
       prev.check_in_time === "10:00" &&
       prev.check_out_time === "18:00" &&
       options?.property?.checkin_time &&
@@ -930,13 +970,13 @@ export function applyStayDates(
       timePatch.check_out_time = options.property.checkout_time.slice(0, 5)
     }
     return {
-      ...patch,
+      ...effectivePatch,
       ...timePatch,
       ...(roomsChanged ? { rooms: updatedRooms } : {}),
     }
   }
 
-  return patch
+  return effectivePatch
 }
 
 export function validateStay(s: Stay, options: Options | null) {
@@ -944,6 +984,8 @@ export function validateStay(s: Stay, options: Options | null) {
   if (!s.guest_name.trim()) issues.push(["booking-guest", "Enter the guest name."])
   if (s.phone && !isPhoneComplete(s.phone, options?.property?.country))
     issues.push(["booking-phone", "Enter a valid guest phone."])
+  if (s.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.email.trim()))
+    issues.push(["booking-email", "Enter a valid email address."])
   if (s.mode === "Walk-in" && !s.rooms[0].room) issues.push(["", "Select a room."])
   const validDates = Boolean(parseDate(s.check_in_date) && parseDate(s.check_out_date))
   const nights = validDates ? stayNights(s.check_in_date, s.check_out_date) : -1

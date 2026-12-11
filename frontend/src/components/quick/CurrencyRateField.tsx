@@ -240,6 +240,8 @@ export default function CurrencyRateField({
             type="button"
             disabled={!currency}
             aria-label={t("Edit nightly rate")}
+            title={t("Edit nightly rate")}
+            className="inline-flex items-center gap-1 border border-line bg-surface text-xs font-medium text-secondary-ink hover:border-control hover:text-ink"
             onClick={() =>
               change({
                 fixed_rate: {
@@ -252,7 +254,8 @@ export default function CurrencyRateField({
               })
             }
           >
-            <Pencil size={16} />
+            <Pencil size={14} aria-hidden />
+            <span>{t("Set rate")}</span>
           </button>
         </>
       ) : (

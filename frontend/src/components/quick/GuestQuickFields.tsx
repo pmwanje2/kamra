@@ -50,23 +50,27 @@ export default function GuestQuickFields({
       live = false
     }
   }, [stay.guest, stay.phone])
+  const salutations = choices(options?.salutations)
+  const showSalutation = salutations.length > 0 || Boolean(stay.salutation)
   return (
     <section className="quick-grid">
-      <label>
-        {t("Salutation")}
-        <select
-          aria-label={t("Salutation")}
-          value={stay.salutation}
-          onChange={(e) => change({ salutation: e.target.value })}
-        >
-          <option />
-          {choices(options?.salutations).map((s) => (
-            <option key={s.value} value={s.value}>
-              {t(s.label)}
-            </option>
-          ))}
-        </select>
-      </label>
+      {showSalutation && (
+        <label>
+          {t("Salutation")}
+          <select
+            aria-label={t("Salutation")}
+            value={stay.salutation}
+            onChange={(e) => change({ salutation: e.target.value })}
+          >
+            <option />
+            {salutations.map((s) => (
+              <option key={s.value} value={s.value}>
+                {t(s.label)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div>
         <label>
           {t("Guest name")}
@@ -86,6 +90,7 @@ export default function GuestQuickFields({
                 guest: h.name,
                 guest_name: h.full_name,
                 phone: h.phone || "",
+                email: h.email || "",
                 salutation: h.salutation || "",
                 vip: !!h.vip,
               })
