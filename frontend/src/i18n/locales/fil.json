@@ -2306,6 +2306,7 @@
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Ang pag-alis ay dapat sa araw ng pagdating o pagkatapos nito. Ang pananatili sa parehong araw ay nangangailangan ng taripa para sa paggamit sa araw.",
   "Fewer nights": "Mas kaunting gabi",
   "More nights": "Mas maraming gabi",
+  "Due {foreign} ≈ {home}": "Babayaran {foreign} ≈ {home}",
   "Agreed rate": "Napagkasunduang presyo",
   "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Napagkasunduan: {amount} ({basis}) @ {rate} = {home}; nakalathala {published}",
   "Agreed: {amount} ({basis}) @ {rate} = {home}": "Napagkasunduan: {amount} ({basis}) @ {rate} = {home}",

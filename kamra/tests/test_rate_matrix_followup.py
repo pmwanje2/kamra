@@ -1633,6 +1633,7 @@ class R4HydrogenFollowupPrecisionTest(QuotePatches, RateMatrixHarness):
 				authorized_posting_mode=_unrestricted_posting_mode,
 				record_cashier_txn=lambda *a, **kw: None,
 				filter_allowed_modes=lambda prop, modes: list(modes),
+				cashier_allowed_modes=lambda prop: None,
 				till_state=lambda prop: {"open": True, "session": "SESS-1", "can_open": True, "who_can_open": []},
 			),
 			"kamra.masters": stub_module(
@@ -1956,6 +1957,18 @@ class R4HydrogenFollowupPrecisionTest(QuotePatches, RateMatrixHarness):
 			self.assertEqual(res_drift.advance_paid, 0.0)
 
 	def test_r4_p1_payment_rate_and_foreign_kwd_on_usd_hotel_preserve_3dp(self):
+		self.enterContext(
+			patch.dict(
+				sys.modules,
+				{
+					"kamra.settings": stub_module(
+						"kamra.settings",
+						list_setting=lambda prop, key: ["KWD", "EUR", "GBP"] if key == "fx_currencies" else [],
+						get_setting=lambda prop, key, default=0: default,
+					),
+				},
+			)
+		)
 		self.records["Exchange Rate"] = [
 			Doc(
 				property="USD Hotel", currency="KWD", rate_date="2026-11-24",

@@ -8123,6 +8123,7 @@
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "يجب أن يكون تاريخ المغادرة في يوم الوصول أو بعده. تتطلب الإقامات في اليوم نفسه سعر استخدام نهاري.",
   "Fewer nights": "ليالٍ أقل",
   "More nights": "ليالٍ أكثر",
+  "Due {foreign} ≈ {home}": "المستحق {foreign} ≈ {home}",
   "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "المتفق عليه: {amount} ({basis}) @ {rate} = {home}؛ المنشور {published}",
   "Agreed: {amount} ({basis}) @ {rate} = {home}": "المتفق عليه: {amount} ({basis}) @ {rate} = {home}",
   "Agreed: {amount} @ {rate} = {home}; published {published}": "المتفق عليه: {amount} @ {rate} = {home}؛ المنشور {published}",

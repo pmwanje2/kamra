@@ -9,6 +9,8 @@ from frappe.utils import cint, getdate, now_datetime
 
 from kamra import approval_policy, erp_bridge, pricing
 from kamra.business_date import get_business_date
+from kamra.fx_staleness import fx_age_fields as _fx_age_fields
+from kamra.fx_staleness import non_negative_setting as _non_negative_setting
 from kamra.settings import get_setting
 
 
@@ -16,12 +18,6 @@ class RateVarianceConfirmationRequired(frappe.ValidationError):
 	"""A hand-entered fixed rate differs from the published rate by more than
 	rate_variance_confirm_pct; review the home equivalent and pass
 	confirm_rate_variance=1 (or fixed_rate_confirm_variance=1)."""
-
-
-def _non_negative_setting(property, key) -> Decimal:
-	raw = get_setting(property, key, 0)
-	dec = _finite_non_negative_rate(raw)
-	return dec if dec is not None else Decimal(0)
 
 
 def _fmt_currency_amount(amount, currency) -> str:
@@ -598,23 +594,16 @@ def record_booking(doc, plan, gate, approver, terms):
 def _enrich_price_currency(row, business_date, warning_days: int, home: str) -> dict:
 	is_home = (row.get("currency") or "").strip().upper() == (home or "").strip().upper()
 	raw_date = row.get("rate_date") if row.get("rate_date") is not None else row.get("date")
-	rate_date = None
-	if raw_date:
-		try:
-			rate_date = str(getdate(raw_date))
-		except (TypeError, ValueError):
-			rate_date = None
+	age = _fx_age_fields(raw_date, business_date, warning_days)
 	if is_home:
-		biz = str(getdate(business_date)) if business_date else rate_date
-		return {**row, "rate_date": biz, "age_days": 0, "stale": False}
-	age_days = None
-	if rate_date and business_date:
-		try:
-			age_days = max(0, int((getdate(business_date) - getdate(rate_date)).days))
-		except (TypeError, ValueError):
-			age_days = None
-	stale = bool(warning_days > 0 and age_days is not None and age_days > warning_days)
-	return {**row, "rate_date": rate_date, "age_days": age_days, "stale": stale}
+		biz = None
+		if business_date:
+			try:
+				biz = str(getdate(business_date))
+			except (TypeError, ValueError):
+				biz = None
+		return {**row, "rate_date": biz or age["rate_date"], "age_days": 0, "stale": False}
+	return {**row, **age}
 
 
 def price_currencies(property):

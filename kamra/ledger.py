@@ -3917,6 +3917,88 @@ def settlement_rate(property: str, currency: str, day) -> dict:
 	frappe.throw(_("KMR-FX-001 / HSP-CASHIER-FX-RATE: No approved {0}→{1} book rate valid on {2}; Finance publishes it in Currency Exchange.").format(currency, home, day))
 
 
+def _tender_currencies(property: str, mode: str | None = None) -> set[str]:
+	"""Currencies accepted for payment at `property` (optionally scoped to `mode`).
+
+	Delegates directly to `kamra.localization._matrix_allows` and mirrors
+	`kamra.cashier.authorized_posting_mode` so tenderability always agrees with posting.
+	"""
+	from kamra.cashier import cashier_allowed_modes
+	from kamra.localization import (
+		_matrix_allows,
+		foreign_cash_posting_mode,
+		tender_modes,
+	)
+	from kamra.masters import (
+		disabled_payment_methods,
+		is_system_payment_method,
+		payment_tender_type,
+	)
+	from kamra.settings import list_setting
+
+	mode = (mode or "").strip() or None
+	home = home_currency(property)
+	allowed = cashier_allowed_modes(property)
+	matrix = tender_modes(property)
+
+	if matrix is None:
+		fx = {
+			code.strip().upper()
+			for code in (list_setting(property, "fx_currencies") or ())
+			if isinstance(code, str) and code.strip()
+		}
+		if not mode:
+			return fx
+		disabled = disabled_payment_methods(property)
+		if mode in disabled or (allowed is not None and mode not in allowed):
+			return set()
+		tender = payment_tender_type(mode, property)
+		out = set()
+		for code in {home} | fx:
+			if not _matrix_allows(None, mode, code, tender, property=property, home=home):
+				continue
+			if code != home and tender == "Cash" and is_system_payment_method(mode, property):
+				posted = foreign_cash_posting_mode(property)
+				if posted is None or (allowed is not None and posted not in allowed):
+					continue
+			out.add(code)
+		return out
+
+	disabled = disabled_payment_methods(property)
+	enabled_matrix = [row for row in matrix if row["mode"] not in disabled]
+	all_codes = {code.upper() for row in enabled_matrix for code in row["currencies"]}
+
+	def _mode_allows(candidate_mode: str, code: str) -> bool:
+		if candidate_mode in disabled or (allowed is not None and candidate_mode not in allowed):
+			return False
+		tender = payment_tender_type(candidate_mode, property)
+		if not _matrix_allows(enabled_matrix, candidate_mode, code, tender, property=property, home=home):
+			return False
+		if code != home and tender == "Cash" and is_system_payment_method(candidate_mode, property):
+			posted = foreign_cash_posting_mode(property)
+			if posted is None or (allowed is not None and posted not in allowed):
+				return False
+		return True
+
+	if mode:
+		return {code for code in all_codes if _mode_allows(mode, code)}
+	candidate_modes = list(dict.fromkeys([*(row["mode"] for row in enabled_matrix), *(allowed or ())]))
+	return {
+		code
+		for candidate_mode in candidate_modes
+		for code in all_codes
+		if _mode_allows(candidate_mode, code)
+	}
+
+
+def _payment_fx_age(property: str, rate_date, business_date) -> dict:
+	"""FX staleness metadata (`rate_date`, `age_days`, `stale`) matching K-RATE-GUARD."""
+	from kamra.fx_staleness import fx_age_fields, non_negative_setting
+
+	warning_days = int(non_negative_setting(property, "fx_stale_warning_days"))
+	return fx_age_fields(rate_date, business_date, warning_days)
+
+
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Kamra Agent", "Night Auditor", "Revenue Manager")
 def list_exchange_rates(property: str, currency: str | None = None):
@@ -3947,21 +4029,17 @@ def list_exchange_rates(property: str, currency: str | None = None):
 	currencies = {currency} if currency else _posting_currencies(property, home, today, seen)
 	pairs = sorted({c.upper() for c in currencies if c and len(c) == 3 and c.isascii() and c.isalpha()} - {home})
 	posting = [posting_fx_status(property, code, today) for code in pairs]
-	from kamra.cashier import cashier_allowed_modes
-	from kamra.localization import tender_modes
-	from kamra.settings import list_setting
-
-	matrix = tender_modes(property)
-	if matrix is None:
-		tenders = {code.upper() for code in list_setting(property, "fx_currencies")}
-	else:
-		allowed = cashier_allowed_modes(property)
-		tenders = {code for row in matrix if allowed is None or row["mode"] in allowed
-		           for code in row["currencies"]}
+	tenders = _tender_currencies(property)
 	window = _settlement_window()
 	settlement = [
-		{**_settlement_terms(r["rate"], r["date"], window), "currency": r["currency"],
-		 "currency_decimals": _minor_unit(r["currency"]), "settlement_rate": r["rate"], "tenderable": r["currency"] in tenders}
+		{
+			**_settlement_terms(r["rate"], r["date"], window),
+			**_payment_fx_age(property, r["date"], today),
+			"currency": r["currency"],
+			"currency_decimals": _minor_unit(r["currency"]),
+			"settlement_rate": r["rate"],
+			"tenderable": r["currency"] in tenders,
+		}
 		for r in posting if r["status"] == "Available"
 	]
 	return {"business_date": today, "rates": latest, "posting_rates": posting,
@@ -4416,14 +4494,44 @@ def _settlement_window() -> int:
 @frappe.whitelist()
 @require_roles("Front Desk", "Finance", "Night Auditor", "Kamra Agent")
 def payment_rate(property: str, currency: str, amount: float | None = None,
-                 folio: str | None = None, reservation: str | None = None) -> dict:
+                 folio: str | None = None, reservation: str | None = None,
+                 mode: str | None = None, for_refund: bool = False) -> dict:
 	"""Resolve the Finance-published settlement rate for this property's open business day."""
 	from babel.numbers import get_currency_precision
 	from frappe.utils import add_days
 	currency = (currency or "").strip().upper()
+	mode = (mode or "").strip() or None
 	home = home_currency(property)
 	if currency == home:
 		frappe.throw(f"{currency} is this hotel's own currency.")
+	if amount is not None and currency not in _tender_currencies(property, mode=mode):
+		if for_refund:
+			if mode:
+				frappe.throw(
+					frappe._(
+						"KMR-FX-003: {0} is not accepted as {1} at this property. "
+						"Take a currency listed under Exchange rates, or record the refund in {2}. Nothing was refunded."
+					).format(currency, mode, home)
+				)
+			frappe.throw(
+				frappe._(
+					"KMR-FX-003: {0} is not accepted for refunds at this property. "
+					"Take a currency listed under Exchange rates, or record the refund in {1}. Nothing was refunded."
+				).format(currency, home)
+			)
+		if mode:
+			frappe.throw(
+				frappe._(
+					"KMR-FX-003: {0} is not accepted as {1} at this property. "
+					"Take a currency listed under Exchange rates, or record the payment in {2}. Nothing was paid."
+				).format(currency, mode, home)
+			)
+		frappe.throw(
+			frappe._(
+				"KMR-FX-003: {0} is not accepted for payment at this property. "
+				"Take a currency listed under Exchange rates, or record the payment in {1}. Nothing was paid."
+			).format(currency, home)
+		)
 	bd = get_business_date(property)
 	terms = settlement_rate(property, currency, bd)
 	window = _settlement_window()
@@ -4432,7 +4540,8 @@ def payment_rate(property: str, currency: str, amount: float | None = None,
 		fields=["max_exchange"], order_by="rate_date desc, creation desc", limit_page_length=1)
 	max_exchange = rows[0].max_exchange if rows else 0
 	rate = terms["rate"]
-	out = {**terms, "currency": currency, "home_currency": home,
+	fx_age = _payment_fx_age(property, terms.get("rate_date"), bd)
+	out = {**terms, **fx_age, "currency": currency, "home_currency": home,
 	       "max_exchange": max_exchange, "window_days": window}
 	if amount is not None:
 		try:

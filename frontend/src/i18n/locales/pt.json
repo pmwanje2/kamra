@@ -8017,6 +8017,7 @@
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "A saída deve ser na data de chegada ou depois. Estadias no mesmo dia exigem uma tarifa de uso diurno.",
   "Fewer nights": "Menos noites",
   "More nights": "Mais noites",
+  "Due {foreign} ≈ {home}": "Devido {foreign} ≈ {home}",
   "Agreed: {amount} ({basis}) @ {rate} = {home}; published {published}": "Acordado: {amount} ({basis}) @ {rate} = {home}; publicado {published}",
   "Agreed: {amount} ({basis}) @ {rate} = {home}": "Acordado: {amount} ({basis}) @ {rate} = {home}",
   "Agreed: {amount} @ {rate} = {home}; published {published}": "Acordado: {amount} @ {rate} = {home}; publicado {published}",

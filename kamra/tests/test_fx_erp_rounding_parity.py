@@ -209,6 +209,7 @@ class TestFxErpRoundingParitySiteless(unittest.TestCase):
 		self.utils.flt = self.flt
 		self.utils.cint = _cint
 		self.utils.add_days = add_days
+		self.utils.getdate = lambda val: date.fromisoformat(str(val))
 
 		self.frappe = SimpleNamespace(
 			ValidationError=_ValidationError,
@@ -265,11 +266,12 @@ class TestFxErpRoundingParitySiteless(unittest.TestCase):
 			"_currency_places": lambda prop: get_precision(self.home_ccy),
 			"_refund_folio_payment": fake_refund_writer,
 		}
-		_load_functions(
-			"ledger.py",
-			("_money", "round_cents", "_round_currency", "_parse_currency_amount", "fx_to_home", "home_to_fx", "payment_rate"),
-			self.ns,
+		_ledger_src = _ast_functions("ledger.py")
+		_ledger_names = tuple(
+			n for n in ("_money", "round_cents", "_round_currency", "_parse_currency_amount", "fx_to_home", "home_to_fx", "_tender_currencies", "_payment_fx_age", "payment_rate")
+			if n in _ledger_src
 		)
+		_load_functions("ledger.py", _ledger_names, self.ns)
 		_load_functions("pos_interface.py", ("_convert_to_home",), self.ns)
 		_load_functions("api.py", ("refund_folio_payment",), self.ns)
 
@@ -306,14 +308,32 @@ class TestFxErpRoundingParitySiteless(unittest.TestCase):
 
 		cashier_mod = ModuleType("kamra.cashier")
 		cashier_mod.authorized_posting_mode = lambda prop, mode, foreign=False: mode
+		cashier_mod.cashier_allowed_modes = lambda prop: None
 
 		localization_mod = ModuleType("kamra.localization")
 		localization_mod.FOREIGN_CURRENCY_TENDER_TYPES = ("Foreign Cash", "Bank Transfer")
 		localization_mod.assert_payment_mode = lambda *a, **kw: None
 		localization_mod.money_text = lambda prop, amt: f"{self.home_ccy} {amt:,.0f}"
+		localization_mod.tender_modes = lambda prop: None
+		localization_mod.foreign_cash_posting_mode = lambda prop: "Foreign Cash"
+		localization_mod._matrix_allows = lambda matrix, mode, currency, tender_type, *, property, home: (
+			(tender_type != "Foreign Cash" if currency == home else tender_type in localization_mod.FOREIGN_CURRENCY_TENDER_TYPES)
+			and (matrix is None or any(row["mode"] == mode and currency in row["currencies"] for row in matrix))
+		)
+
+		settings_mod = ModuleType("kamra.settings")
+		settings_mod.list_setting = lambda prop, key: list(self.rates) if key == "fx_currencies" else []
+		settings_mod.get_setting = lambda prop, key, default=0: default
 
 		masters_mod = ModuleType("kamra.masters")
 		masters_mod.default_mode_for_tender = lambda prop, tender: tender
+		masters_mod.disabled_payment_methods = lambda prop: set()
+		masters_mod.is_system_payment_method = lambda mode, prop=None: mode in (
+			"Cash",
+			"Foreign Cash",
+			"Card",
+			"Bank Transfer",
+		)
 		masters_mod.payment_tender_type = lambda mode, prop=None: (
 			"Foreign Cash" if mode in ("Cash", "Foreign Cash") else mode
 		)
@@ -339,6 +359,7 @@ class TestFxErpRoundingParitySiteless(unittest.TestCase):
 					"kamra.masters": masters_mod,
 					"kamra.pricing": pricing_mod,
 					"kamra.business_date": business_date_mod,
+					"kamra.settings": settings_mod,
 				},
 			)
 		)
