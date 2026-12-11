@@ -80,6 +80,33 @@ class TestKpiParitySiteless(unittest.TestCase):
 		]
 		self.assertEqual(offenders, [], f"frappe.db.sql f-string in credit_note_basis.py at lines {offenders}")
 
+	def test_credit_note_basis_avoids_semgrep_identical_is_comparison(self):
+		"""Semgrep identical-is-comparison flags `frappe is None` after `try: import frappe / except: frappe = None`."""
+		path = KAMRA / "credit_note_basis.py"
+		tree = ast.parse(path.read_text(encoding="utf-8"))
+		offenders = [
+			node.lineno
+			for node in ast.walk(tree)
+			if isinstance(node, ast.Compare)
+			and any(isinstance(op, (ast.Is, ast.IsNot)) for op in node.ops)
+			and isinstance(node.left, ast.Name)
+			and node.left.id == "frappe"
+		]
+		self.assertEqual(offenders, [], f"Use `not frappe` instead of `frappe is None` in credit_note_basis.py at lines {offenders}")
+
+	def test_backend_translation_extractor_recognizes_k_figures_2_runtime_labels(self):
+		"""extract_backend_strings must extract runtime report labels so check_backend_translations.py --lang fr passes."""
+		import subprocess
+		import sys
+
+		proc = subprocess.run(
+			[sys.executable, str(KAMRA.parent / "scripts" / "i18n" / "check_backend_translations.py"), "--lang", "fr"],
+			cwd=str(KAMRA.parent),
+			capture_output=True,
+			text=True,
+		)
+		self.assertEqual(proc.returncode, 0, f"check_backend_translations.py --lang fr failed:\n{proc.stdout}\n{proc.stderr}")
+
 	def test_backend_translation_csvs_cover_k_figures_2_messages(self):
 		required = (
 			"Revenue total (net of VAT)",
