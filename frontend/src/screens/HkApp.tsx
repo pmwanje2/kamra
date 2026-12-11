@@ -387,7 +387,17 @@ export default function HkApp() {
             <RefreshCw className="size-5 text-muted-ink" />
           </button>
           <button
-            onClick={() => logout().then(() => setAuth("anon"))}
+            onClick={async () => {
+              setNotice(null)
+              try {
+                await logout()
+                setAuth("anon")
+              } catch {
+                setNotice(
+                  t("Unable to sign out right now. Your session may still be active. Please try again."),
+                )
+              }
+            }}
             aria-label={t("Sign out")}
           >
             <LogOut className="size-5 text-muted-ink" />

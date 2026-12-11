@@ -1811,6 +1811,7 @@
   "Type the guest's name first.": "I-type muna ang pangalan ng guest.",
   "Type to find or create": "Mag-type para hanapin o gumawa",
   "Unable to load sign-in options.": "Hindi ma-load ang mga opsyon sa pag-sign in.",
+  "Unable to sign out right now. Your session may still be active. Please try again.": "Hindi makapag-sign out ngayon. Maaaring aktibo pa rin ang iyong session. Pakisubukan muli.",
   "Unassigned": "Walang assign",
   "Unassigned floor": "Walang floor",
   "unavailable": "hindi available",

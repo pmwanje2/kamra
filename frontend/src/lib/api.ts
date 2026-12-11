@@ -5,8 +5,6 @@
 // The served boot page injects the session's CSRF token as window.csrf_token
 // (see kamra/www/kamra.py). Frappe enforces it on POSTs from a logged-in
 // session; guests and the dev server (ignore_csrf) don't need it.
-import { safeAuthUrl } from "./safeAuthUrl"
-import { getSiteInfo } from "./siteInfo"
 import { htmlToText } from "./utils"
 import { t as translate } from "./i18n"
 import { getLang } from "./dir"
@@ -37,13 +35,141 @@ async function refreshCsrfToken(): Promise<boolean> {
 const isCsrfError = (status: number, body: string) =>
   status === 400 && body.includes("CSRFTokenError")
 
-// a sign-in or sign-out in one tab tells the others to take the new token
-const sessionChannel = typeof BroadcastChannel !== "undefined"
-  ? new BroadcastChannel("kamra-session") : null
-sessionChannel?.addEventListener("message", () => { void refreshCsrfToken() })
-function announceSessionChange() {
-  void refreshCsrfToken()
-  sessionChannel?.postMessage("changed")
+export const LOGOUT_REDIRECT_URL = "/login?redirect-to=/hotel&signed-out=1"
+export type SessionChangeKind = "logout" | "login" | "changed"
+
+const SESSION_EVENT_KEY = "kamra_session_event"
+const PROPERTY_KEY = "kamra_property"
+const PROPERTY_USER_KEY = "kamra_property_user"
+
+function safeGetStorage(key: string): string | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null
+  } catch {
+    return null
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, value)
+  } catch {
+    /* private mode / quota / restricted storage */
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(key)
+  } catch {
+    /* ignore */
+  }
+}
+const TAB_ID =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+
+let sessionChannel: BroadcastChannel | null = null
+let sessionChannelCtor: typeof BroadcastChannel | undefined
+function getSessionChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === "undefined") {
+    sessionChannel = null
+    sessionChannelCtor = undefined
+    return null
+  }
+  if (!sessionChannel || sessionChannelCtor !== BroadcastChannel) {
+    try { sessionChannel?.close() } catch { /* ignore */ }
+    sessionChannelCtor = BroadcastChannel
+    sessionChannel = new BroadcastChannel("kamra-session")
+  }
+  return sessionChannel
+}
+
+type SessionMessage = { type: SessionChangeKind; tabId?: string; nonce?: string }
+
+function parseSessionMessage(raw: unknown): SessionMessage | null {
+  if (raw === "logout" || raw === "login" || raw === "changed") return { type: raw }
+  let value: unknown = raw
+  if (typeof raw === "string") {
+    try { value = JSON.parse(raw) } catch { return null }
+  }
+  if (!value || typeof value !== "object") return null
+  const msg = value as { type?: unknown; tabId?: unknown; nonce?: unknown }
+  if (msg.type !== "logout" && msg.type !== "login" && msg.type !== "changed") return null
+  return {
+    type: msg.type,
+    tabId: typeof msg.tabId === "string" ? msg.tabId : undefined,
+    nonce: typeof msg.nonce === "string" ? msg.nonce : undefined,
+  }
+}
+
+function announceSessionChange(kind: SessionChangeKind = "changed") {
+  if (kind !== "logout") void refreshCsrfToken()
+  const payload = {
+    type: kind,
+    tabId: TAB_ID,
+    nonce: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+    at: Date.now(),
+  }
+  try {
+    getSessionChannel()?.postMessage(payload)
+  } catch {
+    /* ignore */
+  }
+  safeSetStorage(SESSION_EVENT_KEY, JSON.stringify(payload))
+}
+
+/** Subscribe to cross-tab sign-out and user-switch notifications via
+ *  BroadcastChannel with a localStorage `storage` event fallback. */
+export function subscribeSessionChange(onChange: (kind: SessionChangeKind) => void): () => void {
+  const seenNonces = new Set<string>()
+  const handle = (raw: unknown) => {
+    const msg = parseSessionMessage(raw)
+    if (!msg) return
+    if (msg.tabId && msg.tabId === TAB_ID) return
+    if (msg.nonce) {
+      if (seenNonces.has(msg.nonce)) return
+      seenNonces.add(msg.nonce)
+      if (seenNonces.size > 64) {
+        const first = seenNonces.values().next().value
+        if (first !== undefined) seenNonces.delete(first)
+      }
+    }
+    if (msg.type === "logout") {
+      clearCurrentProperty()
+      ;(window as unknown as { csrf_token?: string }).csrf_token = undefined
+      try { sessionStorage.removeItem("kamra:app") } catch { /* ignore */ }
+    } else {
+      confirmedProperty = ""
+      void refreshCsrfToken()
+    }
+    onChange(msg.type)
+  }
+
+  let channel: BroadcastChannel | null = null
+  const onMessage = (event: MessageEvent) => handle(event.data)
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      channel = new BroadcastChannel("kamra-session")
+      channel.addEventListener("message", onMessage)
+    } catch {
+      channel = null
+    }
+  }
+
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SESSION_EVENT_KEY && event.newValue) handle(event.newValue)
+  }
+  window.addEventListener("storage", onStorage)
+
+  return () => {
+    window.removeEventListener("storage", onStorage)
+    if (channel) {
+      channel.removeEventListener("message", onMessage)
+      try { channel.close() } catch { /* ignore */ }
+    }
+  }
 }
 
 /** The connection failed before a complete response arrived. */
@@ -104,6 +230,7 @@ async function doFetch(path: string, init?: FetchOptions, retried = false): Prom
     if (
       (res.status === 401 || res.status === 403) &&
       !path.includes("/api/method/login") &&
+      !path.includes("/api/method/logout") &&
       !path.includes("user.reset_password") &&
       !path.includes("user.update_password")
     ) {
@@ -219,17 +346,24 @@ export async function login(usr: string, pwd: string) {
     method: "POST",
     body: JSON.stringify({ usr, pwd }),
   })
-  confirmedProperty = ""
-  announceSessionChange()
+  clearCurrentProperty()
+  announceSessionChange("login")
 }
 
-export async function logout() {
-  const { idp_logout_url } = await getSiteInfo(true)
-  await doFetch("/api/method/logout", { method: "POST" })
-  confirmedProperty = ""
-  announceSessionChange()
-  if (!safeAuthUrl(idp_logout_url)) return false
-  window.location.assign(idp_logout_url)
+export async function logout(options?: { onConfirmed?: () => void }) {
+  try {
+    await doFetch("/api/method/logout", { method: "POST" })
+  } catch (err) {
+    // HTTP 401 means the server session has already expired/ended; complete
+    // local cleanup and redirect rather than trapping the user in authed state.
+    if ((err as { status?: number })?.status !== 401) throw err
+  }
+  clearCurrentProperty()
+  ;(window as unknown as { csrf_token?: string }).csrf_token = undefined
+  try { sessionStorage.removeItem("kamra:app") } catch { /* ignore */ }
+  options?.onConfirmed?.()
+  announceSessionChange("logout")
+  window.location.assign(LOGOUT_REDIRECT_URL)
   return true
 }
 
@@ -807,21 +941,93 @@ export const getDefaultProperty = () =>
 
 // Active property - set by the header switcher, read at call time.
 let currentProperty =
-  (typeof localStorage !== "undefined" ? localStorage.getItem("kamra_property") : null) ||
+  safeGetStorage(PROPERTY_KEY) ||
   (whiteLabel() ? "" : DEMO_PROPERTY)
 
 // A stored selection (or demo default) is only a hint until hydration.
 let confirmedProperty = ""
+let currentPropertyUser = safeGetStorage(PROPERTY_USER_KEY) || ""
 
 export function getCurrentProperty(options?: { confirmedOnly: boolean }) {
   return options?.confirmedOnly && currentProperty !== confirmedProperty ? "" : currentProperty
 }
 
-export function setCurrentProperty(p: string, options?: { confirmed: boolean }) {
+export function clearCurrentProperty() {
+  confirmedProperty = ""
+  currentProperty = ""
+  currentPropertyUser = ""
+  safeRemoveStorage(PROPERTY_KEY)
+  safeRemoveStorage(PROPERTY_USER_KEY)
+}
+
+export function setCurrentProperty(p: string, options?: { confirmed?: boolean; user?: string }) {
+  if (options?.user !== undefined) currentPropertyUser = options.user
   if (options?.confirmed) confirmedProperty = p.trim() ? p : ""
   else if (p !== currentProperty) confirmedProperty = ""
   currentProperty = p
-  if (typeof localStorage !== "undefined") localStorage.setItem("kamra_property", p)
+  if (p) safeSetStorage(PROPERTY_KEY, p)
+  else safeRemoveStorage(PROPERTY_KEY)
+  if (currentPropertyUser) safeSetStorage(PROPERTY_USER_KEY, currentPropertyUser)
+}
+
+/** Bind stored kamra_property to the active authenticated user.
+ *  Returns true when an unconfirmed/unowned stored property still needs
+ *  validation against kamra.api.my_properties. */
+export function bindPropertyUser(user: string | null): boolean {
+  if (!user || user === "Guest") {
+    clearCurrentProperty()
+    return false
+  }
+  const storedProperty = safeGetStorage(PROPERTY_KEY) || ""
+  const storedOwner = safeGetStorage(PROPERTY_USER_KEY) || ""
+  const owner = storedOwner || currentPropertyUser
+  if (owner && owner !== user) {
+    clearCurrentProperty()
+    currentPropertyUser = user
+    safeSetStorage(PROPERTY_USER_KEY, user)
+    announceSessionChange("login")
+    return false
+  }
+  if (!storedProperty) {
+    if (
+      (currentPropertyUser && currentPropertyUser !== user) ||
+      (currentProperty && currentProperty !== (whiteLabel() ? "" : DEMO_PROPERTY))
+    ) {
+      currentProperty = ""
+    }
+    confirmedProperty = ""
+    currentPropertyUser = user
+    safeSetStorage(PROPERTY_USER_KEY, user)
+    return false
+  }
+  if (!owner) {
+    confirmedProperty = ""
+    currentProperty = storedProperty
+    currentPropertyUser = user
+    return true
+  }
+  currentPropertyUser = user
+  if (currentProperty !== storedProperty) {
+    currentProperty = storedProperty
+    confirmedProperty = ""
+  }
+  return confirmedProperty !== currentProperty
+}
+
+export function validateCurrentProperty(properties: Pick<PropertyRow, "name">[], user?: string): string {
+  if (user) currentPropertyUser = user
+  if (properties.length === 0) {
+    confirmedProperty = ""
+    currentProperty = ""
+    safeRemoveStorage(PROPERTY_KEY)
+    if (currentPropertyUser) safeSetStorage(PROPERTY_USER_KEY, currentPropertyUser)
+    return ""
+  }
+  const candidate = currentProperty || safeGetStorage(PROPERTY_KEY) || ""
+  const valid = properties.find(p => p.name === candidate)
+  const selected = (valid ?? properties[0]).name
+  setCurrentProperty(selected, { confirmed: true, user: currentPropertyUser || user })
+  return selected
 }
 
 export interface PropertyRow {

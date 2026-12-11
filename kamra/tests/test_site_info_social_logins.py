@@ -181,20 +181,17 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 		])
 		self.assertEqual(url.fragment, "end")
 
-	def test_staff_logout_url_uses_only_enabled_maximus_key(self):
-		self.frappe.session.user = "employee"
-		for enabled in (False, True):
-			with self.subTest(enabled=enabled):
-				def get_value(doctype, filters, fields, **kwargs):
-					self.assertEqual(doctype, "Social Login Key")
-					self.assertEqual(filters, {"name": "maximus", "enable_social_login": 1})
-					return ("https://id.example/realms/staff/", "hotel & spa") if enabled else None
-
-				self.frappe.db.get_value.side_effect = get_value
-				self.assertEqual(self.api.site_info()["idp_logout_url"], (
-					"https://id.example/realms/staff/protocol/openid-connect/logout"
-					"?client_id=hotel+%26+spa&post_logout_redirect_uri=https%3A%2F%2Fhotel.example%2Fhotel"
-				) if enabled else None)
+	def test_site_info_omits_idp_logout_url_and_helper_is_removed(self):
+		self.assertFalse(hasattr(self.api, "_idp_logout_url"))
+		self.frappe.db.get_value.return_value = ("https://id.example/realms/staff/", "hotel")
+		self.frappe.get_all.return_value = []
+		for user in ("Guest", "Administrator", "employee", "local"):
+			with self.subTest(user=user):
+				self.frappe.db.exists.reset_mock()
+				self.frappe.session.user = user
+				info = self.api.site_info()
+				self.assertNotIn("idp_logout_url", info)
+				self.frappe.db.exists.assert_not_called()
 
 	def test_google_authorization_url_is_preserved(self):
 		for query in ("state=a%20b", "state=x&prompt=select_account"):
@@ -202,52 +199,59 @@ class TestSiteInfoSocialLogins(unittest.TestCase):
 				self.authorize.return_value = "https://id.example/start?" + query
 				self.assertEqual(self.start("google")["auth_url"], self.authorize.return_value)
 
-	def test_logout_url_is_absent_for_guest_admin_and_unlinked_user(self):
-		self.frappe.db.get_value.return_value = ("https://id.example", "hotel")
-		self.frappe.get_all.return_value = []
-		for user in ("Guest", "Administrator", "local"):
-			with self.subTest(user=user):
-				self.frappe.session.user = user
-				self.assertIsNone(self.api.site_info()["idp_logout_url"])
-				if user != "local":
-					self.frappe.db.exists.assert_not_called()
-
-	def test_logout_metadata_failure_preserves_site_info(self):
-		self.frappe.session.user = "employee"
-		for lookup in ("exists", "get_value"):
-			with self.subTest(lookup=lookup), patch.object(
-				self.frappe.db, lookup, side_effect=RuntimeError("lookup unavailable")
-			):
-				self.frappe.logger.return_value.warning.reset_mock()
-				info = self.api.site_info()
-				self.assertIsNone(info["idp_logout_url"])
-				self.assertIn("version", info)
-				self.assertIn("brand", info)
-				self.frappe.logger.return_value.warning.assert_called_once()
-
-	def test_logout_return_uri_follows_white_label_mount(self):
-		self.frappe.session.user = "employee"
-		self.frappe.db.get_value.return_value = ("https://id.example", "hotel")
-		with patch.object(self.api, "WHITE_LABEL_MOUNT", "/alternate", create=True):
-			query = urlsplit(self.api.site_info()["idp_logout_url"]).query
-		self.assertIn(("post_logout_redirect_uri", "https://hotel.example/alternate"), parse_qsl(query))
-
-	def test_unsafe_realm_base_omits_logout_endpoint(self):
-		self.frappe.session.user = "employee"
-		for base in ("https://user@id.example", "https://:password@id.example", r"https://id.example\realm"):
-			with self.subTest(base=base):
-				self.frappe.db.get_value.return_value = (base, "hotel")
-				self.assertIsNone(self.api.site_info()["idp_logout_url"])
-
-	def test_policy_lookup_error_preserves_staff_logout_and_hides_password_fallbacks(self):
+	def test_policy_lookup_error_hides_password_fallbacks_without_idp_logout_url(self):
 		self.frappe.db.get_single_value.side_effect = RuntimeError("settings unavailable")
 		self.frappe.session.user = "employee"
 		self.frappe.db.get_value.return_value = ("https://id.example", "hotel")
 		self.frappe.db.get_default.return_value = "1"
 		info = self.api.site_info()
-		self.assertTrue(info["idp_logout_url"].startswith("https://id.example/protocol/openid-connect/logout?"))
+		self.assertNotIn("idp_logout_url", info)
 		self.assertIs(info["login_policy_error"], True)
+		self.assertIs(info["central_login"], True)
+		self.assertEqual(info["social_logins"], [])
 		self.assertIs(info["demo_mode"], True)
+
+	def test_paired_floor_device_cookie_hides_all_social_providers_when_not_central_login(self):
+		self.frappe.db.get_single_value.return_value = 0
+		self.frappe.get_all.side_effect = lambda dt, filters, **kw: [
+			SimpleNamespace(name=name, provider_name=name.title())
+			for name in ("google", "maximus") if filters.get("name", name) == name
+		]
+		self.frappe.local.request = SimpleNamespace(cookies={"ury_floor_device": "paired-token-123"})
+		info = self.api.site_info()
+		self.assertIs(info["central_login"], False)
+		self.assertIs(info["paired_floor_device"], True)
+		self.assertEqual(info["social_logins"], [])
+
+		# Blank or whitespace cookie does not mark the browser as paired.
+		for raw_cookie in ("", "   "):
+			with self.subTest(raw_cookie=raw_cookie):
+				self.frappe.local.request = SimpleNamespace(cookies={"ury_floor_device": raw_cookie})
+				unpaired = self.api.site_info()
+				self.assertIs(unpaired["paired_floor_device"], False)
+				self.assertEqual([p["name"] for p in unpaired["social_logins"]], ["google", "maximus"])
+
+	def test_paired_floor_device_cookie_blocks_all_providers_at_start_when_not_central_login(self):
+		self.frappe.db.get_single_value.return_value = 0
+		self.frappe.local.request = SimpleNamespace(cookies={"ury_floor_device": "paired-token-123"})
+		self.authorize.return_value = "https://id.example/start?state=1"
+		self.assertEqual(self.start("maximus"), {"auth_url": None})
+		self.assertEqual(self.start("google"), {"auth_url": None})
+		self.authorize.assert_not_called()
+
+	def test_paired_floor_device_cookie_keeps_maximus_when_central_login_enabled(self):
+		self.frappe.db.get_single_value.return_value = 1
+		self.frappe.get_all.side_effect = lambda dt, filters, **kw: [
+			SimpleNamespace(name=name, provider_name=name.title())
+			for name in ("google", "maximus") if filters.get("name", name) == name
+		]
+		self.frappe.local.request = SimpleNamespace(cookies={"ury_floor_device": "paired-token-123"})
+		info = self.api.site_info()
+		self.assertIs(info["central_login"], True)
+		self.assertIs(info["paired_floor_device"], True)
+		self.assertEqual([p["name"] for p in info["social_logins"]], ["maximus"])
+		self.authorize.return_value = "https://id.example/start?state=1"
+		self.assertEqual(self.start("maximus"), {"auth_url": "https://id.example/start?state=1&prompt=login"})
 
 	def test_central_login_rejects_another_enabled_key_at_start(self):
 		self.frappe.db.get_single_value.return_value = 1

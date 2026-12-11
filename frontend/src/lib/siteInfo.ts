@@ -5,7 +5,7 @@ export type SocialLogin = { name: string; provider_name: string }
 export type SiteInfo = {
   login_policy_error?: boolean
   central_login?: boolean
-  idp_logout_url?: string | null
+  paired_floor_device?: boolean
   social_logins?: SocialLogin[]
   demo_mode: boolean
   version?: string

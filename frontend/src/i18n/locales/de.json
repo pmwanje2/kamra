@@ -1149,6 +1149,7 @@
   "Type": "Typ",
   "Type or Name": "Typ oder Bezeichnung",
   "Unable to load sign-in options.": "Die Anmeldeoptionen konnten nicht geladen werden.",
+  "Unable to sign out right now. Your session may still be active. Please try again.": "Abmeldung derzeit nicht möglich. Ihre Sitzung ist möglicherweise noch aktiv. Bitte versuchen Sie es erneut.",
   "Unassigned": "Nicht zugewiesen",
   "Unassigned floor": "Etage nicht zugewiesen",
   "unavailable": "nicht verfügbar",
