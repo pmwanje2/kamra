@@ -8057,5 +8057,11 @@
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} quartos no total ({occupancy}%)",
   "Night of {stay} · posted {posted}": "Noite de {stay} · lançado em {posted}",
   "ERP invoice": "Fatura ERP",
-  "FDN {fdn}": "FDN {fdn}"
+  "FDN {fdn}": "FDN {fdn}",
+  "Print orientation": "Orientação de impressão",
+  "Auto": "Automática",
+  "Landscape": "Paisagem",
+  "Portrait": "Retrato",
+  "{product} sets the page orientation. The browser's Layout option follows it.": "O {product} define a orientação da página. A opção Layout do navegador segue essa escolha.",
+  "Your browser's Layout option decides.": "A opção Layout do seu navegador decide."
 }

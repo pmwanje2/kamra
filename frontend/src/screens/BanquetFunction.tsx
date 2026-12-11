@@ -9,6 +9,8 @@
     podium - but it drops off the quote and out of the tax. */
 
 import { assistantDisabled } from "../lib/brand"
+import { PrintOrientationControl } from "../components/PrintOrientationControl"
+import { printWithOrientation } from "../lib/print"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import {
@@ -2586,9 +2588,10 @@ function ReceiptPrint({
       onClose={onClose}
       wide
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap items-end justify-end gap-2 print:hidden">
+          <PrintOrientationControl reportKey="banquet-function" width="narrow" />
           <Button variant="outline" onClick={onClose}>{translate("Close")}</Button>
-          <Button disabled={!doc} onClick={() => window.print()}>
+          <Button disabled={!doc} onClick={() => printWithOrientation({ reportKey: "banquet-function", width: "narrow" })}>
             <Printer className="size-4" />{translate("Print")}</Button>
         </div>
       }

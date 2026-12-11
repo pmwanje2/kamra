@@ -19,6 +19,8 @@ import {
   Plus,
   TrendingUp,
 } from "lucide-react"
+import { PrintOrientationControl } from "../../components/PrintOrientationControl"
+import { printWithOrientation } from "../../lib/print"
 
 import {
   banquet,
@@ -187,6 +189,7 @@ export default function Economics({
             </CardTitle>
             <Button
               variant="outline"
+              className="print:hidden"
               onClick={() =>
                 act(async () => setIndent(await banquet.indent(fn.name)))
               }
@@ -209,7 +212,7 @@ export default function Economics({
       <Card>
         <CardHeader>
           <CardTitle>{translate("Quoted vs served")}</CardTitle>
-          <div className="flex gap-2">
+          <div className="flex gap-2 print:hidden">
             <Button variant="outline" onClick={() => setSupp(true)}>
               <Plus className="size-4" />{translate("Ordered on the night")}</Button>
             <Button onClick={() => setCounting(true)}>
@@ -466,7 +469,8 @@ function IndentSheet({
                 · {indent.shortfall_lines}{translate(" short on the shelf")}</span>
             )}
           </span>
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2 print:hidden">
+            <PrintOrientationControl reportKey="banquet-economics" width="narrow" />
             <Field label={translate("Issue from")}>
               <select
                 className={inputCls + " !w-44"}
@@ -480,7 +484,7 @@ function IndentSheet({
                 ))}
               </select>
             </Field>
-            <Button variant="outline" onClick={() => window.print()}>{translate("Print")}</Button>
+            <Button variant="outline" onClick={() => printWithOrientation({ reportKey: "banquet-economics", width: "narrow" })}>{translate("Print")}</Button>
             <Button disabled={busy || !outlet} onClick={() => onIssue(outlet)}>{translate("Issue the stock")}</Button>
           </div>
         </div>

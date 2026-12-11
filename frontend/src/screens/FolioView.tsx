@@ -20,6 +20,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ArrowLeft, ArrowRightLeft, Printer, TriangleAlert } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { formatDate, roomLabel } from "../lib/utils"
+import { printWithOrientation } from "../lib/print"
 import {
   call,
   getCurrentProperty,
@@ -1017,7 +1018,7 @@ function LiveFolioView() {
         })
         flushSync(() => setData({ ...data, document: { ...doc, reprint: result.revision } }))
       }
-      window.print()
+      printWithOrientation({ reportKey: "folio", width: "narrow", delayMs: 0 })
     } catch (e) {
       setError(serverError(e))
     } finally {
@@ -1151,7 +1152,7 @@ function LiveFolioView() {
                 })
                 flushSync(() => setProforma({ ...result, revision: print.revision }))
                 try {
-                  window.print()
+                  printWithOrientation({ reportKey: "folio", width: "narrow", delayMs: 0 })
                 } catch (error) {
                   setProforma(null)
                   throw error

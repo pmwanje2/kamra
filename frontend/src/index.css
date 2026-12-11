@@ -236,9 +236,8 @@ select:disabled {
   }
 }
 
-/* The audit pack and other report sheets print on A4. */
+/* Margins only. No size, so the browser or the print orientation selector decides. */
 @page {
-  size: A4;
   margin: 14mm 12mm;
 }
 
@@ -250,6 +249,22 @@ select:disabled {
     max-width: none !important;
     padding: 0 !important;
   }
+  .overflow-x-auto, .overflow-auto, .audit-scroll { overflow: visible !important; }
+  thead { display: table-header-group; }
+  tfoot { display: table-footer-group; }
+  tr, [role=status] { break-inside: avoid; }
+  th, td { overflow-wrap: break-word; word-break: normal; hyphens: manual; }
+  :is(td, th)[data-kind=money], :is(td, th)[data-kind=number], :is(td, th)[data-kind=date],
+  :is(td, th)[data-kind=id], :is(td, th)[data-kind=code], .tabular {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  table[data-dense] { font-size: 8pt; }
+  table[data-dense] :is(td, th) { padding: .15rem .25rem; }
+  table[data-dense] th { white-space: normal; }
+}
+@media print and (orientation: portrait) {
+  table[data-dense] :is(td, th) { padding: .12rem .1rem; letter-spacing: -0.025em; }
 }
 
 .popin-label { display: none; }
@@ -288,17 +303,13 @@ select:disabled {
 .structured-sheet table { width: 100%; border-collapse: collapse; }
 .structured-sheet th, .structured-sheet td { padding: .25rem .4rem; border-bottom: 1px solid var(--color-line); text-align: start; font-variant-numeric: tabular-nums; }
 .audit-scroll { overflow-x: auto; }
-@page audit { size: A4 portrait; }
-@page wide { size: A4 landscape; }
 @media print {
-  .structured-sheet.portrait { page: audit; }
-  .structured-sheet.wide { page: wide; }
   .structured-sheet + .structured-sheet { break-before: page; }
   .structured-sheet header, .structured-sheet h4, .structured-sheet thead { break-after: avoid; }
   .structured-sheet tr, .structured-sheet [role=status] { break-inside: avoid; }
   .structured-sheet { font-size: 9pt; }
   .structured-sheet .audit-scroll { overflow: visible; }
-  .structured-sheet td, .structured-sheet th { overflow-wrap: anywhere; }
+  .structured-sheet :is(td, th) { overflow-wrap: break-word; }
 }
 @media print {
   body:has(> .audit-print-root) > :not(.audit-print-root) { display: none !important; }

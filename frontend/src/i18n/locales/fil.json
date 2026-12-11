@@ -2359,5 +2359,12 @@
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} kabuuang kuwarto ({occupancy}%)",
   "Night of {stay} · posted {posted}": "Gabi ng {stay} · nai-post noong {posted}",
   "ERP invoice": "ERP invoice",
-  "FDN {fdn}": "FDN {fdn}"
+  "FDN {fdn}": "FDN {fdn}",
+  "Day use": "Paggamit sa araw",
+  "Print orientation": "Oryentasyon ng pag-print",
+  "Auto": "Awtomatiko",
+  "Landscape": "Pahiga",
+  "Portrait": "Patayo",
+  "{product} sets the page orientation. The browser's Layout option follows it.": "Ang {product} ang nagtatakda ng oryentasyon ng pahina. Sumusunod dito ang opsyong Layout ng browser.",
+  "Your browser's Layout option decides.": "Ang opsyong Layout ng iyong browser ang magpapasya."
 }

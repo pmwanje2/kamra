@@ -3,7 +3,7 @@
     exactly what was printed that night. One report at a time with Print /
     Download PDF (the browser's Save as PDF), or Print all as one A4 run. */
 
-import { Fragment, createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { createPortal, flushSync } from "react-dom"
 import { ArrowLeft, Clock, CheckCircle2, Download, Printer, TriangleAlert } from "lucide-react"
 import { Link, useParams } from "react-router-dom"
@@ -15,7 +15,9 @@ import { Card } from "../components/ui/card"
 import { Badge } from "../components/ui/badge"
 import { fmtAmount, instantLabel, moneyDigits, moneyLocale, useLocale } from "../lib/money"
 import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
-import { StructuredPack as PackSheets, structuredTitles, chargeGroups, PackRevenue, PackOutlets, ProofBridge, OpeningReceiptWarning, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
+import { StructuredPack as PackSheets, structuredTitles, structuredPrintWidth, chargeGroups, PackRevenue, PackOutlets, ProofBridge, OpeningReceiptWarning, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
+import { PrintOrientationControl } from "../components/PrintOrientationControl"
+import { measureWidth, printWithOrientation, type PrintWidth } from "../lib/print"
 export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheets>, "renderGL">) {
   const p = printablePack(props.p)
   return <>
@@ -106,6 +108,7 @@ export function DataTable({
     return String(v)
   }
   const right = (c: Col) => (c.kind === "money" || c.kind === "num" ? "text-end tabular-nums" : "")
+  const dataKind = (c: Col) => (c.kind === "money" ? "money" : c.kind === "num" ? "number" : c.kind === "date" ? "date" : undefined)
   // the file carries the raw figures, not the formatted cells
   const exportCsv = () =>
     downloadCsv(exportName!, cols.map((c) => t(c.label)), rows.map((r) => cols.map((c) => {
@@ -122,23 +125,23 @@ export function DataTable({
           </Button>
         </div>
       )}
-      {/* table-fixed squeezes every column to a sliver on a phone; scroll instead */}
       {/* about 7rem a column on screen, so a wide report scrolls instead of
           numbers running into each other; print fits the page */}
       <table
+        data-dense={cols.length >= 14 ? "" : undefined}
         style={{ ["--table-min" as string]: `${Math.max(32, cols.length * 7 + 3)}rem` }}
-        className={cn("w-full table-fixed print:min-w-0 print:[overflow-wrap:anywhere]",
-          dense ? "text-xs" : "text-sm", compact ? "min-w-0 [overflow-wrap:anywhere]" : "min-w-[var(--table-min)]")}
+        className={cn("w-full print:min-w-0",
+          dense ? "text-xs" : "text-sm", compact ? "min-w-0 [overflow-wrap:break-word]" : "min-w-[var(--table-min)]")}
       >
         <thead>
           <tr className="border-b border-line text-start text-[11px] font-medium uppercase tracking-wider text-muted-ink">
-            {cols.map((c, i) => (
+            {cols.map((c) => (
               <th
                 key={c.key}
+                data-kind={dataKind(c)}
                 className={cn(
                   "px-2 py-1.5 text-start",
                   right(c),
-                  i === 0 && (cols.length > 6 ? "w-40" : "w-[24%]"),
                 )}
               >
                 {t(c.label)}
@@ -151,7 +154,7 @@ export function DataTable({
             <tr key={i} className={cn("break-inside-avoid", rowClass?.(r))}>
               {cols.map((c, index) => {
                 const Cell = compact && index === 0 ? "th" : "td"
-                return <Cell key={c.key} scope={Cell === "th" ? "row" : undefined}
+                return <Cell key={c.key} scope={Cell === "th" ? "row" : undefined} data-kind={dataKind(c)}
                   className={cn("px-2 py-1.5 text-start align-top font-[inherit]", right(c))}>{cell(c, r)}</Cell>
               })}
             </tr>
@@ -168,7 +171,7 @@ export function DataTable({
           <tfoot>
             <tr className="border-t-2 border-control font-semibold">
               {cols.map((c) => (
-                <td key={c.key} className={cn("px-2 py-1.5", right(c))}>
+                <td key={c.key} data-kind={dataKind(c)} className={cn("px-2 py-1.5", right(c))}>
                   {total[c.key] ?? ""}
                 </td>
               ))}
@@ -1000,7 +1003,7 @@ function PackWarnings({ p }: { p: Pack }) {
   if (!(p.version >= 3) || p.figures_hidden || !Array.isArray(p.warnings)) return null
   const warnings = p.warnings.filter(w => w && typeof w.message === "string")
   if (!warnings.length) return null
-  return <aside style={{page: "audit"}}>
+  return <aside>
     <Sub>{t("Warnings")}</Sub>
     <ul className="space-y-1">
       {warnings.map((w, i) => <li className="break-inside-avoid" key={i}>
@@ -1062,7 +1065,7 @@ function Occupancy({ p: saved }: { p: Pack }) {
         <Sub>{t("Checked-out settlement summary")}</Sub>
         <DataTable dense rows={p.checked_out_settlements} cols={[{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
           {key:"invoice_number",label:"Invoice"},{key:"arrival",label:"Arrival",kind:"date"},{key:"departure",label:"Departure",kind:"date"},
-          countCol("nights","Nights"),amountCol("room_revenue","Room revenue"),amountCol("extras","Extras"),amountCol("discount","Discount"),
+          {key:"nights",label:"Nights",kind:"num",render:(r: Pack) => r.stay_type === "day_use" ? t("Day use") : (r.nights ?? "-")},amountCol("room_revenue","Room revenue"),amountCol("extras","Extras"),amountCol("discount","Discount"),
           amountCol("tax","Tax"),amountCol("payment","Payment"),amountCol("balance","Balance")]}/>
       </>}
       <Sub>{t("Arrivals")}</Sub>
@@ -1452,10 +1455,16 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   const [all, setAll] = useState(false)
   const [busy, setBusy] = useState(false)
   const [rebuildError, setRebuildError] = useState<string | null>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [measuredWidth, setMeasuredWidth] = useState<PrintWidth>("narrow")
 
   useEffect(() => {
     auditPack(audit).then(setData).catch((e) => setErr(serverError(e)))
   }, [audit])
+
+  useEffect(() => {
+    if (contentRef.current) setMeasuredWidth(measureWidth(contentRef.current))
+  }, [active, all, data])
 
   useEffect(() => {
     const prepare = () => flushSync(() => {
@@ -1474,7 +1483,15 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   const print = (everything: boolean) => {
     setPrintedAt(new Date())
     setAll(everything)
-    setTimeout(() => window.print(), 60)
+    const pack = data?.pack
+    const isStructured = !!pack && pack.version >= 2 && !pack.figures_hidden
+    const sel = isStructured && active.startsWith("structured-") ? Number(active.slice(11)) : undefined
+    const width: PrintWidth = isStructured && (everything || sel != null)
+      ? structuredPrintWidth(pack, everything ? undefined : sel)
+      : contentRef.current
+        ? measureWidth(contentRef.current)
+        : "narrow"
+    printWithOrientation({ reportKey: "audit-pack", width })
   }
 
   async function rebuild() {
@@ -1526,6 +1543,9 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
     ? createPortal(<div className="audit-print-root">{structuredReport}</div>, document.body)
     : structuredReport
   const shown = all ? reports : reports.filter((r) => r.key === current)
+  const currentPrintWidth: PrintWidth = structured && (selected != null || all)
+    ? structuredPrintWidth(p, all ? undefined : selected)
+    : measuredWidth
   return (
     <div className={cn("grid gap-4 print:block", !embedded && "lg:grid-cols-[260px_1fr]", embedded && "2xl:grid-cols-[240px_1fr]")}>
       <Card className="h-fit p-2 print:hidden">
@@ -1582,7 +1602,8 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
             </Badge>
             <span className="text-xs text-muted-ink">{data.audit}</span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-start gap-2">
+            <PrintOrientationControl reportKey="audit-pack" width={currentPrintWidth} />
             {data.can_rebuild && (
               <Button variant="outline" disabled={busy} onClick={rebuild}>
                 {busy ? t("Building…") : t("Rebuild pack")}
@@ -1601,7 +1622,7 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
         {rebuildFeedback}
         {!p.figures_hidden && !printing && <RevisionBanner p={p} audit={audit}/>}
         <PackMoney.Provider value={{currency:p.currency, symbol:p.currency_symbol}}><ExecutiveStrip p={p}/></PackMoney.Provider>
-        <div className="space-y-8">
+        <div ref={contentRef} className="space-y-8">
           {structured && (selected != null || all) ? printableReport : shown.map((r, i) => (
             <ReportSheet key={r.key} p={p} report={r} first={i === 0} />
           ))}

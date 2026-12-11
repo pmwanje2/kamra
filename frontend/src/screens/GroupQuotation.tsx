@@ -5,6 +5,7 @@ import { call } from "../lib/api"
 import { Button } from "../components/ui/button"
 import { cur, fmtAmount } from "../lib/money"
 import { serverError } from "../lib/resource"
+import { printWithOrientation } from "../lib/print"
 import { t as translate, useUILanguage } from "../lib/i18n"
 
 /** Printable group quotation / proforma - what the group's rooms cost per
@@ -85,7 +86,7 @@ export default function GroupQuotation() {
         >
           <ArrowLeft className="size-4" aria-hidden />{translate("Back to the group")}
         </Link>
-        <Button onClick={() => window.print()}>
+        <Button onClick={() => printWithOrientation({ reportKey: "group-quotation", width: "narrow" })}>
           <Printer className="size-4" aria-hidden />{translate("Print / Save as PDF")}
         </Button>
       </div>

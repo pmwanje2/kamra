@@ -1831,31 +1831,48 @@ def _tr(text: str, lang: str | None) -> str:
 	return _(text, lang=lang) if lang and lang != "en" else text
 
 
+def _max_table_columns(body: str) -> int:
+	best = 0
+	for match in re.finditer(r"<thead\b[^>]*>.*?<tr\b[^>]*>(.*?)</tr>", body, re.IGNORECASE | re.DOTALL):
+		best = max(best, len(re.findall(r"<th\b", match.group(1), re.IGNORECASE)))
+	return best
+
+
 def _table_html(payload: dict, lang: str = "en") -> str:
 	esc = frappe.utils.escape_html
 	cols = payload["columns"]
-	ths = "".join(f"<th>{esc(_tr(c['label'], lang))}</th>" for c in cols)
-	trs = "".join(
-		"<tr>"
-		+ "".join(
-			f"<td>{esc(str(row.get(c['id']) if row.get(c['id']) is not None else ''))}</td>" for c in cols
-		)
-		+ "</tr>"
-		for row in payload["rows"]
+	ths = "".join(
+		f'<th class="num">{esc(_tr(c["label"], lang))}</th>'
+		if c.get("type") == "number"
+		else f"<th>{esc(_tr(c['label'], lang))}</th>"
+		for c in cols
 	)
-	return f"<table><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>"
+	rows_html = []
+	for row in payload["rows"]:
+		cells = []
+		for c in cols:
+			val = row.get(c["id"])
+			is_num = c.get("type") == "number" or (isinstance(val, (int, float)) and not isinstance(val, bool))
+			text = esc(str(val if val is not None else ""))
+			cells.append(f'<td class="num">{text}</td>' if is_num else f"<td>{text}</td>")
+		rows_html.append("<tr>" + "".join(cells) + "</tr>")
+	return f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
 
 
-def _page_html(title: str, meta: str, body: str, lang: str = "en") -> str:
+def _page_html(title: str, meta: str, body: str, lang: str = "en", *, columns: int | None = None) -> str:
 	# lang comes from the caller and lands in an attribute: keep it a code
 	lang = lang if re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?", str(lang or "")) else "en"
 	rtl = lang.split("-", 1)[0] == "ar"
 	align = "right" if rtl else "left"
 	esc = frappe.utils.escape_html
+	col_count = columns if columns is not None else _max_table_columns(body)
+	landscape_rule = "@page { size: A4 landscape; }\n" if col_count >= 9 else ""
 	return (
 		f'<!DOCTYPE html>\n<html lang="{lang}" dir="{"rtl" if rtl else "ltr"}">\n'
 		f'<head><meta charset="utf-8"><title>{esc(title)}</title>\n'
 		"<style>\n"
+		"@page { margin: 12mm; }\n"
+		f"{landscape_rule}"
 		"body{font-family:system-ui,sans-serif;font-size:12px;color:#18181b;margin:24px}\n"
 		"h1{font-size:18px;margin:0 0 4px}\n"
 		"h2{font-size:14px;margin:24px 0 6px}\n"
@@ -1871,6 +1888,12 @@ def _page_html(title: str, meta: str, body: str, lang: str = "en") -> str:
 		"table{border-collapse:collapse;width:100%}\n"
 		f"th,td{{border:1px solid #e4e4e7;padding:6px 8px;text-align:{align}}}\n"
 		"th{background:#f4f4f5;font-size:10px;text-transform:uppercase;letter-spacing:.04em}\n"
+		"@media print {\n"
+		"  thead { display: table-header-group; }\n"
+		"  tr { break-inside: avoid; }\n"
+		"  td.num, th.num { white-space: nowrap; font-variant-numeric: tabular-nums; }\n"
+		"  td, th { overflow-wrap: break-word; }\n"
+		"}\n"
 		"</style></head>\n<body>\n"
 		f"<h1>{esc(title)}</h1>\n"
 		f'<div class="meta">{esc(meta)}</div>\n'
@@ -1884,10 +1907,10 @@ def _comparison_html(comparison: dict, lang: str = "en") -> str:
 	esc = frappe.utils.escape_html
 	cols = [
 		{"id": "metric", "label": "Metric"},
-		{"id": "this_period", "label": "This period"},
-		{"id": "previous_period", "label": "Previous period"},
-		{"id": "variance", "label": "Variance"},
-		{"id": "variance_pct", "label": "Variance %"},
+		{"id": "this_period", "label": "This period", "type": "number"},
+		{"id": "previous_period", "label": "Previous period", "type": "number"},
+		{"id": "variance", "label": "Variance", "type": "number"},
+		{"id": "variance_pct", "label": "Variance %", "type": "number"},
 	]
 	payload = {"columns": cols, "rows": comparison["rows"]}
 	heading = _tr("vs previous period", lang)
@@ -1926,7 +1949,13 @@ def _to_html(payload: dict, lang: str = "en") -> str:
 	body = _table_html(payload, lang)
 	if payload.get("comparison"):
 		body += _comparison_html(payload["comparison"], lang)
-	return _page_html(_tr(payload.get("title") or "Report", lang), meta, body, lang)
+	return _page_html(
+		_tr(payload.get("title") or "Report", lang),
+		meta,
+		body,
+		lang,
+		columns=len(payload.get("columns") or []),
+	)
 
 
 def _pack_kpis(sections: list[dict]) -> list[dict]:
@@ -1964,7 +1993,8 @@ def _pack_html(pack: dict, lang: str = "en") -> str:
 		meta += (
 			f" · {_tr('vs previous period', lang)} {pack['previous_from_date']} → {pack['previous_to_date']}"
 		)
-	return _page_html(_tr(pack["title"], lang), meta, body, lang)
+	max_cols = max((len(s.get("columns") or []) for s in pack.get("sections") or []), default=0)
+	return _page_html(_tr(pack["title"], lang), meta, body, lang, columns=max_cols)
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ import { call } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { cur, fmtAmount } from "../lib/money"
+import { printWithOrientation } from "../lib/print"
 import { useT, t as translate } from "../lib/i18n"
 
 /** The printable allowance voucher: the digital form of the paper slip,
@@ -73,7 +74,7 @@ export default function AllowanceVoucher() {
         <Link to="/allowances" className="inline-flex items-center gap-1 text-sm text-muted-ink hover:text-ink">
           <ArrowLeft className="size-4" aria-hidden />{t("Allowances")}
         </Link>
-        <Button onClick={() => window.print()}>
+        <Button onClick={() => printWithOrientation({ reportKey: "allowance-voucher", width: "narrow" })}>
           <Printer className="size-4" aria-hidden />{t("Print voucher")}
         </Button>
       </div>

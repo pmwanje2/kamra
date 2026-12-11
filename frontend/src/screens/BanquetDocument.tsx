@@ -21,6 +21,7 @@ import {
 import { serverError } from "../lib/resource"
 import { Button } from "../components/ui/button"
 import { taxLabel } from "../lib/money"
+import { printWithOrientation } from "../lib/print"
 import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { Empty, ErrorNote, inrExact, type BanquetMoneyCtx } from "./banquet/shared"
 
@@ -103,7 +104,7 @@ export default function BanquetDocument() {
               }
             >{translate("Menu card")}</Link>
           ))}
-          <Button onClick={() => window.print()}>
+          <Button onClick={() => printWithOrientation({ reportKey: "banquet-document", width: "narrow" })}>
             <Printer className="size-4" />{translate("Print")}</Button>
         </div>
       </div>
@@ -822,7 +823,7 @@ function MenuCardSheet({ name, card }: { name: string; card: MenuCard }) {
             </Link>
           ))}
           <span className="rounded-lg bg-inverse px-2.5 py-1.5 text-sm font-medium text-on-inverse">{translate("Menu card")}</span>
-          <Button onClick={() => window.print()}>
+          <Button onClick={() => printWithOrientation({ reportKey: "banquet-document", width: "narrow" })}>
             <Printer className="size-4" />{translate("Print")}</Button>
         </div>
       </div>

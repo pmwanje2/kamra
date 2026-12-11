@@ -8133,5 +8133,11 @@
   "{sold}/{capacity} total rooms ({occupancy}%)": "{sold}/{capacity} 总房数（{occupancy}%）",
   "Night of {stay} · posted {posted}": "{stay} 房晚 · 入账日期 {posted}",
   "ERP invoice": "ERP 发票",
-  "FDN {fdn}": "税控编号 {fdn}"
+  "FDN {fdn}": "税控编号 {fdn}",
+  "Print orientation": "打印方向",
+  "Auto": "自动",
+  "Landscape": "横向",
+  "Portrait": "纵向",
+  "{product} sets the page orientation. The browser's Layout option follows it.": "页面方向由 {product} 设置，浏览器的“布局”选项随之调整。",
+  "Your browser's Layout option decides.": "由浏览器的“布局”选项决定。"
 }
