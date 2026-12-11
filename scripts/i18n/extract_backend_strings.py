@@ -80,9 +80,26 @@ def existing_translations(lang: str = "zh") -> dict[str, str]:
 def runtime_labels(path: Path, tree: ast.Module):
 	"""Labels translated after a report definition or invoice status is selected."""
 	if path == APP / "custom_reports.py":
+		module_constants = {
+			node.targets[0].id: literal(node.value)
+			for node in tree.body
+			if isinstance(node, ast.Assign)
+			and len(node.targets) == 1
+			and isinstance(node.targets[0], ast.Name)
+			and node.targets[0].id.isupper()
+		}
 		for definition in tree.body:
-			if not (isinstance(definition, ast.AnnAssign) and isinstance(definition.target, ast.Name)
-			        and definition.target.id in {"DATASETS", "PACKS"}):
+			if not (isinstance(definition, ast.AnnAssign) and isinstance(definition.target, ast.Name)):
+				continue
+			if definition.target.id == "REPORT_RUNTIME_LABELS" and isinstance(definition.value, (ast.Tuple, ast.List)):
+				for elt in definition.value.elts:
+					text = literal(elt)
+					if text is None and isinstance(elt, ast.Name):
+						text = module_constants.get(elt.id)
+					if text:
+						yield text
+				continue
+			if definition.target.id not in {"DATASETS", "PACKS"}:
 				continue
 			for node in ast.walk(definition.value):
 				if isinstance(node, ast.Dict):

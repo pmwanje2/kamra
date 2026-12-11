@@ -1892,6 +1892,16 @@ def _truthy(v) -> bool:
 	return str(v).lower() not in ("0", "false", "none", "")
 
 
+ERP_POS_NOTICE_MESSAGE = "Outlet sales are reported from ERP POS"
+ERP_POS_NOTICE_LINK_LABEL = "POS & Outlets"
+FOLIO_CHARGES_TOTALS_LABEL = "Revenue total (net of VAT)"
+REPORT_RUNTIME_LABELS: tuple[str, ...] = (
+	ERP_POS_NOTICE_MESSAGE,
+	ERP_POS_NOTICE_LINK_LABEL,
+	FOLIO_CHARGES_TOTALS_LABEL,
+)
+
+
 def _erp_pos_notice() -> dict | None:
 	from kamra import erp_books, erp_bridge
 
@@ -1904,8 +1914,8 @@ def _erp_pos_notice() -> dict | None:
 	if not pos_url and not has_profiles:
 		return None
 	return {
-		"message": "Outlet sales are reported from ERP POS",
-		"link_label": "POS & Outlets",
+		"message": ERP_POS_NOTICE_MESSAGE,
+		"link_label": ERP_POS_NOTICE_LINK_LABEL,
 		"link_url": pos_url or "/pos",
 	}
 
@@ -1921,7 +1931,7 @@ def _dataset_totals(property: str, dataset_id: str, ds: Dataset, rows: list[dict
 		rev_rows = [r for r in rows if r.get("is_revenue")]
 		return (
 			{cid: _round_currency(sum(_num(r.get(cid)) for r in rev_rows), places) for cid in num_cols},
-			"Revenue total (net of VAT)",
+			FOLIO_CHARGES_TOTALS_LABEL,
 		)
 	if dataset_id == "payments":
 		from kamra import collection_basis

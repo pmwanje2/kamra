@@ -23,7 +23,7 @@ CLOSED_BILL_CREDIT_NOTES = """
 
 
 def _si_has_column(column: str) -> bool:
-	if frappe is None or not frappe.db.table_exists("Sales Invoice"):
+	if not frappe or not frappe.db.table_exists("Sales Invoice"):
 		return False
 	if frappe.db.exists("DocType", "Sales Invoice"):
 		if not frappe.get_meta("Sales Invoice").has_field(column):
@@ -38,7 +38,7 @@ def closed_bill_allowances(property: str, start, end) -> list[dict]:
 	"net": float, "vat": float}``. Returns/credit notes carry negative net/vat;
 	ERP rebills carry positive net/vat so credit-and-rebill pairs net cleanly.
 	"""
-	if frappe is None:
+	if not frappe:
 		return []
 
 	params = {"p": property, "s": str(start), "e": str(end)}
