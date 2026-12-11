@@ -3413,3 +3413,5 @@ Agreed FX Date,Fecha del tipo de cambio acordado
 Checked-out folio totals do not reconcile,Los totales de los folios cerrados no cuadran
 Revenue is shown including tax because the ERP tax basis could not be read.,Los ingresos se muestran con impuestos porque no se pudo leer la base fiscal del ERP.
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Falta la factura de venta del folio o está cancelada; el IVA se estima con la tasa del establecimiento.
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: El saldo residual del folio incluye tanto una diferencia de cambio (9400) como una diferencia de pago (9410). Liquide manualmente con Finanzas o salde primero la diferencia de pago.
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,Límite de tolerancia de liquidación no válido para {0}. Introduzca importes o porcentajes positivos y finitos.

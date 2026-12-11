@@ -332,3 +332,5 @@ Agreed FX Date,Petsa ng napagkasunduang palitan
 Checked-out folio totals do not reconcile,Hindi tugma ang kabuuan ng mga nag-check-out na folio
 Revenue is shown including tax because the ERP tax basis could not be read.,Ipinapakita ang kita nang may buwis dahil hindi mabasa ang batayan ng buwis mula sa ERP.
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,Nawawala o kinansela ang sales invoice ng folio; tinatantya ang VAT sa rate ng property.
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: Ang natitirang balanse ng folio ay may parehong pagkakaiba sa palitan (9400) at pagkakaiba sa bayad (9410). Ayusin nang mano-mano sa Finance o linisin muna ang pagkakaiba sa bayad.
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,Hindi wastong limitasyon ng tolerance sa pag-aayos para sa {0}. Maglagay ng positibo at may hangganang halaga o porsyento.

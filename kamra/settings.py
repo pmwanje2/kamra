@@ -591,6 +591,18 @@ MODULES: tuple[Module, ...] = (
 				S("fx_difference_pct", "Maximum exchange difference", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
 				S("settlement_difference_amount", "Maximum payment difference amount", "number", 0.0, min=0, editors=("Finance", "Hotel Admin")),
 				S("settlement_difference_pct", "Maximum payment difference percentage", "number", 0.0, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin")),
+				S("settlement_difference_gain_amount", "Maximum payment difference gain amount", "number", None, min=0, editors=("Finance", "Hotel Admin"),
+				  hint="Over-payment limit in property currency. Leave blank to use the symmetric payment difference amount."),
+				S("settlement_difference_gain_pct", "Maximum payment difference gain percentage", "number", None, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin"),
+				  hint="Over-payment limit as a percentage of payments. Leave blank to use the symmetric payment difference percentage."),
+				S("settlement_difference_loss_amount", "Maximum payment difference loss amount", "number", None, min=0, editors=("Finance", "Hotel Admin"),
+				  hint="Under-payment limit in property currency. Leave blank to use the symmetric payment difference amount."),
+				S("settlement_difference_loss_pct", "Maximum payment difference loss percentage", "number", None, min=0, max=100, unit="%", editors=("Finance", "Hotel Admin"),
+				  hint="Under-payment limit as a percentage of payments. Leave blank to use the symmetric payment difference percentage."),
+				S("settlement_difference_limits_by_role", "Payment difference limits by role", "textarea", "", editors=("Finance", "Hotel Admin"),
+				  hint="Optional role ceilings for payment differences, one role per line (for example Front Desk: 500, 0.5% or Night Auditor: loss=1500/1%, gain=1000/1%) or JSON. When set, the lower of the user's role limit, customer group limit, and property limit applies; unlisted roles fail closed to 0."),
+				S("settlement_difference_customer_limits", "Payment difference limits by customer group", "textarea", "", editors=("Finance", "Hotel Admin"),
+				  hint="Optional customer or group limits (for example Company, Travel Agent, VIP, or a corporate account name), one per line or JSON. When set, the lower of customer, role, and property limits applies."),
 				S("auto_clear_fx_difference_at_checkout", "Automatically clear exchange differences at checkout", "check", 0, editors=("Finance",)),
 				S("checkout_with_pending_refund", "Allow checkout with a pending refund", "check", 0),
 				S("pending_refund_sla_hours", "Pending refund SLA (hours)", "number", 48, min=1),
@@ -1138,6 +1150,17 @@ def _validate(spec: S, val):
 		if spec.max is not None and num > spec.max:
 			frappe.throw(_("{0} can't be above {1}.").format(_(spec.label), spec.max))
 		return int(num) if num.is_integer() and not isinstance(spec.default, float) else num
+	if spec.key in ("settlement_difference_limits_by_role", "settlement_difference_customer_limits"):
+		from kamra.settlement_difference import parse_tolerance_tiers
+		try:
+			parse_tolerance_tiers(val, strict=True)
+		except ValueError:
+			frappe.throw(
+				_("Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.").format(
+					_(spec.label)
+				)
+			)
+		return str(val or "").strip()
 	if spec.key == "restriction_override_roles":
 		roles = []
 		for value in parse_list(val):

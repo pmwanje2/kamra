@@ -3413,3 +3413,5 @@ Agreed FX Date,تاريخ سعر الصرف المتفق عليه
 Checked-out folio totals do not reconcile,إجماليات ملفات الحسابات المغلقة غير متطابقة
 Revenue is shown including tax because the ERP tax basis could not be read.,تُعرض الإيرادات شاملة الضريبة لتعذّر قراءة أساس الضريبة من نظام ERP.
 The folio's sales invoice is missing or cancelled; VAT is estimated at the property rate.,فاتورة المبيعات الخاصة بملف الحساب مفقودة أو ملغاة؛ تُقدَّر ضريبة القيمة المضافة بنسبة المنشأة.
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: يتضمن رصيد ملف الحساب فرق صرف (9400) وفرق دفع (9410) معاً. قم بالتسوية يدوياً مع قسم المالية أو صفِّ فرق الدفع أولاً.
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,حد تسامح التسوية غير صالح لـ {0}. أدخل مبالغ أو نسباً مئوية موجبة ومحددة.
