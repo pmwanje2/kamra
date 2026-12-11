@@ -533,3 +533,109 @@ if _real_frappe is not None:
 			self.assertEqual([n.rate for n in doc.night_rates], [545799.0] * 3)
 			self.assertEqual(doc.agreed_currency, "USD")
 			self.assertEqual(doc.agreed_amount, 130.0)
+
+		def test_set_reservation_discount_reason_only_preserves_desk_agreed_while_change_or_wipe_clears(self):
+			"""P3-8: Reason-only / identical-amount set_reservation_discount keeps desk_agreed; changing amount or wiping clears it."""
+			if not _real_frappe.db.exists("Reason Code", "RATE-CORP-R1"):
+				rc = _real_frappe.get_doc(
+					{
+						"doctype": "Reason Code",
+						"code": "RATE-CORP-R1",
+						"description": "Corporate desk adjustment",
+						"category": "Rate Change",
+						"requires_supervisor": 0,
+					}
+				).insert(ignore_permissions=True)
+				self.addCleanup(
+					lambda: _real_frappe.db.exists("Reason Code", rc.name)
+					and _real_frappe.delete_doc("Reason Code", rc.name, force=True, ignore_permissions=True)
+				)
+
+			res_name = self._book_desk_eur_100(reason_code="RATE-PROMO", note="Original note")
+			same_nights = [
+				{"date": d(1), "discount_type": "Amount", "discount_value": 175223.0, "discount_currency": "UGX"},
+				{"date": d(2), "discount_type": "Amount", "discount_value": 175223.0, "discount_currency": "UGX"},
+			]
+
+			# 1. Reason-only edit with identical per-night discount amounts preserves desk_agreed and updates reason/note
+			self._as_user(
+				DESK,
+				_kamra_api.set_reservation_discount,
+				res_name,
+				reason_code="RATE-CORP-R1",
+				night_discounts=same_nights,
+				discount_note="Updated reason note",
+				confirm_price=1,
+			)
+			doc = _real_frappe.get_doc("Reservation", res_name)
+			snap = _kamra_pricing.saved_contract_tariff(doc)
+			self.assertIn("desk_agreed", snap, "Reason-only edit must preserve desk_agreed")
+			self.assertEqual(snap["desk_agreed"]["currency"], "EUR")
+			self.assertEqual(snap["desk_agreed"]["amount"], 100.0)
+			self.assertEqual(snap["desk_agreed"]["home_amount"], 454545.0)
+			self.assertEqual(snap["desk_agreed"]["reason_code"], "RATE-CORP-R1")
+			self.assertEqual(snap["desk_agreed"]["note"], "Updated reason note")
+			self.assertEqual(doc.agreed_currency, "EUR")
+			self.assertEqual(doc.agreed_amount, 100.0)
+
+			# 2. Re-saving identical amounts with same reason and discount_note=None preserves desk_agreed & note
+			self._as_user(
+				DESK,
+				_kamra_api.set_reservation_discount,
+				res_name,
+				reason_code="RATE-CORP-R1",
+				night_discounts=same_nights,
+				confirm_price=1,
+			)
+			doc.reload()
+			snap2 = _kamra_pricing.saved_contract_tariff(doc)
+			self.assertIn("desk_agreed", snap2)
+			self.assertEqual(snap2["desk_agreed"]["note"], "Updated reason note")
+			self.assertEqual(doc.agreed_currency, "EUR")
+
+			# 3. Changing a night's discount amount clears desk_agreed and agreed_*
+			changed_nights = [
+				{"date": d(1), "discount_type": "Amount", "discount_value": 100000.0, "discount_currency": "UGX"},
+				{"date": d(2), "discount_type": "Amount", "discount_value": 175223.0, "discount_currency": "UGX"},
+			]
+			self._as_user(
+				DESK,
+				_kamra_api.set_reservation_discount,
+				res_name,
+				reason_code="RATE-CORP-R1",
+				night_discounts=changed_nights,
+				confirm_price=1,
+			)
+			doc.reload()
+			self.assertNotIn("desk_agreed", _kamra_pricing.saved_contract_tariff(doc))
+			self.assertFalse(doc.agreed_currency)
+			self.assertEqual(float(doc.agreed_amount or 0), 0.0)
+
+			# 4. Wiping all discounts to 0 clears desk_agreed and agreed_*
+			out_wipe = self._as_user(
+				DESK,
+				_kamra_api.create_booking,
+				property=PROP_EXT,
+				room_type=self.rt,
+				rate_plan=self.plan,
+				check_in_date=d(6),
+				check_out_date=d(8),
+				guest_name="Desk Wipe Guest",
+				fixed_rate_amount=100,
+				fixed_rate_currency="EUR",
+				fixed_rate_basis="net",
+				fixed_rate_reason_code="RATE-PROMO",
+				fixed_rate_note="Wipe test",
+			)
+			self._as_user(
+				GM,
+				_kamra_api.set_reservation_discount,
+				out_wipe["reservation"],
+				discount_type=None,
+				discount_value=0,
+				confirm_price=1,
+			)
+			wiped = _real_frappe.get_doc("Reservation", out_wipe["reservation"])
+			self.assertNotIn("desk_agreed", _kamra_pricing.saved_contract_tariff(wiped))
+			self.assertFalse(wiped.agreed_currency)
+			self.assertEqual(float(wiped.agreed_amount or 0), 0.0)

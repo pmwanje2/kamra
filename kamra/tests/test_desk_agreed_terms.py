@@ -23,6 +23,7 @@ and inside a real Frappe v16 + MariaDB 11.8.9 bench (`bench run-tests`).
 
 from __future__ import annotations
 
+import ast
 import json
 from decimal import Decimal
 from pathlib import Path
@@ -435,11 +436,125 @@ class TestDeskAgreedTermsSiteless(RateMatrixHarness):
 		self.assertTrue(relocked)
 		self.assertEqual(res_fx.contract_tariff.get("desk_agreed"), desk_agreed)
 
+	def test_capture_contract_tariff_syncs_agreed_fields_on_relock_channel_and_forgery(self):
+		"""P2-2 & P3-6 siteless: capture_contract_tariff must always sync/clear agreed_* from contract_tariff."""
+		res_path = ROOT / "kamra" / "kamra" / "doctype" / "reservation" / "reservation.py"
+		tree = ast.parse(res_path.read_text(encoding="utf-8"))
+		wanted_methods = {"capture_contract_tariff", "_capture_contract_tariff", "sync_agreed_fields"}
+		cls_nodes = []
+		for node in tree.body:
+			if isinstance(node, ast.ClassDef) and node.name == "Reservation":
+				methods = [
+					item
+					for item in node.body
+					if isinstance(item, ast.FunctionDef) and item.name in wanted_methods
+				]
+				cls_nodes.append(
+					ast.ClassDef(
+						name="Reservation",
+						bases=[],
+						keywords=[],
+						body=methods,
+						decorator_list=[],
+					)
+				)
+		ns = {
+			"frappe": self.frappe,
+			"_": lambda s: s,
+			"cint": lambda v: int(float(v or 0)),
+			"flt": lambda v: float(v or 0.0),
+		}
+		exec(compile(ast.fix_missing_locations(ast.Module(body=cls_nodes, type_ignores=[])), str(res_path), "exec"), ns)
+		ResCls = ns["Reservation"]
+
+		def _make_stub(before_snap, current_snap, *, flags=None, is_new=False, forged=None):
+			stub = ResCls()
+			stub._is_new = is_new
+			stub._before = Doc(contract_tariff=before_snap, check_in_date="2026-12-11", check_out_date="2026-12-13", agreed_rate=629768.0) if not is_new else None
+			stub.contract_tariff = current_snap
+			stub.auto_price = 1
+			stub.group_booking = None
+			stub.agreed_rate = 629768.0
+			stub.agreed_currency = (forged or {}).get("agreed_currency")
+			stub.agreed_amount = (forged or {}).get("agreed_amount", 0)
+			stub.agreed_basis = (forged or {}).get("agreed_basis")
+			stub.agreed_fx_rate = (forged or {}).get("agreed_fx_rate", 0)
+			stub.agreed_fx_date = (forged or {}).get("agreed_fx_date")
+			stub.flags = Doc(**(flags or {}))
+			stub.is_new = lambda: stub._is_new
+			stub.get_doc_before_save = lambda: stub._before
+			stub.get = lambda key, default=None: getattr(stub, key, default)
+			stub.reprice_contract_nights = lambda *a, **kw: None
+			return stub
+
+		stale = {
+			"agreed_currency": "EUR",
+			"agreed_amount": 100.0,
+			"agreed_basis": "net",
+			"agreed_fx_rate": 4545.45,
+			"agreed_fx_date": "2026-12-10",
+		}
+		# 1. Room move destination relock (kamra_contract_relocked) drops desk_agreed -> clears agreed_*
+		moved = _make_stub(
+			{"tariff": {"currency": "UGX", "nightly": 629768}, "desk_agreed": {"currency": "EUR", "amount": 100.0}},
+			{"tariff": {"currency": "UGX", "nightly": 800000}, "agreed_rate": 800000},
+			flags={"kamra_contract_relocked": True},
+			forged=stale,
+		)
+		moved.capture_contract_tariff()
+		self.assertIsNone(moved.agreed_currency)
+		self.assertEqual(moved.agreed_amount, 0)
+		self.assertIsNone(moved.agreed_basis)
+		self.assertEqual(moved.agreed_fx_rate, 0)
+		self.assertIsNone(moved.agreed_fx_date)
+
+		# 2. OTA channel re-stamp (kamra_channel_tariff) without desk_agreed/agreed_override -> clears agreed_*
+		ota = _make_stub(
+			{"tariff": {"currency": "UGX", "nightly": 629768}, "desk_agreed": {"currency": "EUR", "amount": 100.0}},
+			{"tariff": {"currency": "USD", "nightly": 150, "source": "channel"}, "agreed_rate": 629768},
+			flags={"kamra_channel_tariff": True},
+			forged=stale,
+		)
+		ota.capture_contract_tariff()
+		self.assertIsNone(ota.agreed_currency)
+		self.assertEqual(ota.agreed_amount, 0)
+
+		# 3. P3-6: Plain save forging agreed_* on a non-agreed stay -> cleared
+		forged_plain = _make_stub(
+			{"tariff": {"currency": "UGX", "nightly": 629768}, "agreed_rate": 629768},
+			{"tariff": {"currency": "UGX", "nightly": 629768}, "agreed_rate": 629768},
+			forged={"agreed_currency": "USD", "agreed_amount": 1.0, "agreed_basis": "net", "agreed_fx_rate": 100.0, "agreed_fx_date": "2026-12-10"},
+		)
+		forged_plain.capture_contract_tariff()
+		self.assertIsNone(forged_plain.agreed_currency)
+		self.assertEqual(forged_plain.agreed_amount, 0)
+
+		# 4. P3-6: Plain save forging agreed_* on a desk-agreed stay -> reverted to persisted desk_agreed
+		real_terms = {
+			"currency": "EUR",
+			"amount": 100.0,
+			"basis": "net",
+			"fx_rate": 4545.45,
+			"fx_date": "2026-12-10",
+		}
+		forged_existing = _make_stub(
+			{"tariff": {"currency": "UGX", "nightly": 629768}, "desk_agreed": real_terms},
+			{"tariff": {"currency": "UGX", "nightly": 629768}, "desk_agreed": {"currency": "USD", "amount": 1.0}},
+			forged={"agreed_currency": "USD", "agreed_amount": 1.0, "agreed_basis": "gross", "agreed_fx_rate": 99.0, "agreed_fx_date": "2026-01-01"},
+		)
+		forged_existing.capture_contract_tariff()
+		self.assertEqual(forged_existing.agreed_currency, "EUR")
+		self.assertEqual(forged_existing.agreed_amount, 100.0)
+		self.assertEqual(forged_existing.agreed_basis, "net")
+		self.assertEqual(forged_existing.agreed_fx_rate, 4545.45)
+		self.assertEqual(forged_existing.agreed_fx_date, "2026-12-10")
+
 
 try:
 	import frappe as _real_frappe
 
 	from kamra import api as _kamra_api
+	from kamra import channel_manager as _kamra_channel_manager
 	from kamra import folio as _kamra_folio
 	from kamra import pricing as _kamra_pricing
 	from kamra.tests.audit_fixtures import (
@@ -693,3 +808,245 @@ if _real_frappe is not None:
 			self.assertIn("agreed_override", snap2)
 			self.assertEqual(doc2.agreed_currency, "USD")
 			self.assertEqual(doc2.agreed_amount, 130.0)
+
+		def test_destination_room_move_and_ota_restamp_clear_agreed_fields(self):
+			"""P2-2: Room move at destination rate (desk-agreed & manager fixed) and OTA re-stamp clear agreed_*."""
+			rt_dlx = make_room_type(PROP_TERMS, "DLX", base_price=800000)
+			room_dlx1 = make_room(PROP_TERMS, rt_dlx, "302")
+			room_dlx2 = make_room(PROP_TERMS, rt_dlx, "303")
+			room_std2 = make_room(PROP_TERMS, self.rt, "304")
+			room_std3 = make_room(PROP_TERMS, self.rt, "305")
+
+			def _tiered_contract(_prop, rt, _plan, _ci, _co, *args, **kwargs):
+				if rt == rt_dlx:
+					return (800000.0, {"currency": "UGX", "nightly": 800000.0, "fx_rate": 1, "agreed_rate": 800000.0})
+				return (629768.0, {"currency": "UGX", "nightly": 629768.0, "fx_rate": 1, "agreed_rate": 629768.0})
+
+			with patch.object(_kamra_pricing, "contract_rate", side_effect=_tiered_contract):
+				# 1. Desk-agreed EUR 100 stay moved to Deluxe at destination rate clears agreed_*
+				out_desk = self._as_user(
+					DESK,
+					_kamra_api.create_booking,
+					**self.stay,
+					room=self.room,
+					guest_name="Move Desk Agreed Guest",
+					fixed_rate_amount=100,
+					fixed_rate_currency="EUR",
+					fixed_rate_basis="net",
+					fixed_rate_reason_code="RATE-PROMO",
+					fixed_rate_note="Initial desk quote",
+				)
+				desk_doc = _real_frappe.get_doc("Reservation", out_desk["reservation"])
+				self.assertEqual(desk_doc.agreed_currency, "EUR")
+				self.assertEqual(desk_doc.agreed_amount, 100.0)
+
+				self._as_user(
+					GM,
+					_kamra_api.move_reservation,
+					desk_doc.name,
+					room_dlx1,
+					rate_mode="destination",
+					upgrade_type="Paid",
+					confirm_price=1,
+					reason="Paid upgrade to Deluxe",
+				)
+				desk_doc.reload()
+				self.assertNotIn("desk_agreed", _kamra_pricing.saved_contract_tariff(desk_doc))
+				self.assertFalse(desk_doc.agreed_currency)
+				self.assertEqual(float(desk_doc.agreed_amount or 0), 0.0)
+				self.assertFalse(desk_doc.agreed_basis)
+				self.assertEqual(float(desk_doc.agreed_fx_rate or 0), 0.0)
+				self.assertFalse(desk_doc.agreed_fx_date)
+				detail = _kamra_api.reservation_detail(desk_doc.name)
+				self.assertNotIn("desk_agreed", detail)
+				self.assertNotIn("agreed_currency", detail)
+
+				# 2. Manager fixed-rate USD 130 stay moved to Deluxe at destination rate clears agreed_*
+				out_mgr = self._as_user(
+					GM,
+					_kamra_api.create_booking,
+					property=PROP_TERMS,
+					room_type=self.rt,
+					room=room_std2,
+					rate_plan=self.plan,
+					check_in_date=d(5),
+					check_out_date=d(7),
+					guest_name="Move Manager Fixed Guest",
+					fixed_rate_amount=130,
+					fixed_rate_currency="USD",
+					fixed_rate_basis="gross",
+					fixed_rate_reason_code="RATE-MGR",
+					fixed_rate_note="GM fixed rate",
+				)
+				mgr_doc = _real_frappe.get_doc("Reservation", out_mgr["reservation"])
+				self.assertEqual(mgr_doc.agreed_currency, "USD")
+				self.assertEqual(mgr_doc.agreed_amount, 130.0)
+
+				self._as_user(
+					GM,
+					_kamra_api.move_reservation,
+					mgr_doc.name,
+					room_dlx2,
+					rate_mode="destination",
+					upgrade_type="Paid",
+					confirm_price=1,
+					reason="Paid upgrade to Deluxe",
+				)
+				mgr_doc.reload()
+				self.assertNotIn("agreed_override", _kamra_pricing.saved_contract_tariff(mgr_doc))
+				self.assertFalse(mgr_doc.agreed_currency)
+				self.assertEqual(float(mgr_doc.agreed_amount or 0), 0.0)
+				self.assertFalse(mgr_doc.agreed_basis)
+				self.assertEqual(float(mgr_doc.agreed_fx_rate or 0), 0.0)
+				self.assertFalse(mgr_doc.agreed_fx_date)
+
+				# 3. OTA channel contract re-stamp clears stale agreed_*
+				out_ota = self._as_user(
+					DESK,
+					_kamra_api.create_booking,
+					property=PROP_TERMS,
+					room_type=self.rt,
+					room=room_std3,
+					rate_plan=self.plan,
+					check_in_date=d(9),
+					check_out_date=d(11),
+					guest_name="OTA Restamp Guest",
+					fixed_rate_amount=100,
+					fixed_rate_currency="EUR",
+					fixed_rate_basis="net",
+					fixed_rate_reason_code="RATE-PROMO",
+					fixed_rate_note="Desk quote before OTA restamp",
+				)
+				ota_doc = _real_frappe.get_doc("Reservation", out_ota["reservation"])
+				self.assertEqual(ota_doc.agreed_currency, "EUR")
+				_kamra_channel_manager._stamp_channel_contract(
+					ota_doc,
+					{
+						"rate_plan": self.plan,
+						"agreed_rate": 629768.0,
+						"snapshot": {
+							"tariff": {
+								"currency": "USD",
+								"nightly": 150.0,
+								"fx_rate": 4198.45,
+								"fx_date": d(0),
+								"property_currency": "UGX",
+								"source": "channel",
+							},
+							"agreed_rate": 629768.0,
+						},
+					},
+				)
+				ota_doc.save(ignore_permissions=True)
+				ota_doc.reload()
+				self.assertFalse(ota_doc.agreed_currency)
+				self.assertEqual(float(ota_doc.agreed_amount or 0), 0.0)
+				self.assertFalse(ota_doc.agreed_basis)
+				self.assertEqual(float(ota_doc.agreed_fx_rate or 0), 0.0)
+				self.assertFalse(ota_doc.agreed_fx_date)
+
+		def test_relowering_desk_agreed_stay_preserves_published_home(self):
+			"""P2-3: Re-lowering a desk-agreed stay via set_agreed_rate keeps published_home = rate_code_amount."""
+			out = self._as_user(
+				DESK,
+				_kamra_api.create_booking,
+				**self.stay,
+				guest_name="Relower Desk Guest",
+				fixed_rate_amount=100,
+				fixed_rate_currency="EUR",
+				fixed_rate_basis="net",
+				fixed_rate_reason_code="RATE-PROMO",
+				fixed_rate_note="First desk quote",
+			)
+			res_name = out["reservation"]
+			initial = _real_frappe.get_doc("Reservation", res_name)
+			init_da = _kamra_pricing.saved_contract_tariff(initial)["desk_agreed"]
+			self.assertEqual(init_da["home_amount"], 454545.0)
+			self.assertEqual(init_da["published_home"], 629768.0)
+
+			# Re-lower from UGX 454,545 -> UGX 450,000 (28.55% off published 629,768, within 30% desk limit)
+			res = self._as_user(
+				DESK,
+				_kamra_api.set_agreed_rate,
+				res_name,
+				450000,
+				"RATE-PROMO",
+				reason="Second desk lower",
+				confirm_price=1,
+			)
+			self.assertEqual(res["applied_as"], "discount")
+
+			updated = _real_frappe.get_doc("Reservation", res_name)
+			da = _kamra_pricing.saved_contract_tariff(updated)["desk_agreed"]
+			self.assertEqual(updated.fixed_rate, 0)
+			self.assertEqual(da["home_amount"], 450000.0)
+			self.assertEqual(
+				da["published_home"],
+				629768.0,
+				"Re-lowering must preserve original published rate_code_amount, not billed 454,545",
+			)
+			self.assertEqual(updated.agreed_currency, "UGX")
+			self.assertEqual(updated.agreed_amount, 450000.0)
+
+		def test_front_desk_doc_save_cannot_forge_agreed_fields(self):
+			"""P3-6: Direct Front Desk doc.save() attempting to forge agreed_* fields is stripped/reverted."""
+			# 1. Non-agreed booking: forging agreed_currency="USD", agreed_amount=1 cannot persist
+			out_plain = self._as_user(
+				DESK,
+				_kamra_api.create_booking,
+				**self.stay,
+				guest_name="Plain Forgery Target",
+			)
+			plain_name = out_plain["reservation"]
+
+			def _forge_plain():
+				d_plain = _real_frappe.get_doc("Reservation", plain_name)
+				d_plain.agreed_currency = "USD"
+				d_plain.agreed_amount = 1
+				d_plain.agreed_basis = "net"
+				d_plain.agreed_fx_rate = 3700
+				d_plain.agreed_fx_date = d(0)
+				d_plain.save()
+
+			self._as_user(DESK, _forge_plain)
+			reloaded = _real_frappe.get_doc("Reservation", plain_name)
+			self.assertFalse(reloaded.agreed_currency)
+			self.assertEqual(float(reloaded.agreed_amount or 0), 0.0)
+			self.assertFalse(reloaded.agreed_basis)
+			self.assertEqual(float(reloaded.agreed_fx_rate or 0), 0.0)
+			self.assertFalse(reloaded.agreed_fx_date)
+
+			# 2. Desk-agreed EUR 100 booking: forging agreed_currency="USD", agreed_amount=1 reverts to EUR 100
+			out_agreed = self._as_user(
+				DESK,
+				_kamra_api.create_booking,
+				property=PROP_TERMS,
+				room_type=self.rt,
+				rate_plan=self.plan,
+				check_in_date=d(5),
+				check_out_date=d(7),
+				guest_name="Agreed Forgery Target",
+				fixed_rate_amount=100,
+				fixed_rate_currency="EUR",
+				fixed_rate_basis="net",
+				fixed_rate_reason_code="RATE-PROMO",
+				fixed_rate_note="Real desk quote",
+			)
+			agreed_name = out_agreed["reservation"]
+
+			def _forge_agreed():
+				d_agreed = _real_frappe.get_doc("Reservation", agreed_name)
+				d_agreed.agreed_currency = "USD"
+				d_agreed.agreed_amount = 1
+				d_agreed.agreed_basis = "gross"
+				d_agreed.agreed_fx_rate = 100
+				d_agreed.agreed_fx_date = d(1)
+				d_agreed.save()
+
+			self._as_user(DESK, _forge_agreed)
+			reloaded2 = _real_frappe.get_doc("Reservation", agreed_name)
+			self.assertEqual(reloaded2.agreed_currency, "EUR")
+			self.assertEqual(reloaded2.agreed_amount, 100.0)
+			self.assertEqual(reloaded2.agreed_basis, "net")
+			self.assertAlmostEqual(reloaded2.agreed_fx_rate, 4545.45, places=6)
+			self.assertEqual(str(reloaded2.agreed_fx_date), d(0))

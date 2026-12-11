@@ -657,6 +657,12 @@ class TestStayWindowKS2Logic(unittest.TestCase):
 				"_plan_change": lambda doc, rp, **kw: (
 					{"rate_plan": rp} if rp and rp != doc.get("rate_plan") else {}
 				),
+				"_prepare_stay_extension": lambda *a, **kw: {
+					"added_dates": [],
+					"added_nights": [],
+					"extension_rate_policy": None,
+					"desk_agreed": None,
+				},
 			},
 		)
 		amend_stay_fn = ns["amend_stay"]

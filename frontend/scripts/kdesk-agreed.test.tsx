@@ -84,6 +84,8 @@ vi.mock("../src/AppShell", () => ({ default: () => <Outlet /> }))
 
 import ReservationDetail from "../src/screens/ReservationDetail"
 import FolioView from "../src/screens/FolioView"
+import TapeChart from "../src/screens/TapeChart"
+import type { ShellContext } from "../src/AppShell"
 import { adoptUiLocale } from "../src/lib/money"
 
 const FRONTEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -485,6 +487,290 @@ describe("K-DESK-AGREED UI & i18n", () => {
     )
   })
 
+  it("renders NO bogus AgreedTermsNote when snapshot lacks desk_agreed and agreed_override even if stale agreed_* fields exist (P2-2)", async () => {
+    await renderReservationDetail({
+      desk_agreed: null,
+      agreed_override: null,
+      agreed_currency: "EUR",
+      agreed_amount: 100,
+      agreed_basis: "net",
+      agreed_fx_rate: 4545.45,
+      agreed_fx_date: "2026-12-10",
+      agreed_rate: 800000,
+    })
+    expect(host.querySelector("[data-agreed-terms]")).toBeNull()
+    expect(host.textContent).not.toContain("Agreed: EUR")
+    expect(host.textContent).not.toContain("UGX 800,000")
+  })
+
+  it("renders TapeChart KMR-RATE-004 supervisor PIN sign-off and resets dateSupervisor + PIN when switching bookings (P3-9)", async () => {
+    const today = (() => {
+      const d = new Date()
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+    })()
+    const shift = (iso: string, days: number) => {
+      const [y, m, d] = iso.split("-").map(Number)
+      return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+    }
+    const tapeDates = Array.from({ length: 14 }, (_, i) => shift(today, i))
+    const checkIn = today
+    const checkOut = shift(today, 2)
+    const extOut = shift(today, 4)
+    const addedDay1 = shift(today, 2)
+    const addedDay2 = shift(today, 3)
+    const kmrMessage = `KMR-RATE-004: Night ${addedDay1}'s published price rose; keeping the agreed EUR 100.00 is a 43.18% cut, over the desk's 30%. A manager signs it off with their PIN, or price the added night at the current rate. Nothing was changed.`
+    const supervisors = [
+      { user: "gm@tankhill.local", full_name: "Grace Manager" },
+      { user: "fin@tankhill.local", full_name: "Frank Finance" },
+    ]
+
+    const tapeData = {
+      start: today,
+      dates: tapeDates,
+      rooms: [
+        {
+          name: "Tankhill Inn-301",
+          room_number: "301",
+          room_type: "Tankhill Inn-STD",
+          room_type_name: "Standard Room",
+          floor: "1",
+          housekeeping_status: "Inspected",
+          bookings: [
+            {
+              name: "RES-2026-00401",
+              room: "Tankhill Inn-301",
+              guest_name: "Amina Okello",
+              status: "Confirmed" as const,
+              check_in_date: checkIn,
+              check_out_date: checkOut,
+              is_day_use: 0 as const,
+              vip: 0 as const,
+              source: "Direct",
+            },
+          ],
+          blocks: [],
+        },
+        {
+          name: "Tankhill Inn-302",
+          room_number: "302",
+          room_type: "Tankhill Inn-STD",
+          room_type_name: "Standard Room",
+          floor: "1",
+          housekeeping_status: "Inspected",
+          bookings: [
+            {
+              name: "RES-2026-00402",
+              room: "Tankhill Inn-302",
+              guest_name: "David Kato",
+              status: "Confirmed" as const,
+              check_in_date: checkIn,
+              check_out_date: checkOut,
+              is_day_use: 0 as const,
+              vip: 0 as const,
+              source: "Direct",
+            },
+          ],
+          blocks: [],
+        },
+      ],
+      position: tapeDates.map((date) => ({
+        date,
+        sold: 2,
+        capacity: 2,
+        occupancy: 100,
+        limit: 2,
+        overbooked: false,
+        premium_pct: 0,
+        min_rate: 629768,
+      })),
+      conflicts: [],
+    }
+
+    const previewResp = {
+      current_amount: 909090,
+      new_amount: 1763635,
+      difference: 854545,
+      needs_confirmation: true,
+      extension_rate_policy: "Carry agreed price",
+      desk_agreed: DESK_AGREED_EUR,
+      nights: [
+        { date: checkIn, rate: 454545, demand_premium_pct: 0 },
+        { date: shift(today, 1), rate: 454545, demand_premium_pct: 0 },
+        { date: addedDay1, rate: 454545, demand_premium_pct: 0 },
+        { date: addedDay2, rate: 400000, demand_premium_pct: 0 },
+      ],
+      added_nights: [
+        {
+          date: addedDay1,
+          basis: "agreed",
+          published_rate: 800000,
+          applied_rate: 454545,
+          discount: 345455,
+          currency: "UGX",
+        },
+        {
+          date: addedDay2,
+          basis: "current",
+          published_rate: 400000,
+          applied_rate: 400000,
+          discount: 0,
+          currency: "UGX",
+        },
+      ],
+      needs_supervisor: true,
+      supervisors,
+      discount_governance: {
+        base_total: 1200000,
+        discount_total: 345455,
+        net_total: 854545,
+        effective_pct: 28.79,
+        max_pct: 43.18,
+        limit_pct: 30,
+        can_set_rate: false,
+        agent: false,
+        eligible: true,
+        fixed_rate: 0,
+        comp: false,
+        floor_breach: [],
+        reason_requires_supervisor: false,
+        reason_ok: true,
+        needs_supervisor: true,
+        supervisors,
+        refusal_code: "KMR-RATE-004",
+        refusal_message: kmrMessage,
+      },
+      comp_governance: null,
+      billed_nights: null,
+    }
+
+    rpc.mockImplementation(async (method: string) => {
+      if (method === "kamra.api.tape_chart") return tapeData
+      if (method === "kamra.tape_queue.unassigned_queue") {
+        return { start: today, days: 14, property: "Tankhill Inn", items: [] }
+      }
+      if (method === "kamra.tape_queue.room_metadata") return { floors: [], rooms: {} }
+      if (method === "kamra.api.property_locale") return UGX_LOCALE
+      if (method === "kamra.api.amend_stay_preview") return previewResp
+      if (method === "kamra.api.amend_stay") return { ok: true, nights: 4, amount_after_tax: 1763635 }
+      return {}
+    })
+
+    const shellCtx: ShellContext = { refreshKey: 0, canBook: true, openBooking: vi.fn() }
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/"]}>
+          <Routes>
+            <Route element={<Outlet context={shellCtx} />}>
+              <Route path="/" element={<TapeChart />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      )
+    })
+
+    await vi.waitFor(
+      async () => {
+        await act(() => new Promise((r) => setTimeout(r, 10)))
+        expect(host.querySelector('button[data-stay="RES-2026-00401"]')).not.toBeNull()
+        expect(host.querySelector('button[data-stay="RES-2026-00402"]')).not.toBeNull()
+      },
+      { interval: 10, timeout: 5000 },
+    )
+
+    const inputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    const selectSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!
+
+    // 1. Open Booking 1, open Change dates, extend checkout -> verify KMR-RATE-004 & select supervisor 1 + PIN
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[data-stay="RES-2026-00401"]')!.click()
+    })
+    const openChangeDates = async () => {
+      const btn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("Change dates"),
+      )!
+      expect(btn).toBeDefined()
+      await act(async () => {
+        btn.click()
+      })
+      const dateInputs = [...host.querySelectorAll<HTMLInputElement>('input[type="date"]')]
+      // TapeChart has the top toolbar start-date input plus check-in & check-out inputs in the drawer
+      const coInput = dateInputs[dateInputs.length - 1]
+      expect(coInput).toBeDefined()
+      await act(async () => {
+        inputSetter.call(coInput, extOut)
+        coInput.dispatchEvent(new Event("input", { bubbles: true }))
+        coInput.dispatchEvent(new Event("change", { bubbles: true }))
+      })
+      await vi.waitFor(
+        async () => {
+          await act(() => new Promise((r) => setTimeout(r, 15)))
+          expect(host.querySelector("[data-added-nights-preview]")).not.toBeNull()
+        },
+        { interval: 10, timeout: 3000 },
+      )
+    }
+
+    await openChangeDates()
+    expect(host.querySelector("[data-added-nights-preview]")!.textContent).toContain("Agreed rate")
+    expect(host.querySelector("[data-added-nights-preview]")!.textContent).toContain("Current rate")
+    expect(host.textContent).toContain("KMR-RATE-004")
+
+    const supSelect1 = host.querySelector<HTMLSelectElement>('select[aria-label="Manager"]')!
+    const pinInput1 = host.querySelector<HTMLInputElement>('input[aria-label="Manager PIN"]')!
+    expect(supSelect1).not.toBeNull()
+    expect(pinInput1).not.toBeNull()
+    const confirmBtn1 = () =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("Confirm new dates and price"),
+      )!
+    expect(confirmBtn1().disabled).toBe(true)
+
+    await act(async () => {
+      selectSetter.call(supSelect1, "gm@tankhill.local")
+      supSelect1.dispatchEvent(new Event("change", { bubbles: true }))
+      inputSetter.call(pinInput1, "4321")
+      pinInput1.dispatchEvent(new Event("input", { bubbles: true }))
+      pinInput1.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(confirmBtn1().disabled).toBe(false)
+
+    // 2. Switch to Booking 2 via openBooking -> dateSupervisor and datePin MUST reset
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[data-stay="RES-2026-00402"]')!.click()
+    })
+    await openChangeDates()
+
+    const supSelect2 = host.querySelector<HTMLSelectElement>('select[aria-label="Manager"]')!
+    const pinInput2 = host.querySelector<HTMLInputElement>('input[aria-label="Manager PIN"]')!
+    expect(supSelect2.value, "Switching bookings must reset stale dateSupervisor").toBe("")
+    expect(pinInput2.value, "Switching bookings must reset stale datePin").toBe("")
+    expect(confirmBtn1().disabled).toBe(true)
+
+    // 3. Complete KMR-RATE-004 supervisor PIN sign-off on Booking 2 -> verify RPC payload
+    await act(async () => {
+      selectSetter.call(supSelect2, "fin@tankhill.local")
+      supSelect2.dispatchEvent(new Event("change", { bubbles: true }))
+      inputSetter.call(pinInput2, "9876")
+      pinInput2.dispatchEvent(new Event("input", { bubbles: true }))
+      pinInput2.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(confirmBtn1().disabled).toBe(false)
+
+    await act(async () => {
+      confirmBtn1().click()
+    })
+    const amendCall = rpc.mock.calls.find(([method]) => method === "kamra.api.amend_stay")
+    expect(amendCall).toBeDefined()
+    expect(amendCall![1]).toMatchObject({
+      reservation: "RES-2026-00402",
+      check_in_date: checkIn,
+      check_out_date: extOut,
+      confirm_price: 1,
+      supervisor_user: "fin@tankhill.local",
+      supervisor_pin: "9876",
+    })
+  })
+
   it("renders added-night rate basis (Agreed rate vs Current rate) and KMR-RATE-004 supervisor PIN sign-off in Amend Stay preview", async () => {
     const kmrMessage =
       "KMR-RATE-004: Night 2026-12-13's published price rose; keeping the agreed EUR 100.00 is a 43.18% cut, over the desk's 30%. A manager signs it off with their PIN, or price the added night at the current rate. Nothing was changed."
@@ -626,9 +912,52 @@ describe("K-DESK-AGREED UI & i18n", () => {
     expect(catalogBytes[0]).toBe(0xef)
     expect(catalogBytes[1]).toBe(0xbb)
     expect(catalogBytes[2]).toBe(0xbf)
-    const catalogText = catalogBytes.toString("utf8")
+    const catalogText = catalogBytes.toString("utf8").replace(/^\uFEFF/, "")
+    const parseCsvRows = (input: string) => {
+      const rows: string[][] = []
+      let row: string[] = []
+      let field = ""
+      let inQuotes = false
+      for (let i = 0; i < input.length; i++) {
+        const ch = input[i]
+        if (inQuotes) {
+          if (ch === '"' && input[i + 1] === '"') {
+            field += '"'
+            i++
+          } else if (ch === '"') {
+            inQuotes = false
+          } else {
+            field += ch
+          }
+        } else if (ch === '"') {
+          inQuotes = true
+        } else if (ch === ",") {
+          row.push(field)
+          field = ""
+        } else if (ch === "\n") {
+          row.push(field)
+          rows.push(row)
+          row = []
+          field = ""
+        } else if (ch !== "\r") {
+          field += ch
+        }
+      }
+      if (field.length > 0 || row.length > 0) {
+        row.push(field)
+        rows.push(row)
+      }
+      return rows
+    }
+    const catalogByKey = new Map(parseCsvRows(catalogText).map((r) => [r[0], r]))
     for (const key of KDESK_I18N_KEYS) {
-      expect(catalogText, `catalog.csv missing key: ${key}`).toContain(key)
+      const row = catalogByKey.get(key)
+      expect(row, `catalog.csv missing key: ${key}`).toBeDefined()
+      expect(row!.length, `catalog.csv row for ${key} must have 13 columns`).toBe(13)
+      for (let col = 2; col <= 9; col++) {
+        expect(row![col]?.trim(), `catalog.csv missing translation col ${col} for ${key}`).toBeTruthy()
+      }
+      expect(row![12], `catalog.csv status for ${key} must be translated`).toBe("translated")
     }
 
     for (const lang of ALL_BACKEND_LOCALES) {
