@@ -46,7 +46,8 @@ export default function InHouse() {
   const navigate = useNavigate()
   const { refreshKey } = useOutletContext<ShellContext>()
   const [params, setParams] = useSearchParams()
-  const tab = (TABS.some((x) => x.id === params.get("tab")) ? params.get("tab") : "arrivals") as Tab
+  const requestedTab = params.get("tab") ?? params.get("view")
+  const tab = (TABS.some((x) => x.id === requestedTab) ? requestedTab : "in-house") as Tab
   const [snap, setSnap] = useState<Snapshot | null>(null)
   const today = snap?.business_date || ""
   const requestedDate = params.get("date") || undefined

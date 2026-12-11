@@ -29,10 +29,38 @@ interface MovableRoom {
   room_type_name: string
   floor: string | null
   housekeeping_status: string | null
+  occupancy_status?: string | null
   free: boolean
+  unavailable_reason?: string | null
   same_type: boolean
   current: boolean
   swap_reservation?: string | null
+}
+
+function unavailableReason(r: MovableRoom): string {
+  if (r.unavailable_reason) return r.unavailable_reason
+  if (r.housekeeping_status === "Out of Order" || r.housekeeping_status === "Out of Service")
+    return r.housekeeping_status
+  if (r.occupancy_status === "Occupied") return "Occupied"
+  return "Booked"
+}
+
+function unavailableTooltip(reason: string): string {
+  switch (reason) {
+    case "Out of Order":
+      return "Room is out of order"
+    case "Out of Service":
+      return "Room is out of service"
+    case "Blocked":
+      return "Room is blocked for these dates"
+    case "Occupied":
+      return "Room is occupied"
+    case "Dirty":
+    case "Pickup":
+      return "Room needs housekeeping before an in-house move"
+    default:
+      return "Booked for these dates"
+  }
 }
 
 interface Preview {
@@ -106,7 +134,17 @@ export default function RoomChangeDialog(props: {
         if (!want || want.current) return
         if (!want.same_type) setScope("all")
         if (want.free || want.swap_reservation) setPick(want)
-        else setError(t("Room {room} is booked for these dates.", { room: want.room_number }))
+        else {
+          const why = unavailableReason(want)
+          setError(
+            why === "Booked"
+              ? t("Room {room} is booked for these dates.", { room: want.room_number })
+              : t("Room {room} is not available ({reason}).", {
+                  room: want.room_number,
+                  reason: t(why),
+                }),
+          )
+        }
       })
       .catch((e) => setError(serverError(e)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -215,8 +253,39 @@ export default function RoomChangeDialog(props: {
     }
   }
 
-  const freeCount = (rooms ?? []).filter((r) => r.free && !r.current).length
+  const allFreeCount = (rooms ?? []).filter((r) => r.free && !r.current).length
+  const sameTypeFreeCount = (rooms ?? []).filter((r) => r.free && !r.current && r.same_type).length
   const currentType = (rooms ?? []).find((r) => r.current)?.room_type_name
+  const currentRoomLabel = props.currentRoomNumber
+    ? currentType
+      ? `${props.currentRoomNumber} (${currentType})`
+      : props.currentRoomNumber
+    : null
+  const headerSubtitle =
+    scope === "same"
+      ? allFreeCount !== sameTypeFreeCount
+        ? currentRoomLabel
+          ? t("Now in {room} · {same} same-type free ({all} across all types)", {
+              room: currentRoomLabel,
+              same: sameTypeFreeCount,
+              all: allFreeCount,
+            })
+          : t("{same} same-type free ({all} across all types)", {
+              same: sameTypeFreeCount,
+              all: allFreeCount,
+            })
+        : currentRoomLabel
+          ? t("Now in {room} · {n} same-type free for these dates", {
+              room: currentRoomLabel,
+              n: sameTypeFreeCount,
+            })
+          : t("{n} same-type free for these dates", { n: sameTypeFreeCount })
+      : currentRoomLabel
+        ? t("Now in {room} · {n} rooms free across all types", {
+            room: currentRoomLabel,
+            n: allFreeCount,
+          })
+        : t("{n} rooms free across all types", { n: allFreeCount })
 
   if (moved) return (
     <div role="dialog" aria-modal="true" aria-label={t("Change room")} className="fixed inset-0 z-[60] grid place-items-center bg-black/40 p-4">
@@ -233,14 +302,7 @@ export default function RoomChangeDialog(props: {
         <header className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
           <div>
             <h2 className="text-lg font-semibold text-ink">{t("Change room")}</h2>
-            <p className="text-sm text-muted-ink">
-              {props.currentRoomNumber
-                ? t("Now in {room} · {n} rooms free for these dates", {
-                    room: currentType ? `${props.currentRoomNumber} (${currentType})` : props.currentRoomNumber,
-                    n: freeCount,
-                  })
-                : t("{n} rooms free for these dates", { n: freeCount })}
-            </p>
+            <p className="text-sm text-muted-ink">{headerSubtitle}</p>
           </div>
           <Button variant="ghost" onClick={props.onClose} aria-label={t("Close")}>
             <X className="size-5" />
@@ -251,8 +313,8 @@ export default function RoomChangeDialog(props: {
           <div role="radiogroup" aria-label={t("Room types")} className="inline-flex rounded-lg bg-subtle p-0.5 text-sm">
             {(
               [
-                ["same", t("Same type")],
-                ["all", t("All types (upgrade)")],
+                ["same", "Same type"],
+                ["all", "All types (upgrade)"],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -266,7 +328,7 @@ export default function RoomChangeDialog(props: {
                   scope === k ? "bg-surface text-ink shadow-sm" : "text-muted-ink",
                 )}
               >
-                {translate(label)}
+                {t(label)}
               </button>
             ))}
           </div>
@@ -300,17 +362,19 @@ export default function RoomChangeDialog(props: {
               <div key={type}>
                 <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-ink">{type}</p>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                  {list.map((r) => (
+                  {list.map((r) => {
+                    const why = r.free ? null : unavailableReason(r)
+                    return (
                     <button
                       key={r.name}
                       type="button"
                       disabled={!r.free && !r.swap_reservation}
                       aria-pressed={pick?.name === r.name}
                       onClick={() => { setPick(r); setError(null) }}
-                      title={r.free || r.swap_reservation ? undefined : t("Booked for these dates")}
+                      title={r.free || r.swap_reservation ? undefined : t(unavailableTooltip(why!))}
                       className={cn(
                         "min-h-11 rounded-lg border px-2.5 py-2 text-start transition-colors",
-                        !r.free && !r.swap_reservation && "cursor-not-allowed border-dashed border-line bg-canvas opacity-50",
+                        !r.free && !r.swap_reservation && "cursor-not-allowed border-dashed border-line bg-canvas opacity-60",
                         (r.free || r.swap_reservation) && pick?.name !== r.name && "border-line hover:border-control-strong",
                         pick?.name === r.name && "border-accent-control bg-accent-subtle ring-2 ring-accent-control/30",
                       )}
@@ -322,13 +386,16 @@ export default function RoomChangeDialog(props: {
                       <span
                         className={cn(
                           "mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-medium",
-                          r.free ? hkTone[r.housekeeping_status ?? ""] ?? "bg-subtle text-secondary-ink" : "bg-subtle text-muted-ink",
+                          r.free
+                            ? hkTone[r.housekeeping_status ?? ""] ?? "bg-subtle text-secondary-ink"
+                            : (why && hkTone[why]) || "bg-subtle text-muted-ink",
                         )}
                       >
-                        {r.swap_reservation ? t("Swap with occupied room") : r.free ? t(r.housekeeping_status || "-") : t("Booked")}
+                        {r.swap_reservation ? t("Swap with occupied room") : r.free ? t(r.housekeeping_status || "-") : t(why!)}
                       </span>
                     </button>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             ))}

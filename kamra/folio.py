@@ -1043,7 +1043,7 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
 		frappe.throw(frappe._("Open a window on a stay or on a group's master bill."))
 	if reservation:
 		res = frappe.db.get_value("Reservation", reservation,
-		                          ["name", "property", "guest"], as_dict=True, for_update=for_update)
+		                          ["name", "property", "guest", "company"], as_dict=True, for_update=for_update)
 		if not res:
 			frappe.throw(frappe._("Reservation {0} not found.").format(reservation))
 		prop, guest = res.property, res.guest
@@ -1062,9 +1062,15 @@ def open_window(reservation: str | None = None, group_booking: str | None = None
 		if not payee_type:
 			payee_type = "Company" if gb.company else "Guest"
 			payee_company = payee_company or gb.company
-	payee_type = payee_type or "Guest"
 	key = _window_key(reservation, group_booking)
 	n = int(window_no or 0) or next_window(key, prop, start=1 if group_booking else 2, for_update=for_update)
+	if (reservation and not payee_type and not payee_company and not payee_agent
+			and not bill_to_name and folio_type != "Guest" and res.company
+			and (folio_type == "Company"
+			     or (n >= 2 and not existing_company_folio(res, for_update=for_update)))):
+		payee_type = "Company"
+		payee_company = res.company
+	payee_type = payee_type or "Guest"
 	if not payment_method and payee_type == "Company" and _company_credit(payee_company):
 		payment_method = DIRECT_BILL
 	if not folio_type:

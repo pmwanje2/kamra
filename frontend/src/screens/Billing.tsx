@@ -3,10 +3,9 @@ import { formatDate } from "../lib/utils"
 
 import { useCallback, useEffect, useState } from "react"
 import { MoonStar } from "lucide-react"
-import { useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 import { call, getCurrentProperty } from "../lib/api"
 import type { Row } from "../lib/resource"
-import { auditHistory, type RunRow } from "../lib/eod"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
 import { cur, fmtAmount, fmtMoney } from "../lib/money"
@@ -21,8 +20,6 @@ import {
 
 const inr = (n: unknown) => fmtAmount(n ?? 0)
 
-const fmtWhen = (d: unknown) => d ? `${formatDate(String(d).slice(0, 10))} ${String(d).slice(11, 16)}` : ""
-
 type GuestOwing = {
   folio: string; guest_name: string; balance: number; reservation: string
   status: string; check_in_date: string; check_out_date: string
@@ -31,7 +28,6 @@ type GuestOwing = {
 export default function Billing() {
   const { t } = useT()
   const [folios, setFolios] = useState<Row[]>([])
-  const [auditRuns, setAuditRuns] = useState<RunRow[]>([])
   const [owing, setOwing] = useState<GuestOwing[]>([])
   const navigate = useNavigate()
 
@@ -41,9 +37,6 @@ export default function Billing() {
     // departed guests who still owe: the desk chases these, not credit control
     call<GuestOwing[]>("kamra.receivables.guests_owing", { property: getCurrentProperty() })
       .then(setOwing).catch(() => setOwing([]))
-    auditHistory(getCurrentProperty(), 8)
-      .then(setAuditRuns)
-      .catch(() => setAuditRuns([]))
   }, [])
 
   useEffect(load, [load])
@@ -53,82 +46,23 @@ export default function Billing() {
       <Card>
         <CardHeader>
           <div>
-            <CardTitle>{t("Night Audit")}</CardTitle>
-            <p className="mt-0.5 text-xs text-muted-ink">
-              {t("Clear what is open, post room and tax, roll the business date and print the audit pack. Runs automatically every night at the time set in Settings.")}
-            </p>
-          </div>
-          <Button onClick={() => navigate(`/end-of-day/${encodeURIComponent(getCurrentProperty())}`)}>
-            <MoonStar className="size-4" aria-hidden />
-            {t("Open Night Audit")}
-          </Button>
-        </CardHeader>
-        {auditRuns.length > 0 && (
-          <CardContent className="pt-0">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs font-medium uppercase tracking-wider text-muted-ink">
-                {t("Recent runs")}
-              </span>
-              <button type="button" className="text-xs text-accent-ink hover:underline" onClick={() => navigate("/end-of-day")}>
-                {t("All audits")}
-              </button>
-            </div>
-            <ul className="divide-y divide-line-subtle text-sm">
-              {auditRuns.map((r) => (
-                <li
-                  key={r.name}
-                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5"
-                >
-                  <span className="w-28 font-medium">
-                    {formatDate(r.business_date)}
-                  </span>
-                  <span className="flex-1 text-muted-ink">
-                    {t("{n} night{s} · {amount} · {folios} folio{s2} · {noShows} no-show{s3}", {
-                      n: Number(r.room_charges_posted) || 0,
-                      s: Number(r.room_charges_posted) === 1 ? "" : "s",
-                      amount: `${cur()}${inr(r.amount_posted)}`,
-                      folios: Number(r.folios_opened) || 0,
-                      s2: Number(r.folios_opened) === 1 ? "" : "s",
-                      noShows: Number(r.no_shows_flagged) || 0,
-                      s3: Number(r.no_shows_flagged) === 1 ? "" : "s",
-                    })}
-                    {Number(r.late_arrivals_held) > 0 &&
-                      ` · ${t("{n} late arrival(s) held", { n: Number(r.late_arrivals_held) })}`}
-                    {Number(r.exceptions) > 0 &&
-                      ` · ${t("{n} exception(s)", { n: Number(r.exceptions) })}`}
-                  </span>
-                  <span className="text-xs text-muted-ink">
-                    {t("ran {when}", { when: fmtWhen(r.creation) })}
-                  </span>
-                  {r.has_pack ? (
-                    <button
-                      type="button"
-                      className="text-xs text-accent-ink hover:underline"
-                      onClick={() => navigate(`/end-of-day/pack/${encodeURIComponent(r.name)}`)}
-                    >
-                      {t("View audit pack")}
-                    </button>
-                  ) : (
-                    <span className="text-xs text-muted-ink">{t("No pack")}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        )}
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <div>
             <CardTitle>{t("Cashier till")}</CardTitle>
             <p className="mt-0.5 text-xs text-muted-ink">
               {t("Open your till, reconcile cash and close the session under Finance → Cashier. Collections live there now.")}
             </p>
           </div>
-          <Button variant="outline" onClick={() => navigate("/cashier")}>
-            {t("Open My Till")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/end-of-day/${encodeURIComponent(getCurrentProperty())}`}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-ink hover:bg-canvas hover:text-ink"
+            >
+              <MoonStar className="size-3.5" aria-hidden />
+              {t("Night Audit")}
+            </Link>
+            <Button variant="outline" onClick={() => navigate("/cashier")}>
+              {t("Open My Till")}
+            </Button>
+          </div>
         </CardHeader>
       </Card>
 

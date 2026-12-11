@@ -559,6 +559,7 @@ function LiveFolioView() {
   const [showCreditRebill, setShowCreditRebill] = useState(false)
   const [showRouting, setShowRouting] = useState(false)
   const [showAdvanceBill, setShowAdvanceBill] = useState(false)
+  const moreMenuRef = useRef<HTMLDetailsElement>(null)
   const [unusedPlan, setUnusedPlan] = useState<BilledNightsPlan | null>(null)
   const [unusedRefresh, setUnusedRefresh] = useState(0)
   const [unusedStaleMessage, setUnusedStaleMessage] = useState<string | null>(null)
@@ -861,6 +862,7 @@ function LiveFolioView() {
 
   function advanceBill() {
     if (!stayRes) return
+    if (moreMenuRef.current) moreMenuRef.current.open = false
     setShowAdvanceBill(true)
   }
 
@@ -1167,9 +1169,9 @@ function LiveFolioView() {
           ) : null}
           {!preArrival && printFolio}
           {isFinal && invoice && <BillingActions key={folio.name} folio={folio.name} documents={[invoice]} />}
-          {open && stay.reservation && <details className="relative">
+          {open && stay.reservation && <details ref={moreMenuRef} className="relative">
             <summary className="cursor-pointer rounded-lg border border-control px-3 py-1.5 text-sm">{t("More")}</summary>
-            <div className="absolute end-0 z-10 whitespace-nowrap rounded-lg bg-surface p-1 shadow">
+            <div className="absolute end-0 top-full z-30 mt-1 flex flex-col gap-1 whitespace-nowrap rounded-lg border border-line bg-surface p-1.5 shadow-lg">
               {preArrival && printFolio}
               <Button className="min-h-11 sm:min-h-0" variant="outline" disabled={busy} id={ADVANCE_BILL_ACTION}
                 title={t("Post future room & tax ahead of night audit")}
@@ -1225,6 +1227,7 @@ function LiveFolioView() {
           money={money}
           reservation={stay.reservation}
           groupBooking={groupBookingId}
+          stayCompany={stay.company}
           windowCap={windowOverview?.window_cap ?? 8}
           canAddWindow={windowOverview ? windowOverview.can_add_window : windowTabs.length < 8}
           busy={busy}
@@ -1431,6 +1434,7 @@ function LiveFolioView() {
         <div className="mb-4 print:hidden">
           <PackageAllowancesCard key={stay.reservation} reservation={stay.reservation} roles={roles} />
           <LinkedRecords doctype="Reservation" name={stay.reservation}
+            refreshKey={`${acceptedInvoiceLoadSeq ?? 0}:${folio.balance}:${folio.grand_total}:${folio.payments_total}`}
             currency={docCurrency} currencySymbol={docSymbol} numberLocale={docLocale} />
         </div>
       )}
@@ -1555,6 +1559,15 @@ function LiveFolioView() {
               <p className="font-mono text-lg font-semibold">
                 {doc?.number ?? folio.invoice_number ?? folio.name}
               </p>
+              {data.fiscal &&
+                folio.sales_invoice &&
+                data.fiscal.sales_invoice === folio.sales_invoice &&
+                data.fiscal.state === "fiscalised" &&
+                data.fiscal.fdn && (
+                  <p className="font-mono text-xs font-medium text-success-ink">
+                    {t("FDN {fdn}", { fdn: data.fiscal.fdn })}
+                  </p>
+                )}
               <p className="text-sm text-muted-ink">
                 {doc?.date ?? ""}
               </p>
@@ -1572,7 +1585,14 @@ function LiveFolioView() {
                   {t("Not a tax invoice yet - the number is issued when the folio is settled.")}
                 </p>
               )}
-              <Badge tone={open ? "amber" : "green"}>{t(folio.status)}</Badge>
+              <div className="mt-1 flex flex-wrap justify-end gap-1.5">
+                {data.fiscal &&
+                  data.fiscal.state === "not_efris" &&
+                  !data.fiscal.efris_enrolled && (
+                    <Badge tone="zinc">{t("Not fiscal")}</Badge>
+                  )}
+                <Badge tone={open ? "amber" : "green"}>{t(folio.status)}</Badge>
+              </div>
             </div>
           </div>
 
@@ -2035,7 +2055,21 @@ function LiveFolioView() {
                               />}
                             </Popin>
                           )}
-                          <Popin label={t("Date")} importance="medium" className="py-2 pe-3 text-muted-ink">{formatDate(c.posting_date)}</Popin>
+                          <Popin
+                            label={t("Date")}
+                            importance="medium"
+                            className="py-2 pe-3 text-muted-ink"
+                            title={rowStayDate && rowStayDate !== c.posting_date
+                              ? t("Night of {stay} · posted {posted}", {
+                                  stay: formatDate(rowStayDate),
+                                  posted: formatDate(c.posting_date),
+                                })
+                              : undefined}
+                          >
+                            {rowStayDate && rowStayDate !== c.posting_date
+                              ? formatDate(rowStayDate)
+                              : formatDate(c.posting_date)}
+                          </Popin>
                           <Popin label={t("Item")} importance="high" className="py-2 pe-3">
                             <span className="font-medium">{translate(c.charge_type === "Allowance" ? "Discount" : c.charge_type)}</span>
                             {c.description && (

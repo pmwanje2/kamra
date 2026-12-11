@@ -53,6 +53,11 @@ export function FiscalDocument({
       {showIdentifiers && effectiveState === "fiscalised" && (
         <div className="flex items-start justify-end gap-3">
           <div className="space-y-0.5">
+            {fiscal.sales_invoice && (
+              <p>
+                {t("ERP invoice")}: <span className="font-mono text-ink">{fiscal.sales_invoice}</span>
+              </p>
+            )}
             <p>
               {t("Fiscal Document Number (FDN)")}: <span className="font-mono font-semibold text-ink">{fiscal.fdn}</span>
             </p>

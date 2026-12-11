@@ -633,6 +633,15 @@ def save_routing_instruction(data) -> dict:
 	else:
 		doc.save(ignore_permissions=True)
 
+	if (doc.reservation and doc.target_type == "Window"
+			and cint(doc.target_window) >= 2 and not cint(doc.disabled)):
+		company = frappe.db.get_value("Reservation", doc.reservation, "company")
+		if company:
+			from kamra.folio import window_folio
+			if not window_folio(reservation=doc.reservation, window_no=cint(doc.target_window),
+			                    existing_only=True):
+				window_folio(reservation=doc.reservation, window_no=cint(doc.target_window))
+
 	from kamra.savings import log_action
 	parent_dt = "Reservation" if doc.reservation else "Group Booking"
 	parent_name = doc.reservation or doc.group_booking or doc.name

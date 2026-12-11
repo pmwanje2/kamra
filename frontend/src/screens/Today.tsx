@@ -651,6 +651,8 @@ export default function Today() {
       setRoomMenu(null)
       setRoomPanel({ room: room.name, tab })
     }
+    const hasMedia = occupied || room.housekeeping_status === "Clean"
+    const hasBalance = stay?.balance_due != null && Number(stay.balance_due) > 0
     return (
       <div key={room.name} className="relative">
         <button
@@ -682,19 +684,25 @@ export default function Today() {
             {occupied && <BedDouble className="size-3.5" aria-hidden />}
             {arriving && <LogIn className="size-3.5" aria-hidden />}
           </div>
-          {/* room on the end side for the photo button, so it never covers the label */}
-          <div className="mt-0.5 truncate pe-6 text-[9px] font-medium uppercase tracking-wide opacity-80">
+          {/* room on the end side only when the photo button sits on this row */}
+          <div className={cn(
+            "mt-0.5 text-[10px] font-medium uppercase leading-tight tracking-wide opacity-85",
+            hasMedia && !hasBalance && "pe-6",
+          )}>
             {occupied ? t("Occupied") : arriving ? t("Arriving") : t(room.housekeeping_status)}
           </div>
           {/* ponytail: glance balance; drawer still has full money */}
-          {stay?.balance_due != null && Number(stay.balance_due) > 0 && (
-            <div className="mt-0.5 truncate pe-6 text-[9px] font-semibold tabular-nums">
+          {hasBalance && (
+            <div className={cn(
+              "mt-0.5 text-[10px] font-semibold leading-tight tabular-nums",
+              hasMedia && "pe-6",
+            )}>
               {cur()}
-              {inr0(stay.balance_due)} {t("due")}
+              {inr0(stay!.balance_due ?? 0)} {t("due")}
             </div>
           )}
         </button>
-        {(occupied || room.housekeeping_status === "Clean") && (
+        {hasMedia && (
           <RoomMediaButton room={room.name} />
         )}
         {roomMenu === room.name && (
@@ -860,7 +868,7 @@ export default function Today() {
           to="/room-board"
           value={`${occupancyPct}%`}
           progress={occupancyPct}
-          progressLabel={t("{occupied} of {total} rooms", {
+          progressLabel={t("{occupied} of {total} rooms (sellable)", {
             occupied: occupied ?? 0,
             total: sellableN,
           })}
@@ -1014,7 +1022,7 @@ export default function Today() {
                 <div className="w-16 shrink-0 pt-2 text-xs font-medium text-muted-ink">
                   {ordinalFloor(fl, t, lang)}
                 </div>
-                <div className="grid flex-1 grid-cols-[repeat(auto-fill,minmax(6.25rem,1fr))] gap-2">
+                <div className="grid flex-1 grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-2">
                   {allRooms
                     .filter((r) => floorOf(r) === fl)
                     .map((room) => renderRoom(room))}
@@ -1054,7 +1062,7 @@ export default function Today() {
         <CardHeader>
           <CardTitle>{t("Housekeeping")}</CardTitle>
           <span className="text-xs text-muted-ink">
-            {t("{pct}% occupied · {occupied} of {total}", {
+            {t("{pct}% occupied · {occupied} of {total} sellable", {
               pct: occupancyPct,
               occupied: occupied ?? 0,
               total: sellableN,

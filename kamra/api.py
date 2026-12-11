@@ -2146,6 +2146,7 @@ def add_folio_payments(payments, pin: str | None = None):
 			frappe.throw(f"Payment {i}: the amount must be positive.")
 	folios: list[str] = []
 	rows = []
+	receipt_details: dict[str, dict] = {}
 	# a savepoint, so a refused row undoes the rows before it even when the
 	# caller keeps the transaction open (a request would roll back anyway)
 	_with_snapshot_retry(lambda: _lock_folio_scope(
@@ -2167,12 +2168,16 @@ def add_folio_payments(payments, pin: str | None = None):
 			else:
 				payment = posted["payments"][-1]
 			rows.append(dict(folio=row["folio"], payment=payment["name"], kind=payment["payment_kind"]))
+			receipt_details[payment["name"]] = {
+				"mode": payment.get("mode") or row.get("mode"),
+				"amount": abs(flt(payment.get("amount") or row.get("amount"))),
+			}
 			if row["folio"] not in folios:
 				folios.append(row["folio"])
 	except Exception:
 		frappe.db.rollback(save_point="split_payment")
 		raise
-	return {"posted": len(payments), "folios": folios, "rows": rows}
+	return {"posted": len(payments), "folios": folios, "rows": rows, "receipt_details": receipt_details}
 
 
 def _booked_correction_script(doc, row_name, method):
@@ -7827,8 +7832,14 @@ def reservation_detail(reservation: str):
 			if res.meal_plan else None,
 		"meal_plan": res.meal_plan,
 		"rate_plan": res.rate_plan,
-		"rate_plan_name": (frappe.db.get_value("Rate Plan", res.rate_plan, "rate_plan_name")
-		                   or res.rate_plan) if res.rate_plan else None,
+		"rate_plan_name": (
+			frappe.db.get_value("Rate Plan", res.rate_plan, "rate_plan_name")
+			or (
+				res.rate_plan[len(res.property) + 1:]
+				if res.property and res.rate_plan.startswith(f"{res.property}-")
+				else res.rate_plan
+			)
+		) if res.rate_plan else None,
 		"rate_category": res.get("rate_category") or None,
 		"rate_plans": _detail_rate_plans(res),
 		"special_requests": res.special_requests,
@@ -12713,28 +12724,65 @@ def movable_rooms(reservation: str, check_in_date: str | None = None,
 				res.property, rt, ci, co, exclude_out_of_service=True
 			)
 		}
+	in_house: set[str] = set()
 	if getdate(ci) <= getdate(nowdate()):
 		# a guest still checked in holds the room until they check out,
 		# whatever their departure date says (as available_rooms ready_now)
-		free -= in_house_rooms(res.property)
+		in_house = in_house_rooms(res.property)
+		free -= in_house
+	blocked = {
+		row[0]
+		for row in frappe.db.sql(
+			"""
+			SELECT DISTINCT k.room
+			FROM `tabRoom Block` k
+			JOIN `tabRoom` r ON r.name = k.room
+			WHERE r.property = %(property)s
+			  AND k.block_status = 'Active'
+			  AND k.from_date < %(check_out)s
+			  AND k.to_date > %(check_in)s
+			""",
+			{"property": res.property, "check_in": ci, "check_out": co},
+		)
+	}
 	type_name = {
 		t: (frappe.db.get_value("Room Type", t, "room_type_name") or t)
 		for t in types
 	}
-	out = [
-		{"name": r.name, "room_number": r.room_number,
-		 "room_type": r.room_type, "floor": r.floor,
-		 "housekeeping_status": r.housekeeping_status,
-		 "current": r.name == res.room,
-		 "room_type_name": type_name.get(r.room_type, r.room_type),
-		 # the guest's own current room counts as available to them
-		 "free": r.name == res.room or (
+	out = []
+	for r in rooms:
+		is_free = r.name == res.room or (
 			r.name in free and (res.status != "Checked In"
-				or (r.name in ready and r.occupancy_status == "Vacant"))),
-		 "same_type": r.room_type == res.room_type,
-		 "swap_reservation": swaps.get(r.name) if r.room_type == res.room_type else None}
-		for r in rooms
-	]
+				or (r.name in ready and r.occupancy_status == "Vacant")))
+		if is_free:
+			reason = None
+		elif r.housekeeping_status in ("Out of Order", "Out of Service"):
+			reason = r.housekeeping_status
+		elif r.name in blocked:
+			reason = "Blocked"
+		elif (r.occupancy_status == "Occupied" and (res.status == "Checked In" or r.name in in_house)) or r.name in in_house:
+			reason = "Occupied"
+		elif r.name not in free:
+			reason = "Booked"
+		elif res.status == "Checked In" and r.name not in ready:
+			reason = r.housekeeping_status or "Dirty"
+		elif res.status == "Checked In" and r.occupancy_status != "Vacant":
+			reason = "Occupied"
+		else:
+			reason = "Booked"
+		out.append({
+			"name": r.name, "room_number": r.room_number,
+			"room_type": r.room_type, "floor": r.floor,
+			"housekeeping_status": r.housekeeping_status,
+			"occupancy_status": r.occupancy_status,
+			"current": r.name == res.room,
+			"room_type_name": type_name.get(r.room_type, r.room_type),
+			# the guest's own current room counts as available to them
+			"free": is_free,
+			"unavailable_reason": reason,
+			"same_type": r.room_type == res.room_type,
+			"swap_reservation": swaps.get(r.name) if r.room_type == res.room_type else None,
+		})
 	# current type first, then the rest - so a same-type swap is the default and
 	# upgrades/downgrades follow
 	out.sort(key=lambda r: (not r["same_type"], r["room_type_name"], r["room_number"]))
@@ -16476,7 +16524,7 @@ def _proforma_pdf(doc):
 		description = text(line.get("description") or line.get("charge_type"))
 		if index >= len(posted):
 			description += f" ({text(_('Projected'))})"
-		body.append(f"<tr><td>{text(line.get('posting_date'))}</td><td>{description}</td><td>{money(line['total'])}</td></tr>")
+		body.append(f"<tr><td>{text(line.get('stay_date') or line.get('posting_date'))}</td><td>{description}</td><td>{money(line['total'])}</td></tr>")
 	body.append(f"</tbody></table><h2>{text(_('Deposits and payments received'))}</h2>")
 	for row in invoice.get("payments") or []:
 		details = (row.get("posting_date"), row.get("receipt_no"), row.get("mode_label") or row.get("mode"), row.get("reference"))

@@ -60,16 +60,19 @@ interface ChargeLine {
   posts_at_checkout?: boolean
 }
 
-type ReceiptRow = { folio: string; payment: string; kind: string }
+type ReceiptDetail = { mode?: string | null; amount?: number | null }
+type ReceiptRow = { folio: string; payment: string; kind: string; mode?: string | null; amount?: number | null }
 
 interface FolioRow {
   accounting_invoice_resolved?: boolean
   sales_invoice?: string | null
   fiscal_state?: string | null
+  fiscal_fdn?: string | null
   fiscal_is_final?: boolean
   fiscal_tax_invoice?: boolean
   fiscal_sandbox?: boolean
   receipts?: ReceiptRow[]
+  receipt_details?: Record<string, ReceiptDetail>
   folio: string
   name: string
   folio_type: string
@@ -399,7 +402,7 @@ export default function CheckOutDialog(props: {
       const c = await call<CheckoutContext>("kamra.api.checkout_context", {
         reservation: props.reservation, capability_contract: 1,
       })
-      if (!Array.isArray(c.actions)) c.checkout_permissions = c.actions
+      if (!c.checkout_permissions && !Array.isArray(c.actions)) c.checkout_permissions = c.actions
       const settlements = c.settlements ?? (c.settlement ? [c.settlement] : [])
       const clearing = new Set(settlements.filter(row => row.clearable).map(row => row.folio))
       const context = {
@@ -652,8 +655,28 @@ export default function CheckOutDialog(props: {
     // Reserve the receipt windows on the click, before a cashier PIN or posting can suspend it.
     const tabs = payments.map(() => prepare())
     return run(async () => {
-      const result = await call<{rows: ReceiptRow[]}>("kamra.api.add_folio_payments", { payments })
-      const rows = result?.rows ?? []
+      const result = await call<{ rows: ReceiptRow[]; receipt_details?: Record<string, ReceiptDetail> }>(
+        "kamra.api.add_folio_payments",
+        { payments },
+      )
+      const rawRows = result?.rows ?? []
+      const details = result?.receipt_details ?? {}
+      const rows = rawRows.map((row, idx) => {
+        const d = details[row.payment]
+        const fallback =
+          !d &&
+          row.mode == null &&
+          row.amount == null &&
+          payments.length === rawRows.length &&
+          payments[idx]?.folio === row.folio
+            ? payments[idx]
+            : null
+        return {
+          ...row,
+          mode: row.mode ?? d?.mode ?? fallback?.mode ?? null,
+          amount: row.amount ?? d?.amount ?? fallback?.amount ?? null,
+        }
+      })
       if (preference !== "never") addReceiptRows(rows, preference === "always" && rows.some((_, i) => !tabs[i]))
       if (preference === "always") {
         rows.forEach((row, i) => {
@@ -909,6 +932,19 @@ export default function CheckOutDialog(props: {
     />
   )
 
+  const receiptLinkLabel = (row: ReceiptRow, detail?: ReceiptDetail, fallbackRef?: string) => {
+    const base = row.kind === "Refund" ? t("Print refund voucher") : t("Print receipt")
+    const mode = row.mode ?? detail?.mode ?? null
+    const amountVal = row.amount ?? detail?.amount ?? null
+    const parts = [
+      base,
+      mode ? t(mode) : null,
+      amountVal != null && Number.isFinite(Number(amountVal)) ? fmt(Math.abs(Number(amountVal))) : null,
+    ].filter(Boolean)
+    if (parts.length > 1) return parts.join(" · ")
+    return fallbackRef ? `${base} · ${fallbackRef}` : base
+  }
+
   return (
     <Sheet
       wide
@@ -921,13 +957,6 @@ export default function CheckOutDialog(props: {
       onClose={close}
       footer={footer}
     >
-      {posted.popupBlocked && <p role="status" className="text-sm text-warning-ink">
-        {t("Your browser blocked a receipt window. Use Print receipt below.")}
-      </p>}
-      {posted.rows.map(row => <a key={row.payment} href={receiptPath(row.folio, row.payment)}
-        className="me-3 inline-block text-accent-ink underline" target="_blank" rel="noreferrer">
-        {row.kind === "Refund" ? t("Print refund voucher") : t("Print receipt")}
-      </a>)}
       <RevocationWarnings warnings={revocations} />
       {!ctx && !loadError && (
         <p className="flex items-center gap-2 text-sm text-muted-ink">
@@ -947,6 +976,27 @@ export default function CheckOutDialog(props: {
               flow.goTo(k)
             }}
           />
+
+          {posted.popupBlocked && (
+            <p role="status" className="text-sm text-warning-ink">
+              {t("Your browser blocked a receipt window. Use Print receipt below.")}
+            </p>
+          )}
+          {!(checkedOut && current === "invoice") && posted.rows.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              {posted.rows.map((row) => (
+                <a
+                  key={row.payment}
+                  href={receiptPath(row.folio, row.payment)}
+                  className="inline-block text-accent-ink underline"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {receiptLinkLabel(row)}
+                </a>
+              ))}
+            </div>
+          )}
 
           {!checkedOut && (
             <AlertBanner
@@ -1872,25 +1922,41 @@ export default function CheckOutDialog(props: {
                     <ul className="divide-y divide-line-subtle text-sm">
                       {own.map((f) => (
                         <li key={f.folio} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between">
-                          <span>
-                            {t("{type} folio", { type: t(f.folio_type) })} · {f.folio}
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>{t("{type} folio", { type: t(f.folio_type) })} · {f.folio}</span>
                             {(f.sales_invoice || (!f.fiscal_state && f.invoice_number)) ? (
-                              <span className="ms-2 font-medium text-success-ink">{f.sales_invoice || f.invoice_number}</span>
+                              <span className="font-mono font-medium text-success-ink">{f.sales_invoice || f.invoice_number}</span>
+                            ) : null}
+                            {f.fiscal_state === "fiscalised" && f.fiscal_fdn ? (
+                              <span className="font-mono text-xs text-secondary-ink">
+                                {t("FDN {fdn}", { fdn: f.fiscal_fdn })}
+                              </span>
                             ) : null}
                           </span>
-                          {f.status === "Closed" && <span className="rounded bg-surface-raised px-2 py-1 text-xs">
-                            {f.fiscal_state === "unverified" ? t("Fiscal status unavailable")
-                              : f.fiscal_sandbox ? t("Test fiscal number - not a valid tax invoice")
-                              : f.fiscal_state === "fiscalised" && f.fiscal_is_final ? t("Issued") : f.fiscal_state && f.fiscal_state !== "not_efris"
-                              ? t("Fiscal document pending") : t("Not fiscal")}
-                          </span>}
+                          {f.status === "Closed" && (
+                            <span
+                              className={cn(
+                                "inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium",
+                                f.fiscal_state === "fiscalised" && f.fiscal_is_final && !f.fiscal_sandbox
+                                  ? "border-success-line bg-success-subtle text-success-ink"
+                                  : f.fiscal_state === "unverified" || f.fiscal_sandbox || (f.fiscal_state && f.fiscal_state !== "not_efris")
+                                    ? "border-warning-line bg-warning-subtle text-warning-ink"
+                                    : "border-line bg-surface-raised text-secondary-ink",
+                              )}
+                            >
+                              {f.fiscal_state === "unverified" ? t("Fiscal status unavailable")
+                                : f.fiscal_sandbox ? t("Test fiscal number - not a valid tax invoice")
+                                : f.fiscal_state === "fiscalised" && f.fiscal_is_final ? t("Issued") : f.fiscal_state && f.fiscal_state !== "not_efris"
+                                ? t("Fiscal document pending") : t("Not fiscal")}
+                            </span>
+                          )}
                           {f.status === "Closed" && (f.fiscal_is_final || (!f.fiscal_state && f.accounting_invoice_resolved)) &&
                             <CheckoutEmail folio={f.folio} />}
                           <details>
                             <summary>{t("Receipts ({n})", {n: f.receipts?.length ?? 0})}</summary>
                             {f.receipts?.map(row => <a className="block text-accent-ink underline" key={row.payment}
                               href={receiptPath(f.folio, row.payment)} target="_blank" rel="noreferrer">
-                              {row.kind === "Refund" ? t("Print refund voucher") : t("Print receipt")} · {row.payment}
+                              {receiptLinkLabel(row, f.receipt_details?.[row.payment], row.payment)}
                             </a>)}
                           </details>
                           {f.status === "Closed" ? (

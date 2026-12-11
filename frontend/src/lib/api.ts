@@ -145,17 +145,23 @@ export function serverError(e: unknown): string {
     return translate("Your session ended. Please sign in again.")
   // 5xx is an unhandled crash (frappe.throw answers 4xx): the text is internals
   if (!status || status < 500) {
-    let first = ""
+    let firstNonInfo = ""
+    let lastNonInfo = ""
+    let coded = ""
     let alertFallback = ""
     let flagged = ""
     let raising = ""
     const unsafe = /Traceback|File ".*", line \d+/
+    const infoIndicators = new Set(["green", "blue", "cyan", "light-blue"])
+    const successMsg = /^Successfully\b/i
+    const codedRefusal = /(?:\[(?:HSP|KMR)-[A-Z0-9-]+\]|\b(?:HSP|KMR)-[A-Z0-9-]+:)/
     try {
       const entries = JSON.parse(parsed._server_messages ?? "[]")
       if (Array.isArray(entries)) {
         for (const entry of entries) {
           try {
-            const msg = typeof entry === "string" ? JSON.parse(entry) : entry
+            const raw = typeof entry === "string" ? JSON.parse(entry) : entry
+            const msg = typeof raw === "string" ? { message: raw } : raw
             const message = msg?.message
             if (typeof message !== "string" && !Array.isArray(message)) continue
             const text = Array.isArray(message)
@@ -167,8 +173,26 @@ export function serverError(e: unknown): string {
               alertFallback ||= text
               continue
             }
-            first ||= text
-            if (msg.indicator === "red" || msg.indicator === "error") flagged ||= text
+            const indicator = String(msg.indicator ?? "").toLowerCase()
+            if (indicator === "red" || indicator === "error") {
+              flagged = text
+              firstNonInfo ||= text
+              lastNonInfo = text
+              continue
+            }
+            const isCoded = codedRefusal.test(text)
+            const title = typeof msg.title === "string" ? msg.title.trim().toLowerCase() : ""
+            const isInfo =
+              !msg.raise_exception &&
+              !isCoded &&
+              (infoIndicators.has(indicator) ||
+                successMsg.test(text) ||
+                (title === "message" && !/^Error:/i.test(text)))
+            if (isCoded) coded = text
+            if (!isInfo) {
+              firstNonInfo ||= text
+              lastNonInfo = text
+            }
           } catch {
             // A malformed entry can precede a valid refusal.
           }
@@ -179,11 +203,12 @@ export function serverError(e: unknown): string {
     }
     if (raising || flagged) return translate(raising || flagged)
     const exception = String(parsed.exception ?? "").trim()
-    if (first && (parsed.exc_type === "MandatoryError" || exception.startsWith("frappe.exceptions.MandatoryError:")))
-      return translate(first)
+    if (lastNonInfo && (parsed.exc_type === "MandatoryError" || exception.startsWith("frappe.exceptions.MandatoryError:")))
+      return translate(lastNonInfo)
+    if (coded) return translate(coded)
     const exc = htmlToText(exception.replace(/^[\w.]*(?:Error|Exception)(?::\s*|$)/, "")).trim()
     if (exc && !/^[\w.]+$/.test(exc) && !unsafe.test(exc)) return translate(exc)
-    if (!exc && first) return translate(first)
+    if (!exc && firstNonInfo) return translate(firstNonInfo)
     if (!exception && !parsed.exc_type && alertFallback) return translate(alertFallback)
   }
   if (status === 403)

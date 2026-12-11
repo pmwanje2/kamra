@@ -49,6 +49,7 @@ export default function LinkedRecords({
   currency,
   currencySymbol,
   numberLocale,
+  refreshKey,
 }: {
   doctype: string
   name: string
@@ -57,6 +58,8 @@ export default function LinkedRecords({
   currency?: string | null
   currencySymbol?: string | null
   numberLocale?: string | null
+  /** changing value re-fetches linked balances when the parent reloads */
+  refreshKey?: number | string
 }) {
   useUILanguage()
   const loc = useLocale()
@@ -67,7 +70,7 @@ export default function LinkedRecords({
     call<Links>("kamra.api.linked_records", { doctype, name })
       .then(setLinks)
       .catch(() => setLinks(null))
-  }, [doctype, name])
+  }, [doctype, name, refreshKey])
 
   if (!links) return null
   const fmtFolioBalance = (f: Links["folios"][number]) => {
