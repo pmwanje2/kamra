@@ -55,6 +55,7 @@ import {
 } from "../lib/money"
 import { defaultChargeTaxRate } from "../lib/chargeTax"
 import { windowBalance, folioLabel, shareFolioArgs, windowBadge, type SiblingFolio } from "../lib/folioLabel"
+import { tenderNeedsReference } from "../lib/tender"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
 import { useAuth } from "../lib/auth"
@@ -545,7 +546,7 @@ function LiveFolioView() {
     : availableTenders
   const tender = resolveTender(paymentTenders, home, payment)
   const paymentReady = tenderReady(tender, home, settlementRates)
-  const needsReference = ["Instant", "Bank Transfer", "Card"].includes(tenderTypeOf(tenderLocale, tender.mode))
+  const needsReference = tenderNeedsReference(tenderLocale, tender.mode)
   const missingReference = needsReference && !payment.reference.trim()
   const foreign = !!tender.currency && tender.currency !== home
   const [showIn, setShowIn] = useState("")

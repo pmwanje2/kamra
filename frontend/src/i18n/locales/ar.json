@@ -8122,5 +8122,6 @@
   "Confirm correction": "تأكيد التصحيح",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "يجب أن يكون تاريخ المغادرة في يوم الوصول أو بعده. تتطلب الإقامات في اليوم نفسه سعر استخدام نهاري.",
   "Fewer nights": "ليالٍ أقل",
-  "More nights": "ليالٍ أكثر"
+  "More nights": "ليالٍ أكثر",
+  "Due {foreign} ≈ {home}": "المستحق {foreign} ≈ {home}"
 }

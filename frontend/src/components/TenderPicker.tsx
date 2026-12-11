@@ -5,6 +5,9 @@ import { formatFxRate, tariffDate } from "./ContractTariff"
 import { formatDate } from "../lib/utils"
 import { activeMoneyLocale, moneyDigits, moneyStep, roundMoney, type TenderMode } from "../lib/money"
 import { decimalRatio } from "../lib/decimalRatio"
+import { tenderTypeOf } from "../lib/tender"
+
+export { tenderTypeOf }
 
 type Vocabulary = {
   currency?: string
@@ -20,6 +23,8 @@ type Rate = {
   currency_decimals?: number
   currency: string
   rate_date: string
+  age_days?: number | null
+  stale?: boolean
   rate?: number
   settlement_rate?: number
   rate_type?: string
@@ -30,18 +35,6 @@ type Rates = { settlement_rates?: Rate[]; tender_rates?: Rate[] }
 type PickerMode = TenderMode & { useForeignCash?: boolean }
 type Choice = { mode: string; currency: string }
 type SettlementRates = Readonly<Record<string, number>>
-
-const DEFAULT_TENDER_TYPES: Readonly<Record<string, string>> = {
-  Cash: "Cash",
-  "Foreign Cash": "Foreign Cash",
-  Card: "Card",
-  "Bank Transfer": "Bank Transfer",
-  "Payment Link": "Payment Link",
-}
-
-export function tenderTypeOf(loc: Pick<Vocabulary, "payment_tender_types">, mode: string): string {
-  return loc.payment_tender_types?.[mode] ?? DEFAULT_TENDER_TYPES[mode] ?? "Other"
-}
 
 export function useTenderRates(property: string, enabled = true) {
   const [state, setState] = useState<{ property: string; data: Rates }>()
@@ -63,7 +56,8 @@ export function useTenderRates(property: string, enabled = true) {
   for (const rate of rates) {
     if (rate.currency_decimals != null) decimals[rate.currency] = rate.currency_decimals
   }
-  return { today, rates, decimals }
+  const loaded = !property || !enabled || state?.property === property
+  return { today, rates, decimals, loaded }
 }
 
 export function tenderModes(loc: Vocabulary, home: string, paymentLink = false): PickerMode[] {
@@ -202,7 +196,7 @@ function bookRateDate(date: string, locale: string) {
 }
 
 export default function TenderPicker({
-  home, chosen, modes, rates = {}, rateDetails, onChange, fixedCurrency,
+  home, chosen, modes, rates = {}, rateDetails, onChange, onModeChange, fixedCurrency,
 }: {
   home: string
   chosen: Choice
@@ -210,6 +204,7 @@ export default function TenderPicker({
   rateDetails?: Rate[]
   rates?: SettlementRates
   onChange: (value: Choice) => void
+  onModeChange?: (value: Choice) => void
   fixedCurrency?: string
 }) {
   const { t } = useT()
@@ -236,7 +231,7 @@ export default function TenderPicker({
               if (chosen.mode === mode) return
               const enabled = currencies.filter(code => rates[code] > 0)
               const currency = fixedCurrency || (currencies.includes(home) ? home : enabled.length === 1 ? enabled[0] : "")
-              onChange({ mode, currency })
+              ;(onModeChange ?? onChange)({ mode, currency })
             }}>
             {t(mode)}
           </button>

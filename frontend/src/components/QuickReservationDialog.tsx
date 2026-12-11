@@ -28,6 +28,7 @@ import {
   type Stay,
 } from "../lib/quickReservation"
 import { currencyText } from "./ContractTariff"
+import { tenderNeedsReference } from "../lib/tender"
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
 import DepositPanel, { type DepositState } from "./DepositPanel"
 import GuestQuickFields from "./quick/GuestQuickFields"
@@ -159,7 +160,7 @@ export default function QuickReservationDialog({
   const requiresInspection = Boolean(
     options?.property?.requires_inspection ?? options?.requires_inspection,
   )
-  const blocked = s.rooms
+  const roomBlocked = s.rooms
     .map((r, i) => {
       const q = rows[i]
       if (
@@ -202,6 +203,14 @@ export default function QuickReservationDialog({
       )
     })
     .find(Boolean)
+  const missingWalkInReference =
+    s.mode === "Walk-in" &&
+    s.payment_amount > 0 &&
+    tenderNeedsReference(loc, s.payment_mode) &&
+    !s.payment_reference.trim()
+  const blocked =
+    roomBlocked || (missingWalkInReference ? "Enter the transaction reference" : undefined)
+  const dialogAlert = error || current?.error || roomBlocked
   const homeAmounts = rows.map((quote, i) =>
     s.rooms[i].fixed_rate ? quote.fixed_rate?.total_home : quote.amount_after_tax,
   )
@@ -415,15 +424,17 @@ export default function QuickReservationDialog({
               <MoreDetailsDrawer
                 stay={s}
                 previews={(current ?? result)?.rows.map((q) => q.fixed_rate) ?? []}
+                totalHome={totalHome}
+                settlementQuote={fx}
                 {...{ options, change }}
               />
             )}
             {foreign && s.payment_amount > 0 && totalHome != null && (
               <SettlementPreview result={fx} amount={s.payment_amount} balance={totalHome} />
             )}
-            {(error || current?.error || blocked) && (
+            {dialogAlert && (
               <p role="alert" className="text-danger-ink">
-                {t(error || current?.error || blocked || "")}
+                {t(dialogAlert)}
               </p>
             )}
             {attempted && issues.length > 0 && (

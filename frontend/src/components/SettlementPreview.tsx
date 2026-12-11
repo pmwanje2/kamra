@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { call } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { currencyText, formatFxRate, tariffDate } from "./ContractTariff"
-import { t } from "../lib/i18n"
+import { t, tn } from "../lib/i18n"
 import { moneyDigits, moneyLocale } from "../lib/money"
 import { decimalRatio } from "../lib/decimalRatio"
 
@@ -11,6 +11,8 @@ type Quote = {
   fx_amount?: number
   rate: number
   rate_date: string
+  age_days?: number | null
+  stale?: boolean
   currency: string
   home_currency: string
   home_amount: number
@@ -84,7 +86,26 @@ export function SettlementPreview({
     [t("Effective rate date"), tariffDate(q.rate_date, locale)],
     [t("Local equivalent"), currencyText(q.home_currency, q.home_amount, locale, homeDigits)],
   ]
+  const showStaleBadge = Boolean(
+    q.stale && q.age_days != null && Number.isFinite(q.age_days) && q.rate_date,
+  )
   return <dl className="w-full rounded-xl border border-line bg-canvas/80 p-3.5 text-xs" aria-live="polite">
+    {showStaleBadge && q.age_days != null && (
+      <div className="mb-2">
+        <span
+          data-fx-stale-badge
+          role="status"
+          className="inline-flex items-center rounded-full border border-warning-line bg-warning-subtle px-2 py-0.5 text-xs font-semibold text-warning-ink"
+        >
+          {tn(
+            q.age_days,
+            "Rate from {date} ({n} day old)",
+            "Rate from {date} ({n} days old)",
+            { date: tariffDate(q.rate_date, locale) },
+          )}
+        </span>
+      </div>
+    )}
     {facts.map(([label, value]) => <div key={label} className="flex items-center justify-between gap-3 py-1">
       <dt>{label}</dt><dd className="text-right font-semibold tabular-nums">{value}</dd>
     </div>)}

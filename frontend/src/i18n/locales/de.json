@@ -1605,5 +1605,6 @@
   "Group": "Gruppe",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Die Abreise muss am Anreisetag oder später liegen. Aufenthalte am selben Tag erfordern einen Tagesaufenthaltstarif.",
   "Fewer nights": "Weniger Nächte",
-  "More nights": "Mehr Nächte"
+  "More nights": "Mehr Nächte",
+  "Due {foreign} ≈ {home}": "Fällig {foreign} ≈ {home}"
 }

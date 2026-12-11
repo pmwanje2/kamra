@@ -2045,7 +2045,7 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if kind == "Security Deposit":
 			frappe.throw("Take a security deposit in the hotel's currency: "
 			             "it is refunded in that currency.")
-		r = payment_rate(doc.property, currency, amount, folio=doc.name)
+		r = payment_rate(doc.property, currency, amount, folio=doc.name, mode=mode)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
 		fx = {"currency": r["currency"], "fx_amount": r["fx_amount"],
@@ -2422,7 +2422,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 				rate_date = pay.get("exchange_rate_date")
 				home_amt = fx_to_home(fx_refund, rate, get_currency_precision(home), fx_places=fx_places)
 			else:
-				r = payment_rate(doc.property, req_ccy, fx_refund)
+				r = payment_rate(doc.property, req_ccy, fx_refund, mode=mode, for_refund=True)
 				rate = r["rate"]
 				rate_date = r["rate_date"]
 				home_amt = r["home_amount"]
@@ -2460,7 +2460,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 			frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 		fx_places = _minor_unit(req_ccy)
 		fx_refund = float(_parse_currency_amount(amount, fx_places))
-		r = payment_rate(doc.property, req_ccy, fx_refund)
+		r = payment_rate(doc.property, req_ccy, fx_refund, mode=mode, for_refund=True)
 		fx_meta = {
 			"currency": r["currency"],
 			"fx_amount": -fx_refund,
@@ -8277,14 +8277,26 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	discount (supervisor_user + supervisor_pin above the desk's limit), as in
 	create_booking - priced before the money is taken."""
 	from kamra.crs import assert_property_access
-	from kamra.localization import assert_payment_mode, validate_id_type
+	from kamra.localization import (
+		assert_payment_mode,
+		tender_requires_reference,
+		validate_id_type,
+	)
 	assert_property_access(property)
 
 	amount = float(payment_amount or 0)
 	if amount < 0:
 		frappe.throw(_("Payment amount cannot be negative."))
+	payment_reference = (payment_reference or "").strip() or None
 	if amount:
 		assert_payment_mode(property, payment_mode, currency, pack_only=True)
+		if tender_requires_reference(property, payment_mode) and not payment_reference:
+			frappe.throw(
+				_(
+					"KMR-PAY-002: {0} needs the payment reference (slip, approval or transaction number) "
+					"before the booking is made. Nothing was booked."
+				).format(payment_mode)
+			)
 	validate_id_type(property, id_type)
 
 	from kamra.business_date import effective_walk_in_check_in

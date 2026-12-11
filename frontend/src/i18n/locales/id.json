@@ -1605,5 +1605,6 @@
   "Group": "Grup",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Tanggal keluar harus pada atau setelah tanggal masuk. Masa inap di hari yang sama memerlukan tarif penggunaan siang hari.",
   "Fewer nights": "Kurangi malam",
-  "More nights": "Tambah malam"
+  "More nights": "Tambah malam",
+  "Due {foreign} ≈ {home}": "Tagihan {foreign} ≈ {home}"
 }

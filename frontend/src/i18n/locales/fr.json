@@ -8594,5 +8594,6 @@
   "Travel agent folio": "Folio agence de voyages",
   "Check-out must be on or after check-in. Same-day stays need a day-use rate.": "Le départ doit être le jour de l’arrivée ou après. Les séjours le jour même nécessitent un tarif d’usage de jour.",
   "Fewer nights": "Moins de nuits",
-  "More nights": "Plus de nuits"
+  "More nights": "Plus de nuits",
+  "Due {foreign} ≈ {home}": "Montant dû {foreign} ≈ {home}"
 }
