@@ -275,3 +275,5 @@ Source ref,Referensi sumber
 Reversal of,Pembalikan dari
 Class,Kelas
 NC,Gratis
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: Sisa saldo folio mencakup selisih kurs (9400) dan selisih pembayaran (9410). Selesaikan secara manual bersama Keuangan atau lunasi selisih pembayaran terlebih dahulu.
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,Batas toleransi penyelesaian tidak valid untuk {0}. Masukkan jumlah atau persentase positif yang berhingga.

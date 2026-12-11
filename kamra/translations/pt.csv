@@ -394,3 +394,5 @@ Source ref,Ref. de origem
 Reversal of,Estorno de
 Class,Classe
 NC,Sem cobrança
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: O saldo residual do fólio inclui tanto uma diferença de câmbio (9400) quanto uma diferença de pagamento (9410). Liquide manualmente com o Financeiro ou acerte primeiro a diferença de pagamento.
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,Limite de tolerância de liquidação inválido para {0}. Informe valores ou percentuais positivos e finitos.

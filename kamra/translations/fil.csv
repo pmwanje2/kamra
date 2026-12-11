@@ -343,3 +343,5 @@ Source ref,Sanggunian ng pinagmulan
 Reversal of,Pagbaligtad ng
 Class,Klase
 NC,Walang bayad
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: Ang natitirang balanse ng folio ay may parehong pagkakaiba sa palitan (9400) at pagkakaiba sa bayad (9410). Ayusin nang mano-mano sa Finance o linisin muna ang pagkakaiba sa bayad.
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,Hindi wastong limitasyon ng tolerance sa pag-aayos para sa {0}. Maglagay ng positibo at may hangganang halaga o porsyento.

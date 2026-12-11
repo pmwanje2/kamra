@@ -2605,3 +2605,5 @@ Source ref,来源单号
 Reversal of,冲销自
 Class,分类
 NC,免单
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004：账单余额同时包含汇兑差额（9400）和收款差额（9410）。请由财务手工结算，或先清结收款差额。
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,{0} 的结算容差限额无效。请输入正的有限金额或百分比。

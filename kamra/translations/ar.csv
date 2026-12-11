@@ -3424,3 +3424,5 @@ Source ref,مرجع المصدر
 Reversal of,عكس لـ
 Class,الفئة
 NC,مجاني
+KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004: يتضمن رصيد ملف الحساب فرق صرف (9400) وفرق دفع (9410) معاً. قم بالتسوية يدوياً مع قسم المالية أو صفِّ فرق الدفع أولاً.
+Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,حد تسامح التسوية غير صالح لـ {0}. أدخل مبالغ أو نسباً مئوية موجبة ومحددة.
