@@ -750,7 +750,7 @@ def _pack_sections(property: str, pack_id: str) -> list[dict]:
 		s
 		for s in PACKS[pack_id]["sections"]
 		if _dataset_allowed(DATASETS[s["dataset"]])
-		and _module_enabled(property, DATASETS[s["dataset"]].get("module"))
+		and _dataset_available(property, s["dataset"], DATASETS[s["dataset"]])
 	]
 
 
@@ -788,6 +788,17 @@ def _module_enabled(property: str, module: str | None) -> bool:
 		if erp_pos_url():
 			return False
 	return not module or module in enabled_modules(property)
+
+
+def _dataset_available(property: str, dataset_id: str, ds: Dataset) -> bool:
+	"""Whether a dataset's module is active on property, including bridged ERP POS notice."""
+	if _module_enabled(property, ds.get("module")):
+		return True
+	if dataset_id == "pos_orders" and _erp_pos_notice():
+		from kamra.api import enabled_modules
+
+		return "fnb" in enabled_modules(property)
+	return False
 
 
 def _parse_json(raw: Any, default: Any):
@@ -1975,12 +1986,9 @@ def _run_dataset(
 		frappe.throw(_("Unknown dataset: {0}").format(dataset_id))
 	if not _dataset_allowed(ds):
 		frappe.throw(_("Your role cannot run this dataset."), frappe.PermissionError)
+	if not _dataset_available(property, dataset_id, ds):
+		frappe.throw(_("This dataset's module is disabled for the property."))
 	notice = _erp_pos_notice() if dataset_id == "pos_orders" else None
-	if not _module_enabled(property, ds.get("module")):
-		from kamra.api import enabled_modules
-
-		if not (notice and "fnb" in enabled_modules(property)):
-			frappe.throw(_("This dataset's module is disabled for the property."))
 
 	from_date, to_date = _guard_range(from_date, to_date, ds["needs_range"])
 	fetcher = FETCHERS[dataset_id]
@@ -2274,7 +2282,7 @@ def list_report_datasets(property: str):
 	for ds in DATASETS.values():
 		if not _dataset_allowed(ds):
 			continue
-		if not _module_enabled(property, ds.get("module")):
+		if not _dataset_available(property, ds["id"], ds):
 			continue
 		out.append(
 			{

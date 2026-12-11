@@ -384,23 +384,23 @@ function Contribution() {
         {data && data.rows.length > 0 && (
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-line text-left text-xs font-medium uppercase tracking-wider text-muted-ink">
-                <th className="py-2 pr-3">{translate(BY_OPTIONS.find((o) => o.key === by)?.label.replace("By ", ""))}</th>
-                <th className="py-2 pr-3 text-right">{translate("Bookings")}</th>
-                <th className="py-2 pr-3 text-right">{translate("Room nights")}</th>
-                <th className="py-2 pr-3 text-right">{translate("Revenue ")}{cur()}</th>
-                <th className="py-2 pr-3 text-right">{translate("Commission")}</th>
-                <th className="py-2 text-right">{translate("Share")}</th>
+              <tr className="border-b border-line text-start text-xs font-medium uppercase tracking-wider text-muted-ink">
+                <th className="py-2 pe-3">{translate(BY_OPTIONS.find((o) => o.key === by)?.label.replace("By ", ""))}</th>
+                <th className="py-2 pe-3 text-end">{translate("Bookings")}</th>
+                <th className="py-2 pe-3 text-end">{translate("Room nights")}</th>
+                <th className="py-2 pe-3 text-end">{translate("Revenue ")}{cur()}</th>
+                <th className="py-2 pe-3 text-end">{translate("Commission")}</th>
+                <th className="py-2 text-end">{translate("Share")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
               {data.rows.map((r) => (
                 <tr key={r.label}>
-                  <td className="py-2.5 pr-3 font-medium">{by === "source" || r.label === "Direct" ? translate(r.label) : r.label}</td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums">{r.bookings}</td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums">{r.room_nights}</td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums">{inr(r.revenue)}</td>
-                  <td className="py-2.5 pr-3 text-right tabular-nums">{r.commission ? inr(r.commission) : "-"}</td>
+                  <td className="py-2.5 pe-3 font-medium">{by === "source" || r.label === "Direct" ? translate(r.label) : r.label}</td>
+                  <td className="py-2.5 pe-3 text-end tabular-nums">{r.bookings}</td>
+                  <td className="py-2.5 pe-3 text-end tabular-nums">{r.room_nights}</td>
+                  <td className="py-2.5 pe-3 text-end tabular-nums">{inr(r.revenue)}</td>
+                  <td className="py-2.5 pe-3 text-end tabular-nums">{r.commission ? inr(r.commission) : "-"}</td>
                   <td className="py-2.5 text-end">
                     <div className="flex items-center justify-end gap-2">
                       <div className="h-1.5 w-16 overflow-hidden rounded-full bg-subtle">

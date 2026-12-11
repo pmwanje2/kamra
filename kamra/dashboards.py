@@ -200,7 +200,7 @@ def occupancy_now(property: str, hk: dict) -> dict:
 
 
 def room_discrepancies(property: str) -> dict:
-	"""Compare housekeeping Occupied status against active in-house overnight stays."""
+	"""Compare housekeeping Occupied status against physical rooms of active Checked In stays."""
 	rooms = frappe.get_all(
 		"Room",
 		filters={"property": property},
@@ -211,17 +211,77 @@ def room_discrepancies(property: str) -> dict:
 	checked_in = frappe.get_all(
 		"Reservation",
 		filters={"property": property, "status": "Checked In"},
-		fields=["room", "is_day_use", "check_in_date", "check_out_date", "check_out_business_date"],
+		fields=["name", "room", "room_type", "sellable_unit"],
 	)
-	in_house = set()
-	for r in checked_in:
-		if not r.get("room"):
-			continue
-		ci = r.get("check_in_date")
-		co = r.get("check_out_business_date") or r.get("check_out_date")
-		if r.get("is_day_use") and ci and co and getdate(co) <= getdate(ci):
-			continue
-		in_house.add(r.room)
+	in_house: set[str] = set()
+	if checked_in:
+		res_names = [r.name for r in checked_in if r.get("name")]
+		occ_by_res: dict[str, list[str]] = {}
+		if res_names:
+			for row in frappe.get_all(
+				"Reservation Occupied Room",
+				filters={"parent": ("in", res_names)},
+				fields=["parent", "room"],
+			):
+				if row.room and row.room in by_name:
+					occ_by_res.setdefault(row.parent, []).append(row.room)
+
+		unit_names = sorted(
+			{
+				r.sellable_unit
+				for r in checked_in
+				if r.get("sellable_unit") and not occ_by_res.get(r.get("name"))
+			}
+		)
+		unit_members: dict[tuple[str, str], list[str]] = {}
+		if unit_names:
+			for row in frappe.db.sql(
+				"""
+				SELECT u.name AS unit, u.room_type, r.name AS room
+				FROM `tabSellable Unit` u
+				JOIN `tabSellable Unit Room` m ON m.parent = u.name
+				JOIN `tabRoom` r ON r.name = m.room AND r.property = u.property
+				WHERE u.name IN %(units)s
+				  AND u.property = %(p)s
+				  AND u.unit_kind = 'composite'
+				ORDER BY m.idx
+				""",
+				{"units": tuple(unit_names), "p": property},
+				as_dict=True,
+			):
+				unit_members.setdefault((row.unit, row.room_type), []).append(row.room)
+
+		entire_cache: dict[str, list[str]] = {}
+		for r in checked_in:
+			members = occ_by_res.get(r.get("name"))
+			if members:
+				in_house.update(members)
+				continue
+			unit = r.get("sellable_unit")
+			rt = r.get("room_type")
+			if unit and rt:
+				composite = unit_members.get((unit, rt))
+				if composite:
+					in_house.update(composite)
+					continue
+			if r.get("room"):
+				in_house.add(r.room)
+				continue
+			if rt:
+				if rt not in entire_cache:
+					from kamra.kamra.doctype.reservation.reservation import (
+						entire_place_rooms,
+						uses_member_rooms,
+					)
+
+					if uses_member_rooms(property, rt):
+						entire_cache[rt] = [
+							rm.name
+							for rm in entire_place_rooms(property, rt, include_out_of_order=True)
+						]
+					else:
+						entire_cache[rt] = []
+				in_house.update(entire_cache[rt])
 	return {
 		"hk_occupied_without_stay": sorted(by_name.get(rm, rm) for rm in hk_occupied - in_house),
 		"in_house_without_hk_occupied": sorted(by_name.get(rm, rm) for rm in in_house - hk_occupied),
