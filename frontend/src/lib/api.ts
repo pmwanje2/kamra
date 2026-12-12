@@ -248,9 +248,22 @@ async function doFetch(path: string, init?: FetchOptions, retried = false): Prom
 }
 
 /** An HTTP failure whose message is already safe to show (see serverError);
- *  status and raw body ride along for callers that branch on them. */
+ *  status, raw body, and structured day_close_refusal ride along for callers
+ *  that branch on them. */
 function httpError(status: number, body: string): Error {
-  const err = Object.assign(new Error(), { status, body })
+  let day_close_refusal: unknown
+  try {
+    const parsed = body ? (JSON.parse(body) as { day_close_refusal?: unknown }) : null
+    if (parsed && typeof parsed.day_close_refusal === "object" && parsed.day_close_refusal !== null) {
+      day_close_refusal = parsed.day_close_refusal
+    }
+  } catch {
+    /* non-JSON body */
+  }
+  const err = Object.assign(
+    new Error(),
+    { status, body, ...(day_close_refusal ? { day_close_refusal } : {}) },
+  )
   err.message = serverError(err)
   if (status >= 500) console.warn(`Server error ${status}`, body.slice(0, 2000))
   return err
@@ -260,9 +273,19 @@ function httpError(status: number, body: string): Error {
  *  frappe.throw are written for users and pass through; tracebacks, Python
  *  exception names and raw status lines never do. */
 export function serverError(e: unknown): string {
-  const { status, body, network } = e as { status?: number; body?: string; network?: boolean }
+  const { status, body, network, day_close_refusal } = e as {
+    status?: number
+    body?: string
+    network?: boolean
+    day_close_refusal?: { message?: unknown }
+  }
   if (network) return translate((e as Error).message)
-  let parsed: { exc_type?: string; exception?: string; _server_messages?: string } = {}
+  let parsed: {
+    exc_type?: string
+    exception?: string
+    _server_messages?: string
+    day_close_refusal?: { message?: unknown }
+  } = {}
   try {
     parsed = body ? JSON.parse(body) : {}
   } catch {
@@ -329,6 +352,11 @@ export function serverError(e: unknown): string {
     if (exc && !/^[\w.]+$/.test(exc) && !unsafe.test(exc)) return translate(exc)
     if (!exc && firstNonInfo) return translate(firstNonInfo)
     if (!exception && !parsed.exc_type && alertFallback) return translate(alertFallback)
+    const refusalMsg = parsed.day_close_refusal?.message ?? day_close_refusal?.message
+    if (typeof refusalMsg === "string") {
+      const cleaned = htmlToText(refusalMsg).trim()
+      if (cleaned && !unsafe.test(cleaned)) return translate(cleaned)
+    }
   }
   if (status === 403)
     return translate("You don't have permission for that, or your session ended - sign in again if this persists.")

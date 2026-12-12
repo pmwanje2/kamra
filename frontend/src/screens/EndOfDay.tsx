@@ -8,12 +8,19 @@ import { Link, useNavigate } from "react-router-dom"
 import { getCurrentProperty } from "../lib/api"
 import {
   auditHistory,
+  effectiveCloseWindowState,
   eodOverview,
+  extractLocalTime,
+  isDateConflictRefusal,
+  parseDayCloseRefusal,
   rebuildAuditPack,
   recoverStuckBusinessDate,
+  type DayCloseRefusal,
   type OverviewRow,
   type RunRow,
 } from "../lib/eod"
+import RecentlyClosedStrip from "../components/eod/RecentlyClosedStrip"
+import StaleDateConflictDialog from "../components/eod/StaleDateConflictDialog"
 import { serverError } from "../lib/resource"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
@@ -50,6 +57,7 @@ export default function EndOfDay() {
   const [loadedHistory, setLoadedHistory] = useState<{ key: string; rows: RunRow[] }>()
   const history = loadedHistory?.key === historyKey ? loadedHistory.rows : []
   const [busy, setBusy] = useState<string | null>(null)
+  const [staleConflict, setStaleConflict] = useState<{ expectedDate: string; refusal: DayCloseRefusal } | null>(null)
 
   const loadOverview = useCallback(() => {
     eodOverview()
@@ -85,13 +93,18 @@ export default function EndOfDay() {
   }, [histProp, from, to, limit, historyKey])
   useEffect(loadHistory, [loadHistory])
 
-  async function recover(property: string) {
+  async function recover(property: string, expectedBusinessDate: string) {
     setBusy(property)
     setErr(null)
     try {
-      await recoverStuckBusinessDate(property)
+      await recoverStuckBusinessDate(property, expectedBusinessDate)
       loadOverview()
     } catch (e) {
+      const parsedRefusal = parseDayCloseRefusal(e)
+      if (isDateConflictRefusal(parsedRefusal)) {
+        setStaleConflict({ expectedDate: expectedBusinessDate, refusal: parsedRefusal! })
+        return
+      }
       setErr(serverError(e))
     } finally {
       setBusy(null)
@@ -130,6 +143,20 @@ export default function EndOfDay() {
 
   return (
     <div className="space-y-4">
+      {staleConflict && (
+        <StaleDateConflictDialog
+          expectedBusinessDate={staleConflict.expectedDate}
+          refusal={staleConflict.refusal}
+          onInspectPack={(auditId) => {
+            setStaleConflict(null)
+            navigate(`/end-of-day/pack/${encodeURIComponent(auditId)}`)
+          }}
+          onReload={() => {
+            setStaleConflict(null)
+            loadOverview()
+          }}
+        />
+      )}
       <div>
         <h1 className="text-lg font-semibold text-ink">{t("Night Audit")}</h1>
         <p className="text-sm text-muted-ink">
@@ -139,7 +166,12 @@ export default function EndOfDay() {
       {err && <p className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink">{translate(err)}</p>}
       {!rows && !err && <p className="text-sm text-muted-ink">{t("Loading…")}</p>}
       <div className="grid gap-4 lg:grid-cols-2">
-        {(rows ?? []).map((r) => (
+        {(rows ?? []).map((r) => {
+          const cw = r.close_window ?? null
+          const windowState = effectiveCloseWindowState(r)
+          const isEarlyState = windowState === "early_blocked" || windowState === "early_override_eligible"
+          const opensTime = extractLocalTime(cw?.eligible_at_local) || cw?.earliest_manual_close_time || ""
+          return (
           <Card key={r.property}>
             <CardHeader>
               <div>
@@ -155,10 +187,15 @@ export default function EndOfDay() {
                     : t("automatic audit off")}
                 </p>
               </div>
-              {r.stuck_date ? (
+              {r.stuck_date || windowState === "stuck_date" ? (
                 <Badge tone="rose">
                   <TriangleAlert className="me-1 size-3" aria-hidden />
                   {t("Date stuck")}
+                </Badge>
+              ) : windowState === "future_blocked" ? (
+                <Badge tone="rose">
+                  <TriangleAlert className="me-1 size-3" aria-hidden />
+                  {t("Future date")}
                 </Badge>
               ) : r.held ? (
                 <Badge tone="amber">
@@ -170,6 +207,15 @@ export default function EndOfDay() {
                   <TriangleAlert className="me-1 size-3" aria-hidden />
                   {t("{n} blocker(s)", { n: r.blockers })}
                 </Badge>
+              ) : isEarlyState ? (
+                <Badge tone="amber">
+                  <TriangleAlert className="me-1 size-3" aria-hidden />
+                  {t("Opens {time}", { time: opensTime })}
+                </Badge>
+              ) : windowState === "catching_up" && cw ? (
+                <Badge tone="amber">
+                  {t("Catching up")}
+                </Badge>
               ) : (
                 <Badge tone="green">
                   <CheckCircle2 className="me-1 size-3" aria-hidden />
@@ -178,6 +224,16 @@ export default function EndOfDay() {
               )}
             </CardHeader>
             <CardContent className="pt-3">
+              {cw?.recently_closed && r.last_closed_audit && (
+                <RecentlyClosedStrip
+                  className="mb-3"
+                  audit={r.last_closed_audit}
+                  currentBusinessDate={r.business_date}
+                  currency={r.currency}
+                  currencySymbol={r.currency_symbol}
+                  onInspectPack={(auditId) => navigate(`/end-of-day/pack/${encodeURIComponent(auditId)}`)}
+                />
+              )}
               {r.stuck_date && (
                 <p className="mb-3 rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-xs text-danger-ink">
                   {t("The night audit already closed {d}, but the business date did not move. Advance it without posting again.", {
@@ -210,7 +266,7 @@ export default function EndOfDay() {
                     <Button
                       variant="outline"
                       disabled={busy === r.property}
-                      onClick={() => recover(r.property)}
+                      onClick={() => void recover(r.property, r.stuck_date!.business_date || r.business_date)}
                     >
                       {busy === r.property ? t("Saving…") : t("Advance date")}
                     </Button>
@@ -226,13 +282,18 @@ export default function EndOfDay() {
                   )}
                   <Button onClick={() => navigate(`/end-of-day/${encodeURIComponent(r.property)}`)}>
                     <MoonStar className="size-4" aria-hidden />
-                    {r.can_close === false ? t("Review") : r.blockers || r.held ? t("Review and close") : t("Close the day")}
+                    {r.can_close === false || windowState === "early_blocked" || windowState === "future_blocked"
+                      ? t("Review")
+                      : r.blockers || r.held || windowState === "early_override_eligible"
+                        ? t("Review and close")
+                        : t("Close the day")}
                   </Button>
                 </div>
               </div>
             </CardContent>
           </Card>
-        ))}
+          )
+        })}
       </div>
 
       <Card>

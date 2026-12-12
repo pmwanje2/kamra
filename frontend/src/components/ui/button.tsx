@@ -1,5 +1,5 @@
 import { cn } from "../../lib/utils"
-import type { ButtonHTMLAttributes } from "react"
+import type { ComponentPropsWithRef } from "react"
 
 type Variant = "primary" | "outline" | "ghost" | "inverse" | "danger" | "warning"
 
@@ -19,7 +19,7 @@ export function Button({
   className,
   variant = "primary",
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+}: ComponentPropsWithRef<"button"> & { variant?: Variant }) {
   return (
     <button
       className={cn(

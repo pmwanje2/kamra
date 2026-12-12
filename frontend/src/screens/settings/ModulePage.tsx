@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { ArrowUpRight, Lock, RotateCcw, TriangleAlert } from "lucide-react"
+import { ArrowUpRight, Info, Lock, RotateCcw, TriangleAlert } from "lucide-react"
 
 import ImageField from "../../components/ImageField"
 import { Card } from "../../components/ui/card"
@@ -303,6 +303,16 @@ export function ModulePage({
             </h3>
             {sec.description && <p className="text-xs text-muted-ink">{t(sec.description)}</p>}
           </div>
+          {sec.effective_floor_notice && sec.effective_floor_notice.trim() && (
+            <div
+              role="status"
+              data-testid={`section-floor-notice-${sec.id}`}
+              className="mb-3 flex items-start gap-2.5 rounded-lg border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100"
+            >
+              <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <p className="min-w-0 flex-1">{sec.effective_floor_notice}</p>
+            </div>
+          )}
           {finance && sec.id === "cashier" && readiness && (
             <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-line bg-canvas px-4 py-3 text-sm">
               <dl className="flex flex-wrap gap-x-5 gap-y-2">
