@@ -582,6 +582,56 @@ class DayCloseGuardTestCase(AuditTestCase):
 			self.assertEqual(out["business_date"], "2026-12-12")
 			self.assertEqual(out["next_business_date"], "2026-12-13")
 
+	def test_legacy_business_date_blank_or_malformed_refuses_hsp_na_010(self):
+		"""Explicit blank or malformed legacy business_date fails closed with HSP-NA-010
+		instead of silently falling back to current or raising raw ValueError."""
+		self.set_bd("2026-12-12")
+		self.at_utc(_utc(2026, 12, 12, 19, 30, 0))  # 22:30 EAT (eligible)
+
+		with self.as_user(self.night_auditor):
+			for bad_date in ("", "   ", "not-a-date", "2026-99-99"):
+				with self.subTest(bad_date=bad_date):
+					with self.assertRaises(frappe.ValidationError) as err:
+						api.run_night_audit(PROP_DC, business_date=bad_date)
+					self.assertIn("HSP-NA-010", str(err.exception))
+					ref = _refusal_of(err.exception)
+					self.assertEqual(ref.get("reason_code"), "HSP-NA-DATE-REQUIRED")
+					self.assertEqual(ref.get("stage"), "mandatory")
+					self.assertEqual(ref.get("field"), "business_date")
+			self.assertEqual(self.bd(), "2026-12-12")
+
+	def test_effective_floor_notice_uses_complete_localized_templates(self):
+		"""effective_floor_notice translates complete sentences for all floor combinations
+		without interpolating untranslated English fragments into {0}."""
+		from kamra import day_close_guard as guard
+
+		seen_templates: list[str] = []
+
+		def fake_translate(msg: str) -> str:
+			seen_templates.append(msg)
+			return f"TR::{msg}"
+
+		cases = (
+			({"earliest_time": time(22, 30), "cooldown_minutes": 180}, ("22:30", "180")),
+			({"earliest_time": time(22, 30), "cooldown_minutes": None}, ("22:30",)),
+			({"earliest_time": None, "cooldown_minutes": 180}, ("180",)),
+		)
+		for floor_val, expected_tokens in cases:
+			seen_templates.clear()
+			with (
+				patch.object(guard, "_company_floor", return_value=floor_val),
+				patch.object(guard, "_", side_effect=fake_translate),
+			):
+				pol = guard.effective_policy(PROP_DC)
+			notice = pol.get("effective_floor_notice") or ""
+			self.assertTrue(notice.startswith("TR::"), f"Expected translated template, got: {notice!r}")
+			for tok in expected_tokens:
+				self.assertIn(tok, notice)
+			# Must NOT use the generic single-{0} template with English fragments interpolated into {0}
+			self.assertNotIn("Company finance policy enforces at least {0}.", seen_templates)
+			self.assertNotIn("min cooldown", notice.replace(seen_templates[-1], ""))
+			self.assertNotIn(" and ", notice.replace(seen_templates[-1], ""))
+
 	# --- 7. Lock serialization (FOR UPDATE NOWAIT -> HSP-NA-016) ------------
 
 	def test_lock_contention_maps_to_hsp_na_016_document_locked_error(self):
