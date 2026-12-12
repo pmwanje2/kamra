@@ -1289,4 +1289,139 @@ describe("K-DAYCLOSE-2 8-language i18n & white-label parity", () => {
       }
     }
   })
+
+  it("German (de) future_blocked message states business date is after property date (not 'liegt vor')", () => {
+    const aheadKey = "Business date {bd} is ahead of property date {prop_date}. It cannot be closed until that day begins."
+    const deAhead = (de as Record<string, string>)[aheadKey]
+    expect(deAhead).toBeTruthy()
+    expect(deAhead).not.toContain("liegt vor")
+    expect(deAhead).toMatch(/liegt nach|voraus/)
+
+    const catalogRaw = fs.readFileSync(path.resolve(__dirname, "../src/i18n/catalog.csv"), "utf8")
+    expect(catalogRaw).toContain(deAhead)
+  })
+})
+
+describe("K-DAYCLOSE-2 R1 regression guards — overview currency, refusal parsing & double-click lock", () => {
+  it("EndOfDay RecentlyClosedStrip formats property currency & decimals via useLocale when eod_overview omits currency", async () => {
+    // Deliberately seed a different global currency (EUR, 2dp) so bare/global fallback would fail UGX 0dp.
+    adoptUiLocale({ currency: "EUR", currency_symbol: "€", locale: "en-IE", decimals: 2 })
+    rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "kamra.night_audit.eod_overview") {
+        return [
+          makeOverviewRow({
+            property: "Tankhill Inn By SEB",
+            property_name: "Tankhill Inn By SEB",
+            last_closed_audit: makeLastClosedAudit({ amount_posted: 1500000 }),
+          }),
+          makeOverviewRow({
+            property: "Salama Hotel",
+            property_name: "Salama Hotel",
+            last_closed_audit: makeLastClosedAudit({
+              audit: "AUDIT-2026-12-11-Salama Hotel",
+              amount_posted: 425.5,
+            }),
+          }),
+        ]
+      }
+      if (method === "kamra.api.property_locale") {
+        if (params?.property === "Salama Hotel") {
+          return { currency: "USD", currency_symbol: "$", locale: "en-US", decimals: 2 }
+        }
+        return { currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", decimals: 0 }
+      }
+      if (method === "kamra.night_audit.night_audit_history") return []
+      return []
+    })
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/end-of-day"]}>
+          <Routes>
+            <Route path="/end-of-day" element={<EndOfDay />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+    })
+
+    const strips = [...host.querySelectorAll('[data-testid="recently-closed-strip"]')]
+    expect(strips).toHaveLength(2)
+    expect(strips[0].textContent).toContain("UGX 1,500,000 posted")
+    expect(strips[0].textContent).not.toContain("1,500,000.00")
+    expect(strips[1].textContent).toContain("$425.50 posted")
+  })
+
+  it("parseDayCloseRefusal survives malformed/plain _server_messages entries and parses exc without leaking tracebacks", () => {
+    const mixedServerMessages = {
+      body: JSON.stringify({
+        _server_messages: JSON.stringify([
+          "{not-valid-json",
+          "Plain notice without JSON wrapper",
+          JSON.stringify({ message: "HSP-NA-011: Business date 2026-12-11 is already closed." }),
+        ]),
+      }),
+    }
+    const fromMixed = eod.parseDayCloseRefusal(mixedServerMessages)
+    expect(fromMixed).not.toBeNull()
+    expect(fromMixed!.rule_id).toBe("HSP-NA-011")
+    expect(fromMixed!.reason_code).toBe("HSP-NA-DATE-CONFLICT")
+
+    const excOnly = {
+      body: JSON.stringify({
+        exc: JSON.stringify([
+          "Traceback (most recent call last):\n  File \"/app/kamra/day_close_guard.py\", line 310\nfrappe.exceptions.DocumentLockedError: HSP-NA-016: Another night audit is in progress.",
+        ]),
+      }),
+    }
+    const fromExc = eod.parseDayCloseRefusal(excOnly)
+    expect(fromExc).not.toBeNull()
+    expect(fromExc!.rule_id).toBe("HSP-NA-016")
+    expect(fromExc!.reason_code).toBe("HSP-NA-LOCK-BUSY")
+    expect(fromExc!.retryable).toBe(true)
+    expect(fromExc!.message).not.toContain("Traceback")
+  })
+
+  it("EndOfDayWizard prevents synchronous double-click double-submit on Confirm & Close and keys EarlyCloseOverrideDialog by business_date", async () => {
+    let resolveAudit!: (val: unknown) => void
+    const runAuditCalls: unknown[] = []
+    rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "kamra.night_audit.eod_session") {
+        return makeWizardState({ close_window: makeCloseWindow({ state: "eligible", recently_closed: false }) })
+      }
+      if (method === "kamra.api.run_night_audit") {
+        runAuditCalls.push(params)
+        return new Promise((res) => {
+          resolveAudit = res
+        })
+      }
+      return {}
+    })
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/end-of-day/Tankhill%20Inn%20By%20SEB"]}>
+          <Routes>
+            <Route path="/end-of-day/:property" element={<EndOfDayWizard />} />
+          </Routes>
+        </MemoryRouter>,
+      )
+    })
+
+    await act(async () => findButton(/^Close 12 Dec 2026/)!.click())
+    const confirmBtn = findButton(/^Confirm & Close 12 Dec 2026$/)!
+    expect(confirmBtn).toBeDefined()
+
+    // Two synchronous clicks before React re-renders closing=true must issue only ONE run_night_audit call.
+    await act(async () => {
+      confirmBtn.click()
+      confirmBtn.click()
+    })
+    expect(runAuditCalls).toHaveLength(1)
+    await act(async () => {
+      resolveAudit({ audit: "AUDIT-2026-12-12-Tankhill Inn By SEB", business_date: "2026-12-12" })
+    })
+
+    const wizardSrc = fs.readFileSync(path.resolve(__dirname, "../src/screens/EndOfDayWizard.tsx"), "utf8")
+    expect(wizardSrc).toMatch(/<EarlyCloseOverrideDialog\s+key=\{state\.business_date\}/)
+  })
 })
