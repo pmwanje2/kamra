@@ -587,6 +587,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   const { t } = useT()
   const navigate = useNavigate()
   const mounted = useRef(true)
+  const runAuditLockRef = useRef(false)
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
@@ -680,8 +681,9 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   }
 
   async function runAudit(override?: EarlyCloseOverridePayload) {
-    if (!state || state.property !== property || mutationPending) return
+    if (!state || state.property !== property || mutationPending || runAuditLockRef.current) return
     if (override ? !canOpenEarlyOverride : !canClose) return
+    runAuditLockRef.current = true
     if (!override) setConfirmOpen(false)
     setClosing(true)
     setErr(null)
@@ -742,6 +744,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
       setErr(refusal)
       await load(refusal, notes !== (state.notes ?? "") ? state : undefined)
     } finally {
+      runAuditLockRef.current = false
       if (mounted.current) setClosing(false)
     }
   }
@@ -1268,6 +1271,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
       )}
       {overrideOpen && cw && (
         <EarlyCloseOverrideDialog
+          key={state.business_date}
           businessDate={state.business_date}
           nextBusinessDate={nextBusinessDate}
           propertyDate={propDate}

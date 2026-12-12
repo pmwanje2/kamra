@@ -16,6 +16,7 @@ import {
   rebuildAuditPack,
   recoverStuckBusinessDate,
   type DayCloseRefusal,
+  type LastClosedAudit,
   type OverviewRow,
   type RunRow,
 } from "../lib/eod"
@@ -40,6 +41,46 @@ function Count({ label, n, warn, unverified }: { label: string; n: number; warn?
         {unverified ? (n > 0 ? t("{n} (partial)", { n }) : t("Not verified")) : n}
       </div>
     </div>
+  )
+}
+
+function OverviewRecentlyClosedStrip({
+  property,
+  audit,
+  currentBusinessDate,
+  currency,
+  currencySymbol,
+  fallbackCurrency,
+  fallbackCurrencySymbol,
+  onInspectPack,
+}: {
+  property: string
+  audit: LastClosedAudit
+  currentBusinessDate: string
+  currency?: string
+  currencySymbol?: string
+  fallbackCurrency?: string
+  fallbackCurrencySymbol?: string
+  onInspectPack: (auditId: string) => void
+}) {
+  const directCurrency = currency || audit.currency || fallbackCurrency || ""
+  const needsLocale = audit.amount_posted != null && !directCurrency
+  const propLocale = useLocale(needsLocale ? property : "")
+  const resolvedCurrency = directCurrency || propLocale.currency || undefined
+  const resolvedSymbol =
+    currencySymbol ||
+    (directCurrency && directCurrency === fallbackCurrency ? fallbackCurrencySymbol : undefined) ||
+    propLocale.currency_symbol ||
+    undefined
+  return (
+    <RecentlyClosedStrip
+      className="mb-3"
+      audit={audit}
+      currentBusinessDate={currentBusinessDate}
+      currency={resolvedCurrency}
+      currencySymbol={resolvedSymbol}
+      onInspectPack={onInspectPack}
+    />
   )
 }
 
@@ -225,12 +266,14 @@ export default function EndOfDay() {
             </CardHeader>
             <CardContent className="pt-3">
               {cw?.recently_closed && r.last_closed_audit && (
-                <RecentlyClosedStrip
-                  className="mb-3"
+                <OverviewRecentlyClosedStrip
+                  property={r.property}
                   audit={r.last_closed_audit}
                   currentBusinessDate={r.business_date}
                   currency={r.currency}
                   currencySymbol={r.currency_symbol}
+                  fallbackCurrency={r.property === histProp ? historyLocale.currency : undefined}
+                  fallbackCurrencySymbol={r.property === histProp ? historyLocale.currency_symbol : undefined}
                   onInspectPack={(auditId) => navigate(`/end-of-day/pack/${encodeURIComponent(auditId)}`)}
                 />
               )}

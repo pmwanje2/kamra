@@ -1702,7 +1702,7 @@
   "NC": "Ohne Berechnung",
   "Another night audit operation is already in progress for this property. Wait a moment and reload End of Day.": "Für dieses Hotel läuft bereits ein weiteres Nachtaudit. Bitte warten Sie einen Moment und laden Sie den Tagesabschluss neu.",
   "Authorized Finance or Hotel Admin override is available for emergencies.": "Eine autorisierte Ausnahme durch Finanzen oder Hotelverwaltung ist für Notfälle verfügbar.",
-  "Business date {bd} is ahead of property date {prop_date}. It cannot be closed until that day begins.": "Geschäftstag {bd} liegt vor dem Hoteldatum {prop_date}. Er kann erst abgeschlossen werden, wenn dieser Tag beginnt.",
+  "Business date {bd} is ahead of property date {prop_date}. It cannot be closed until that day begins.": "Geschäftstag {bd} liegt nach dem Hoteldatum {prop_date}. Er kann erst abgeschlossen werden, wenn dieser Tag beginnt.",
   "Business date {bd} is behind today ({prop_date}). Close when checks are clear.": "Geschäftstag {bd} liegt vor dem heutigen Datum ({prop_date}). Schließen Sie ab, sobald alle Prüfungen frei sind.",
   "Business date {d} is already closed": "Geschäftstag {d} ist bereits abgeschlossen",
   "Business date {prev_bd} was closed automatically at {time} ({n} room nights, {amount} posted, {ns} no-shows). Today's open business date is {cur_bd}.": "Geschäftstag {prev_bd} wurde um {time} automatisch abgeschlossen ({n} Zimmernächte, {amount} gebucht, {ns} No-Shows). Der heute offene Geschäftstag ist {cur_bd}.",

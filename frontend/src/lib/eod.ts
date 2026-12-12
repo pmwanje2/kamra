@@ -470,16 +470,30 @@ export function parseDayCloseRefusal(err: unknown): DayCloseRefusal | null {
       const entries = JSON.parse(parsedBody._server_messages) as unknown[]
       if (Array.isArray(entries)) {
         for (const entry of entries) {
-          const item = typeof entry === "string" ? JSON.parse(entry) as { message?: unknown } : entry as { message?: unknown }
-          if (typeof item?.message === "string") texts.push(item.message)
+          if (typeof entry === "string") {
+            try {
+              const parsed = JSON.parse(entry) as { message?: unknown } | string
+              if (typeof parsed === "string") {
+                texts.push(parsed)
+              } else if (typeof parsed?.message === "string") {
+                texts.push(parsed.message)
+              } else {
+                texts.push(entry)
+              }
+            } catch {
+              texts.push(entry)
+            }
+          } else if (entry && typeof entry === "object" && typeof (entry as { message?: unknown }).message === "string") {
+            texts.push((entry as { message: string }).message)
+          }
         }
       }
     } catch {
-      /* ignore malformed _server_messages */
+      /* ignore malformed _server_messages envelope */
     }
   }
-  for (const text of texts) {
-    const match = /\b(HSP-NA-01[0-8])\b/.exec(text)
+  const matchRefusalText = (raw: string, sanitizedMessage?: string): DayCloseRefusal | null => {
+    const match = /\b(HSP-NA-01[0-8])\b/.exec(raw)
     if (match) {
       const ruleId = match[1]
       const meta = DAY_CLOSE_RULE_DEFAULTS[ruleId]
@@ -489,10 +503,10 @@ export function parseDayCloseRefusal(err: unknown): DayCloseRefusal | null {
         stage: meta.stage,
         recoverable: meta.recoverable,
         retryable: meta.retryable,
-        message: text,
+        message: sanitizedMessage ?? raw,
       }
     }
-    const reasonMatch = Object.entries(DAY_CLOSE_RULE_DEFAULTS).find(([, meta]) => text.includes(meta.reason_code))
+    const reasonMatch = Object.entries(DAY_CLOSE_RULE_DEFAULTS).find(([, meta]) => raw.includes(meta.reason_code))
     if (reasonMatch) {
       const [ruleId, meta] = reasonMatch
       return {
@@ -501,7 +515,45 @@ export function parseDayCloseRefusal(err: unknown): DayCloseRefusal | null {
         stage: meta.stage,
         recoverable: meta.recoverable,
         retryable: meta.retryable,
-        message: text,
+        message: sanitizedMessage ?? raw,
+      }
+    }
+    return null
+  }
+  for (const text of texts) {
+    const matched = matchRefusalText(text)
+    if (matched) return matched
+  }
+  if (parsedBody && parsedBody.exc !== undefined) {
+    const excList: string[] = []
+    if (typeof parsedBody.exc === "string") {
+      try {
+        const parsedExc = JSON.parse(parsedBody.exc) as unknown
+        if (Array.isArray(parsedExc)) {
+          for (const item of parsedExc) if (typeof item === "string") excList.push(item)
+        } else if (typeof parsedExc === "string") {
+          excList.push(parsedExc)
+        }
+      } catch {
+        excList.push(parsedBody.exc)
+      }
+    } else if (Array.isArray(parsedBody.exc)) {
+      for (const item of parsedBody.exc) if (typeof item === "string") excList.push(item)
+    }
+    for (const trace of excList) {
+      const lines = trace.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      const tail = lines[lines.length - 1] ?? ""
+      const codeMatch = /\b(HSP-NA-01[0-8])\b/.exec(trace)
+      const concise =
+        codeMatch && tail.includes(codeMatch[1])
+          ? tail.slice(tail.indexOf(codeMatch[1]))
+          : codeMatch
+            ? `${codeMatch[1]}: ${DAY_CLOSE_RULE_DEFAULTS[codeMatch[1]].reason_code}`
+            : ""
+      const matched = matchRefusalText(trace, concise || undefined)
+      if (matched) {
+        if (!concise) matched.message = `${matched.rule_id}: ${matched.reason_code}`
+        return matched
       }
     }
   }
