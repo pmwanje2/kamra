@@ -609,7 +609,8 @@ class DayCloseGuardTestCase(AuditTestCase):
 
 		def fake_translate(msg: str) -> str:
 			seen_templates.append(msg)
-			return f"TR::{msg}"
+			placeholders = [f"{{{i}}}" for i in range(msg.count("{"))]
+			return "TR::" + " | ".join(placeholders)
 
 		cases = (
 			({"earliest_time": time(22, 30), "cooldown_minutes": 180}, ("22:30", "180")),
@@ -624,13 +625,12 @@ class DayCloseGuardTestCase(AuditTestCase):
 			):
 				pol = guard.effective_policy(PROP_DC)
 			notice = pol.get("effective_floor_notice") or ""
-			self.assertTrue(notice.startswith("TR::"), f"Expected translated template, got: {notice!r}")
-			for tok in expected_tokens:
-				self.assertIn(tok, notice)
+			self.assertEqual(len(seen_templates), 1, f"Expected a single translated sentence, got: {seen_templates!r}")
+			self.assertEqual(notice, "TR::" + " | ".join(expected_tokens))
 			# Must NOT use the generic single-{0} template with English fragments interpolated into {0}
 			self.assertNotIn("Company finance policy enforces at least {0}.", seen_templates)
-			self.assertNotIn("min cooldown", notice.replace(seen_templates[-1], ""))
-			self.assertNotIn(" and ", notice.replace(seen_templates[-1], ""))
+			self.assertNotIn("min cooldown", notice)
+			self.assertNotIn(" and ", notice)
 
 	# --- 7. Lock serialization (FOR UPDATE NOWAIT -> HSP-NA-016) ------------
 
