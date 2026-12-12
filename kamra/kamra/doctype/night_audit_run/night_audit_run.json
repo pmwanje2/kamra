@@ -25,9 +25,14 @@
   "sb_checks",
   "run_trigger",
   "run_by",
+  "closed_at_utc",
+  "closed_at_property_local",
   "column_break_b",
   "exceptions",
   "acknowledgements",
+  "early_close_override",
+  "early_close_reason_code",
+  "early_close_rationale",
   "sb_eod",
   "auditor_notes",
   "column_break_c",
@@ -154,6 +159,18 @@
    "read_only": 1
   },
   {
+   "fieldname": "closed_at_utc",
+   "fieldtype": "Datetime",
+   "label": "Closed At (UTC)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_at_property_local",
+   "fieldtype": "Data",
+   "label": "Closed At (Property Local)",
+   "read_only": 1
+  },
+  {
    "fieldname": "column_break_b",
    "fieldtype": "Column Break"
   },
@@ -170,6 +187,26 @@
    "label": "Acknowledgements (JSON)",
    "read_only": 1,
    "description": "Blocking checks acknowledged for this run: key, count, reason, who and when."
+  },
+  {
+   "default": "0",
+   "fieldname": "early_close_override",
+   "fieldtype": "Check",
+   "label": "Early Close Override",
+   "read_only": 1
+  },
+  {
+   "fieldname": "early_close_reason_code",
+   "fieldtype": "Select",
+   "label": "Early Close Reason Code",
+   "options": "\nSEASONAL_SHUTDOWN\nEMERGENCY_EARLY_CLOSE\nPROPERTY_TRANSFER_CUTOVER\nAUDIT_CORRECTION_APPROVED\nOTHER",
+   "read_only": 1
+  },
+  {
+   "fieldname": "early_close_rationale",
+   "fieldtype": "Small Text",
+   "label": "Early Close Rationale",
+   "read_only": 1
   },
   {
    "fieldname": "sb_eod",
@@ -227,7 +264,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-15 12:00:00.000000",
+ "modified": "2026-12-12 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Night Audit Run",

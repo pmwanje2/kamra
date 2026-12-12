@@ -305,6 +305,18 @@ MODULES: tuple[Module, ...] = (
 				  min=1, max=7, unit="days",
 				  hint="How many missed business dates the automatic night audit closes on "
 				       "its own. Beyond this, close the open days from End of Day."),
+				S("na_earliest_manual_close_time", "Earliest manual close time", "time", "22:00",
+				  hint="Property local time when today's business date enters its normal manual close "
+				       "window (18:00 to 23:59). Past/missed dates can always be closed immediately."),
+				S("na_post_close_cooldown_minutes", "Post-close cooldown", "number", 120,
+				  min=30, max=720, unit="min",
+				  hint="Minimum wait after closing the previous day before today's newly opened "
+				       "business date can be closed normally."),
+				S("na_early_close_override_roles", "Roles allowed for early-close override", "select",
+				  "Finance & Hotel Admin",
+				  options=("Finance & Hotel Admin", "Hotel Admin only", "System Manager only"),
+				  hint="Front Desk and Night Auditor can never override an early close. Every override "
+				       "requires a reason code, rationale, date confirmation, and alerts leadership."),
 			)),
 			Section("auditchecks", "Night audit checklist",
 			        "Checks run before the night audit closes the day (Finance → End of Day). "
@@ -1083,10 +1095,16 @@ def settings_schema(property: str) -> dict:
 					spec["label"] = "Room tax rate"
 					spec["hint"] = "Flat rate applied to room nights when the property calculates tax locally."
 				items.append(spec)
-			sections_out.append({
+			section_obj = {
 				"id": sec.id, "title": sec.title, "description": sec.description,
 				"settings": items,
-			})
+			}
+			if m.id == "front-desk" and sec.id == "nightaudit":
+				from kamra.day_close_guard import effective_policy
+				notice = effective_policy(property).get("effective_floor_notice")
+				if notice:
+					section_obj["effective_floor_notice"] = notice
+			sections_out.append(section_obj)
 		values = _values(property, m)
 		modules.append({
 			"id": m.id, "title": m.title, "description": m.description,
@@ -1132,6 +1150,15 @@ def _validate_approval_limits(before, changes):
 
 
 def _validate(spec: S, val):
+	if spec.key == "na_earliest_manual_close_time":
+		from kamra.day_close_guard import validate_earliest_close_time
+		return validate_earliest_close_time(val)
+	if spec.key == "na_post_close_cooldown_minutes":
+		from kamra.day_close_guard import validate_cooldown_minutes
+		return validate_cooldown_minutes(val)
+	if spec.key == "na_early_close_override_roles":
+		from kamra.day_close_guard import validate_override_roles_preset
+		return validate_override_roles_preset(val)
 	if spec.type == "check":
 		return _coerce(spec, val)
 	if spec.type == "number":

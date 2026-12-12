@@ -355,7 +355,6 @@ Buffer After Ready (minutes),Marge après prêt (minutes)
 Building number,Numéro de bâtiment
 Building number (4 digits),Numéro de bâtiment (4 chiffres)
 Business Date,Date d'exploitation
-Business date {0} is already ahead of today ({1}). Night audit for it can run once that day has started.,La date d'exploitation {0} est déjà en avance sur aujourd'hui ({1}). L'audit de nuit pourra être lancé une fois cette journée commencée.
 Business dates are current.,Les dates d'exploitation sont à jour.
 Buy Rate,Taux d'achat
 By,Par
@@ -1274,7 +1273,6 @@ Next Attempt At,Prochaine tentative le
 Next retry at,Prochaine tentative le
 Night,Nuit
 Night audit,Audit de nuit
-Night audit can only close the current business date ({0}).,L'audit de nuit ne peut clôturer que la date d'exploitation courante ({0}).
 "Night audit is blocked: {0}. Resolve them, or acknowledge each with a reason to run anyway.",Audit de nuit bloqué : {0}. Résolvez-les ou validez chaque point avec un motif pour poursuivre.
 Night audit pre-checks,Pré-contrôles d'audit de nuit
 Night Audit Run,Exécution d'audit de nuit
@@ -3547,3 +3545,33 @@ Class,Catégorie
 NC,Offert
 KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004 : Le solde résiduel du folio comprend à la fois un écart de change (9400) et un écart de paiement (9410). Réglez manuellement avec la Finance ou soldez d'abord l'écart de paiement.
 Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,Limite de tolérance de règlement invalide pour {0}. Saisissez des montants ou pourcentages positifs et finis.
+Another night audit operation is already in progress for this property. Wait a moment and reload End of Day.,Une autre opération d'audit de nuit est déjà en cours pour cet établissement. Patientez un instant et rechargez la clôture de journée.
+Business date changed,Date d'exploitation modifiée
+Business date stuck,Date d'exploitation bloquée
+"Business date {0} already has a completed audit ({1}), but the property business date did not advance. Use recover_stuck_business_date to advance without re-posting.","La date d'exploitation {0} dispose déjà d'un audit terminé ({1}), mais la date d'exploitation de l'établissement n'a pas avancé. Utilisez recover_stuck_business_date pour avancer sans nouvelle comptabilisation."
+Business date {0} is already ahead of today ({1}) on the property clock. Night audit for it can run once that day has started.,La date d'exploitation {0} est déjà en avance sur aujourd'hui ({1}) selon l'horloge de l'établissement. L'audit de nuit pourra être lancé une fois cette journée commencée.
+Business date {0} was already closed {1} at {2} ({3}). The current open business date is {4}. Nothing was changed.,La date d'exploitation {0} a déjà été clôturée {1} à {2} ({3}). La date d'exploitation ouverte actuelle est {4}. Aucune modification n'a été effectuée.
+Cannot close business date {0}; the current open business date is {1}. Nothing was changed.,Impossible de clôturer la date d'exploitation {0} ; la date d'exploitation ouverte actuelle est {1}. Aucune modification n'a été effectuée.
+Closed At (Property Local),Clôturé le (heure locale de l'établissement)
+Closed At (UTC),Clôturé le (UTC)
+Company finance policy enforces a post-close cooldown of {0} minutes.,La politique financière de l'entreprise impose un délai minimal de {0} minutes après clôture.
+Company finance policy enforces an earliest close time of {0} and a post-close cooldown of {1} minutes.,La politique financière de l'entreprise impose une heure de clôture minimale à {0} et un délai de {1} minutes après clôture.
+Company finance policy enforces an earliest close time of {0}.,La politique financière de l'entreprise impose une heure de clôture minimale à {0}.
+Confirm the exact target business date ({0}) to authorize an early close override.,Confirmez la date d'exploitation cible exacte ({0}) pour autoriser une dérogation de clôture anticipée.
+Confirmation date mismatch,Date de confirmation incohérente
+Earliest manual close time must be between 18:00 and 23:59 (HH:MM).,L'heure minimale de clôture manuelle doit être comprise entre 18:00 et 23:59 (HH:MM).
+Early Close Override,Dérogation de clôture anticipée
+Early Close Rationale,Justification de clôture anticipée
+Early Close Reason Code,Code motif de clôture anticipée
+Early close blocked,Clôture anticipée bloquée
+Early close override denied,Dérogation de clôture anticipée refusée
+Early-close rationale must be {0} to {1} characters and explain the operational justification.,La justification de clôture anticipée doit comporter entre {0} et {1} caractères et expliquer la raison opérationnelle.
+Future business date,Date d'exploitation future
+Night audit busy,Audit de nuit occupé
+Post-close cooldown must be a whole number of minutes between {0} and {1}.,Le délai après clôture doit être un nombre entier de minutes compris entre {0} et {1}.
+Roles allowed for early-close override must be one of: {0}. Operational desk and night audit roles cannot override an early close.,Les rôles autorisés pour la dérogation de clôture anticipée doivent figurer parmi : {0}. Les rôles de réception et d'audit de nuit ne peuvent pas contourner une clôture anticipée.
+Select a valid early-close reason code ({0}) and provide a rationale of at least {1} characters.,Sélectionnez un code motif de clôture anticipée valide ({0}) et fournissez une justification d'au moins {1} caractères.
+Too early to close business date {0}. Normal close window opens at {1}.,Il est trop tôt pour clôturer la date d'exploitation {0}. La fenêtre normale de clôture ouvre à {1}.
+Your role is not authorized to override an early business-date close.,Votre rôle n'est pas autorisé à déroger au blocage de clôture anticipée.
+expected_business_date is required (YYYY-MM-DD). Reload End of Day and try again.,expected_business_date est requis (AAAA-MM-JJ). Rechargez la clôture de journée et réessayez.
+expected_business_date must be a valid YYYY-MM-DD date.,expected_business_date doit être une date valide au format AAAA-MM-JJ.

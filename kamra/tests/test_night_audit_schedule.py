@@ -217,15 +217,20 @@ class NightAuditScheduleTestCase(AuditTestCase):
 		out = api.run_night_audit(PROP_A)
 		self.assertEqual(out["business_date"], YESTERDAY)
 		self.assertEqual(self.bd(), TODAY)
-		# today may be closed by hand (before midnight); tomorrow may not
+		# closing today immediately at 10:00 is refused by cutoff + cooldown
+		with self.assertRaisesRegex(frappe.ValidationError, "HSP-NA-012"):
+			api.run_night_audit(PROP_A)
+		self.assertEqual(self.bd(), TODAY)
+		# once the evening close window opens (22:00) and cooldown elapses, today may close
+		self.site_clock("22:30")
 		api.run_night_audit(PROP_A)
 		self.assertEqual(self.bd(), d(1))
 		with self.assertRaises(frappe.ValidationError):
 			api.run_night_audit(PROP_A)
 		self.assertEqual(self.bd(), d(1))
 		self.assertEqual([(r.status, r.run_trigger) for r in self.logs()],
-		                 [("Closed", "Manual"), ("Closed", "Manual"),
-		                  ("Skipped", "Manual")])
+		                 [("Closed", "Manual"), ("Skipped", "Manual"),
+		                  ("Closed", "Manual"), ("Skipped", "Manual")])
 		self.assertIn("ahead of today", self.logs()[-1].message)
 
 	# 8 - every run is logged; a failure alerts Hotel Admin, is not retried

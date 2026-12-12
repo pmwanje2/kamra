@@ -6788,7 +6788,13 @@ def _invoice_guest(res) -> dict:
 @require_roles("Front Desk", "Finance", "Accounts Manager", "Night Auditor", "Kamra Agent")
 def run_night_audit(property: str, business_date: str | None = None,
                     acknowledge=None, note: str | None = None, expected_evidence: str | None = None,
-                    gl_variance_fingerprint: str | None = None):
+                    gl_variance_fingerprint: str | None = None,
+                    expected_business_date: str | None = None,
+                    early_close_override: int = 0,
+                    early_close_reason_code: str | None = None,
+                    early_close_rationale: str | None = None,
+                    confirm_business_date: str | None = None,
+                    require_expected_date: int = 0):
 	"""Close the current business date. Refused while a blocking pre-check
 	has items, unless each is
 	listed in `acknowledge` (check keys) with a `note` giving the reason."""
@@ -6796,11 +6802,23 @@ def run_night_audit(property: str, business_date: str | None = None,
 	from kamra.folio import run_night_audit as _run
 	from kamra.night_audit import assert_can_close_day, record_run
 	assert_can_close_day(property)
-	evidence = {"expected_evidence": expected_evidence} if expected_evidence is not None else {}
+	extra = {"expected_evidence": expected_evidence} if expected_evidence is not None else {}
 	if gl_variance_fingerprint is not None:
-		evidence["gl_variance_fingerprint"] = gl_variance_fingerprint
+		extra["gl_variance_fingerprint"] = gl_variance_fingerprint
+	if expected_business_date is not None:
+		extra["expected_business_date"] = expected_business_date
+	if early_close_override:
+		extra["early_close_override"] = early_close_override
+	if early_close_reason_code is not None:
+		extra["early_close_reason_code"] = early_close_reason_code
+	if early_close_rationale is not None:
+		extra["early_close_rationale"] = early_close_rationale
+	if confirm_business_date is not None:
+		extra["confirm_business_date"] = confirm_business_date
+	if require_expected_date:
+		extra["require_expected_date"] = require_expected_date
 	return record_run(property, "Manual", lambda: _run(
-		property, business_date, acknowledge=acknowledge, note=note, mode="manual", **evidence))
+		property, business_date, acknowledge=acknowledge, note=note, mode="manual", **extra))
 
 
 @frappe.whitelist()
