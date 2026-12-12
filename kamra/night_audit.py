@@ -2056,6 +2056,7 @@ def night_audit_precheck(property: str):
 	outlet and bill no where they apply) and a suggested action. A manual
 	audit refuses while a blocking check has items, unless each one is
 	acknowledged with a reason (run_night_audit acknowledge=[keys], note)."""
+	from kamra import day_close_guard as dcg
 	from kamra.business_date import get_business_date
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
@@ -2064,8 +2065,13 @@ def night_audit_precheck(property: str):
 	bd = get_business_date(property)
 	checks = _redact_check_figures(run_checks(property, bd))
 	blockers = [c["key"] for c in open_blockers(checks)]
+	close_ctx = dcg.build_close_context(property, business_date=bd)
 	return {
 		"property": property,
+		"property_timezone": close_ctx["property_timezone"],
+		"property_date": close_ctx["property_date"],
+		"property_now": close_ctx["property_now"],
+		"property_now_utc": close_ctx["property_now_utc"],
 		"business_date": bd,
 		"generated_at": str(now_datetime()),
 		"checks": checks,
@@ -2078,6 +2084,8 @@ def night_audit_precheck(property: str):
 			                    "status": ("!=", "Draft")})),
 		"auto_audit_with_blockers": _setting(property, "na_auto_audit_with_blockers"),
 		"held": _last_hold(property),
+		"last_closed_audit": close_ctx["last_closed_audit"],
+		"close_window": close_ctx["close_window"],
 	}
 
 
@@ -2185,7 +2193,9 @@ def visible_close_result(result):
 	if not result or sees_figures():
 		return result
 	view = _operational_fields(result, (*_DESK_RUN_FIELDS, "already_ran", "has_pack", "next_business_date",
-	                                  "acknowledged", "held", "skipped", "message", "blockers"))
+	                                  "acknowledged", "held", "skipped", "message", "blockers",
+	                                  "closed_at_utc", "closed_at_property_local",
+	                                  "early_close_override", "early_close_reason_code"))
 	if "held_late_arrivals" in result:
 		view["held_late_arrivals"] = _operational_rows(result["held_late_arrivals"], _DESK_STAY_FIELDS)
 	return view
@@ -2203,7 +2213,8 @@ def _strip_figures(pack: dict) -> dict:
 		return pack
 	view = _operational_fields(pack, ("version", "revision", "release", "property", "property_name", "legal_name", "city",
 	                                 "currency", "currency_symbol", "business_date", "generated_at",
-	                                 "generated_by", "rebuilt_at", "rebuilt_by", "prechecks_source", "prechecks_rebuilt_at", "notes"))
+	                                 "generated_by", "rebuilt_at", "rebuilt_by", "prechecks_source", "prechecks_rebuilt_at", "notes",
+	                                 "early_close_override"))
 	if isinstance(pack.get("run"), dict):
 		view["run"] = _operational_fields(pack["run"], _DESK_RUN_FIELDS)
 	for key in ("in_house", "arrivals", "departures", "no_shows", "held_late_arrivals", "cancellations"):
@@ -2378,17 +2389,18 @@ def stuck_business_date(property: str) -> dict | None:
 
 @frappe.whitelist(methods=["POST"])
 @require_roles("Finance", "Hotel Admin", "Night Auditor", "Kamra Agent")
-def recover_stuck_business_date(property: str):
+def recover_stuck_business_date(property: str, expected_business_date: str | None = None):
 	"""Advance the business date when a completed audit exists for the
 	current date but the roll did not stick. Never re-posts room nights."""
-	from kamra.business_date import advance_business_date, get_business_date
+	from kamra import day_close_guard as dcg
+	from kamra.business_date import advance_business_date
 	from kamra.crs import assert_property_access
 	assert_property_access(property)
+	bd, _tz_name = dcg.assert_recover_cas(property, expected_business_date)
 	stuck = stuck_business_date(property)
 	if not stuck:
 		frappe.throw(_("The business date is not stuck — no completed audit "
 		               "for today's open date."))
-	bd = get_business_date(property)
 	new_bd = advance_business_date(property, bd)
 	from kamra.savings import log_action
 	log_action(
@@ -2530,7 +2542,7 @@ def record_run(property: str, trigger: str, fn):
 			check = check_gl_control_tieout(property, bd)
 			out = hold_and_alert(property, bd, [dict(check, refusal_code=code[1], action=frappe.utils.strip_html(str(e)))])
 		else:
-			refused = trigger == "Manual" and isinstance(e, frappe.ValidationError)
+			refused = trigger == "Manual" and isinstance(e, (frappe.ValidationError, frappe.PermissionError))
 			msg = frappe.utils.strip_html(str(e))[:1000] or type(e).__name__
 			_write_log(property, trigger, get_business_date(property),
 			           "Skipped" if refused else "Failed", msg, started)
@@ -2558,7 +2570,11 @@ def record_run(property: str, trigger: str, fn):
 		status, msg = "Skipped", out.get("message")
 	else:
 		status = "Closed"
-		msg = (f"Posted {out.get('room_charges_posted', 0)} room nights, flagged "
+		prefix = (
+			f"[EARLY-CLOSE OVERRIDE: {out.get('early_close_reason_code')}] "
+			if out.get("early_close_override") else ""
+		)
+		msg = (f"{prefix}Posted {out.get('room_charges_posted', 0)} room nights, flagged "
 		       f"{out.get('no_shows_flagged', 0)} no-shows; business date is now "
 		       f"{out.get('next_business_date')}")
 	_write_log(property, trigger, out.get("business_date") or get_business_date(property),
@@ -2860,7 +2876,8 @@ def _departmental_reconciliation(pack):
 @pack_outlet_cache()
 def build_pack(property: str, bd: str, *, checks: list[dict],
                acknowledgements: list[dict], summary: dict,
-               no_shows: list[dict], held_late: list[dict], prior: dict | None = None) -> dict:
+               no_shows: list[dict], held_late: list[dict], prior: dict | None = None,
+               early_close_override: dict | None = None) -> dict:
 	"""The audit pack saved on the Night Audit Run: what the night auditor
 	prints. Built after the night's postings, before the date rolls. A
 	section that fails is left out and named under `errors`; the audit
@@ -2991,6 +3008,9 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 		property, bd, pack["cashier_sessions"], pack["manager_flash"]["collections"]))
 	pack.update(pack.pop("cashier_collections", {}))
 	pack["notes"] = summary.get("notes")
+	override_block = early_close_override or (prior.get("early_close_override") if isinstance(prior, dict) else None)
+	if override_block:
+		pack["early_close_override"] = override_block
 	pack["reports"] = [{"key": k, "title": t} for k, t in REPORTS]
 	return pack
 
@@ -3194,8 +3214,8 @@ def _step_rows(checks: list[dict], state: dict, acks: list[dict],
 
 
 def _eod_state(property: str, audit: str | None = None) -> dict:
+	from kamra import day_close_guard as dcg
 	from kamra.business_date import get_business_date
-	from kamra.no_show import property_now
 	prop = frappe.db.get_value(
 		"Property", property,
 		["property_name", "currency", "require_cashier_pin", "timezone"],
@@ -3205,14 +3225,19 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 	# while the property is still on yesterday.
 	stuck = stuck_business_date(property)
 	currency, currency_symbol = _property_currency_meta(property)
+	open_bd = get_business_date(property)
+	close_ctx = dcg.build_close_context(property, business_date=open_bd, tz_name=prop.get("timezone"))
 	base = {
 		"property": property,
 		"property_name": prop.get("property_name") or property,
+		"property_timezone": close_ctx["property_timezone"],
+		"property_date": close_ctx["property_date"],
 		"currency": prop.get("currency") or currency,
 		"currency_symbol": currency_symbol,
 		"server_date": str(getdate()),
 		"server_time": str(now_datetime())[:16],
-		"property_now": str(property_now(property))[:16],
+		"property_now": close_ctx["property_now"],
+		"property_now_utc": close_ctx["property_now_utc"],
 		"require_cashier_pin": cint(prop.get("require_cashier_pin")),
 		# hook: a property that turns on blind cashier counts hides the
 		# expected cash from whoever counts the drawer
@@ -3221,11 +3246,13 @@ def _eod_state(property: str, audit: str | None = None) -> dict:
 		"auto_audit_with_blockers": _setting(property, "na_auto_audit_with_blockers"),
 		"reports": _visible_reports(),
 		"stuck_date": stuck,
-		"open_business_date": get_business_date(property),
+		"open_business_date": open_bd,
 		"can_recover": _can_recover_business_date(),
 		"can_acknowledge": can_acknowledge_checks(),
 		"can_close": can_close_day(property),
 		"front_desk_may_close_day": cint(_setting(property, "front_desk_may_close_day")),
+		"last_closed_audit": close_ctx["last_closed_audit"],
+		"close_window": close_ctx["close_window"],
 	}
 	if audit:
 		# a finished run: the wizard resumes at its reports
@@ -3535,6 +3562,7 @@ def eod_overview():
 	"""Manage End of Day: one row per property the user can access - the
 	business date, the property's local time, arrivals and departures
 	pending, open cashiers and POS bills, and the number of blockers."""
+	from kamra import day_close_guard as dcg
 	from kamra.authz import restricted_properties
 	from kamra.business_date import get_business_date
 	from kamra.no_show import property_now
@@ -3548,6 +3576,7 @@ def eod_overview():
 			continue
 		bd = get_business_date(p.name)
 		now = property_now(p.name)
+		close_ctx = dcg.build_close_context(p.name, business_date=bd)
 		tills = check_open_tills(p.name, bd)
 		pos = check_open_pos_bills(p.name, bd)
 		deps = check_departures_due(p.name, bd)
@@ -3572,7 +3601,10 @@ def eod_overview():
 		out.append({
 			**({"unverified_checks": unverified} if unverified else {}),
 			"property": p.name, "property_name": p.property_name or p.name,
-			"business_date": bd, "property_now": str(now)[:16],
+			"property_timezone": close_ctx["property_timezone"],
+			"property_date": close_ctx["property_date"],
+			"business_date": bd, "property_now": close_ctx["property_now"],
+			"property_now_utc": close_ctx["property_now_utc"],
 			"next_auto_run": next_auto_run(p.name, bd, now),
 			"arrivals_pending": arrivals,
 			"departures_pending": deps["count"],
@@ -3586,6 +3618,8 @@ def eod_overview():
 			"stuck_date": stuck, "can_recover": can_recover,
 			"can_close": can_close_day(p.name),
 			"front_desk_may_close_day": cint(_setting(p.name, "front_desk_may_close_day")),
+			"last_closed_audit": close_ctx["last_closed_audit"],
+			"close_window": close_ctx["close_window"],
 			"last_run": {"audit": last.name,
 			             "business_date": _iso(last.business_date),
 			             "status": last.status,
