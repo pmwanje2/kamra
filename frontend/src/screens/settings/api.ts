@@ -28,6 +28,7 @@ export interface SettingsSection {
   title: string
   description: string
   settings: SettingSpec[]
+  effective_floor_notice?: string | null
 }
 
 export interface SettingsModule {

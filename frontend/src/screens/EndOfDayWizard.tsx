@@ -12,6 +12,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Rea
 import {
   ArrowLeft,
   CheckCircle2,
+  Info,
   Loader2,
   MoonStar,
   Search,
@@ -24,8 +25,19 @@ import CheckOutDialog from "../components/CheckOutDialog"
 import CheckInDialog from "../components/CheckInDialog"
 import NoShowDialog from "../components/NoShowDialog"
 import AuditSummaryCard from "../components/AuditSummaryCard"
+import ConfirmCloseDialog from "../components/eod/ConfirmCloseDialog"
+import EarlyCloseOverrideDialog, { type EarlyCloseOverridePayload } from "../components/eod/EarlyCloseOverrideDialog"
+import RecentlyClosedStrip from "../components/eod/RecentlyClosedStrip"
+import StaleDateConflictDialog from "../components/eod/StaleDateConflictDialog"
 import {
+  addCivilDays,
+  effectiveCloseWindowState,
+  extractLocalDate,
+  extractLocalTime,
   isChargesOutsideStayCheck,
+  isDateConflictRefusal,
+  isLockBusyRefusal,
+  parseDayCloseRefusal,
   reconcilingItems, tieOutState, tieOutLabels,
   eodAcknowledge,
   eodProgress,
@@ -35,6 +47,7 @@ import {
   type ChargeOutsideStayItem,
   type Check,
   type CheckItem,
+  type DayCloseRefusal,
   type EodState,
   type ControlTieOutSummary,
 } from "../lib/eod"
@@ -574,6 +587,7 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   const { t } = useT()
   const navigate = useNavigate()
   const mounted = useRef(true)
+  const runAuditLockRef = useRef(false)
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
@@ -587,6 +601,11 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   const [notes, setNotes] = useState("")
   const [counted, setCounted] = useState<Record<string, string>>({})
   const [closing, setClosing] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [overrideOpen, setOverrideOpen] = useState(false)
+  const [overrideErr, setOverrideErr] = useState<string | null>(null)
+  const [staleConflict, setStaleConflict] = useState<{ expectedDate: string; refusal: DayCloseRefusal } | null>(null)
+  const [lockBusy, setLockBusy] = useState(false)
 
   const load = useCallback(async (refusal?: string, keepNotesFor?: EodState) => {
     try {
@@ -661,10 +680,15 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
     return saved
   }
 
-  async function runAudit() {
-    if (!state || state.property !== property || mutationPending || !canClose) return
+  async function runAudit(override?: EarlyCloseOverridePayload) {
+    if (!state || state.property !== property || mutationPending || runAuditLockRef.current) return
+    if (override ? !canOpenEarlyOverride : !canClose) return
+    runAuditLockRef.current = true
+    if (!override) setConfirmOpen(false)
     setClosing(true)
     setErr(null)
+    setLockBusy(false)
+    setOverrideErr(null)
     try {
       await saveNotes()
       if (!mounted.current) return
@@ -678,10 +702,18 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           (tills?.severity === "warn" || acked.has("open_tills"))) acknowledge.push("open_tills")
       const out = await runNightAudit(state.property, {
         business_date: state.business_date,
+        expected_business_date: state.business_date,
         ...(cutoff && { acknowledge, note: cutoff.note,
           expected_evidence: glTieOutCheck?.fingerprint ?? glTieOutCheck?.expected_evidence ?? undefined }),
+        ...(override && {
+          early_close_override: 1 as const,
+          early_close_reason_code: override.reasonCode,
+          early_close_rationale: override.rationale,
+          confirm_business_date: override.confirmBusinessDate,
+        }),
       })
       if (!mounted.current) return
+      setOverrideOpen(false)
       onRun(out)
       if (out.audit) {
         if (out.audit === audit) await load()
@@ -691,11 +723,59 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
         }
       }
     } catch (e) {
+      if (!mounted.current) return
+      const parsedRefusal = parseDayCloseRefusal(e)
+      if (isDateConflictRefusal(parsedRefusal)) {
+        setOverrideOpen(false)
+        setStaleConflict({ expectedDate: state.business_date, refusal: parsedRefusal! })
+        return
+      }
+      if (isLockBusyRefusal(parsedRefusal)) {
+        setOverrideOpen(false)
+        setLockBusy(true)
+        return
+      }
       const refusal = reviewError(e)
+      if (override && (parsedRefusal?.rule_id === "HSP-NA-014" || parsedRefusal?.rule_id === "HSP-NA-018")) {
+        setOverrideErr(refusal)
+        return
+      }
+      setOverrideOpen(false)
       setErr(refusal)
       await load(refusal, notes !== (state.notes ?? "") ? state : undefined)
     } finally {
-      setClosing(false)
+      runAuditLockRef.current = false
+      if (mounted.current) setClosing(false)
+    }
+  }
+
+  async function recoverStuck() {
+    if (!state || state.property !== property || mutationPending) return
+    const expectedBd = state.stuck_date?.business_date || state.business_date
+    setBusy("recover")
+    setErr(null)
+    setLockBusy(false)
+    try {
+      await recoverStuckBusinessDate(property, expectedBd)
+      if (!mounted.current) return
+      setParams({})
+      await load()
+    } catch (e) {
+      if (!mounted.current) return
+      const parsedRefusal = parseDayCloseRefusal(e)
+      if (isDateConflictRefusal(parsedRefusal)) {
+        setStaleConflict({ expectedDate: expectedBd, refusal: parsedRefusal! })
+        return
+      }
+      if (isLockBusyRefusal(parsedRefusal)) {
+        setLockBusy(true)
+        return
+      }
+      const refusal = reviewError(e)
+      setErr(refusal)
+      await load(refusal)
+    } finally {
+      if (mounted.current) setBusy(null)
     }
   }
 
@@ -731,9 +811,57 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
   const fyi = state.checks.filter(c => !open(c) && (
     (c.severity === "info" && (c.count > 0 || !!c.summary?.close_gate)) || (c.count > 0 && acked.has(c.key))
   ))
-  const ahead = state.business_date > state.server_date
+  const windowState = effectiveCloseWindowState(state)
+  const cw = state.close_window ?? null
+  const propDate = state.property_date || extractLocalDate(state.property_now) || state.server_date
+  const nextBusinessDate = addCivilDays(state.business_date, 1)
+  const warningsCount = needs.filter((c) => c.severity === "warn").length
   const closeAllowedByRole = state.can_close !== false
-  const canClose = !state.ran && !ahead && !state.stuck_date && blockers.length === 0 && closeAllowedByRole
+  const windowAllowsNormalClose = windowState === "eligible" || windowState === "catching_up"
+  const canClose = !state.ran && windowAllowsNormalClose && !state.stuck_date && blockers.length === 0 && closeAllowedByRole
+  const showEarlyOverrideCta =
+    !state.ran &&
+    windowState === "early_override_eligible" &&
+    cw?.early_close_override_allowed === true
+  const canOpenEarlyOverride = showEarlyOverrideCta && closeAllowedByRole && blockers.length === 0
+  const isEarlyState = windowState === "early_blocked" || windowState === "early_override_eligible"
+  const eligibleTimeOnly = extractLocalTime(cw?.eligible_at_local) || cw?.earliest_manual_close_time || ""
+  const eligibleDate = extractLocalDate(cw?.eligible_at_local)
+  const eligibleLabel =
+    eligibleDate && eligibleDate !== state.business_date && eligibleTimeOnly
+      ? `${fmtDay(eligibleDate)} ${eligibleTimeOnly}`
+      : eligibleTimeOnly || "—"
+  const cooldownActive = Boolean(
+    cw?.cooldown_until_local &&
+    (cw.cooldown_until_utc && state.property_now_utc
+      ? Date.parse(cw.cooldown_until_utc) > Date.parse(state.property_now_utc)
+      : Date.parse(cw.cooldown_until_local) > Date.parse(state.property_now)),
+  )
+  const cooldownDate = extractLocalDate(cw?.cooldown_until_local)
+  const cooldownTimeOnly = extractLocalTime(cw?.cooldown_until_local)
+  const cooldownLabel =
+    cooldownDate && cooldownDate !== state.business_date && cooldownTimeOnly
+      ? `${fmtDay(cooldownDate)} ${cooldownTimeOnly}`
+      : cooldownTimeOnly || "—"
+  const autoNextDate = extractLocalDate(cw?.auto_audit_next_run_local)
+  const autoNextTime = extractLocalTime(cw?.auto_audit_next_run_local)
+  const autoNextLabel =
+    cw?.auto_audit_enabled && autoNextDate && autoNextTime
+      ? `${fmtDay(autoNextDate)} ${autoNextTime}`
+      : cw?.auto_audit_enabled && cw.auto_audit_next_run_local
+        ? cw.auto_audit_next_run_local
+        : null
+  const showGateStrip =
+    !state.ran &&
+    (isEarlyState || windowState === "future_blocked" || (windowState === "catching_up" && cw !== null))
+  const closeDescribedBy =
+    [
+      ownerBlocker ? "audit-blocker-owner" : null,
+      !closeAllowedByRole ? "audit-close-role" : null,
+      isEarlyState || windowState === "future_blocked" ? "audit-close-window-gate" : null,
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined
   const wizardCurrency = state.currency || loc.currency || undefined
   const wizardSymbol =
     state.currency_symbol !== undefined
@@ -1128,6 +1256,50 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           onOpenReservation={(name) => setCheckingOut(name)}
         />
       )}
+      {confirmOpen && (
+        <ConfirmCloseDialog
+          propertyName={state.property_name || state.property}
+          businessDate={state.business_date}
+          nextBusinessDate={nextBusinessDate}
+          propertyNow={state.property_now}
+          warningsCount={warningsCount}
+          overriddenBlockersCount={state.acknowledgements.length}
+          busy={closing}
+          onCancel={() => setConfirmOpen(false)}
+          onConfirm={() => void runAudit()}
+        />
+      )}
+      {overrideOpen && cw && (
+        <EarlyCloseOverrideDialog
+          key={state.business_date}
+          businessDate={state.business_date}
+          nextBusinessDate={nextBusinessDate}
+          propertyDate={propDate}
+          propertyNow={state.property_now}
+          closeWindow={cw}
+          busy={closing}
+          error={overrideErr}
+          onCancel={() => {
+            setOverrideOpen(false)
+            setOverrideErr(null)
+          }}
+          onSubmit={(payload) => void runAudit(payload)}
+        />
+      )}
+      {staleConflict && (
+        <StaleDateConflictDialog
+          expectedBusinessDate={staleConflict.expectedDate}
+          refusal={staleConflict.refusal}
+          onInspectPack={(auditId) => {
+            setStaleConflict(null)
+            navigate(`/end-of-day/pack/${encodeURIComponent(auditId)}`)
+          }}
+          onReload={() => {
+            setStaleConflict(null)
+            void load()
+          }}
+        />
+      )}
 
       <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
         <div>
@@ -1145,11 +1317,42 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Badge tone={state.stuck_date ? "rose" : state.ran ? "green" : blockers.length ? "rose" : needs.length ? "amber" : "green"}>
-            {state.stuck_date ? (
+          <Badge
+            tone={
+              windowState === "stuck_date"
+                ? "rose"
+                : state.ran
+                  ? "green"
+                  : windowState === "future_blocked"
+                    ? "rose"
+                    : blockers.length
+                      ? "rose"
+                      : isEarlyState || windowState === "catching_up" || needs.length
+                        ? "amber"
+                        : "green"
+            }
+          >
+            {windowState === "stuck_date" ? (
               t("Date stuck")
             ) : state.ran ? (
               t("Closed")
+            ) : windowState === "future_blocked" ? (
+              <>
+                <TriangleAlert className="me-1 size-3" aria-hidden />
+                {t("Future date")}
+              </>
+            ) : blockers.length ? (
+              <>
+                <TriangleAlert className="me-1 size-3" aria-hidden />
+                {t("{n} to look at", { n: needs.length })}
+              </>
+            ) : isEarlyState ? (
+              <>
+                <TriangleAlert className="me-1 size-3" aria-hidden />
+                {t("Opens {time}", { time: eligibleTimeOnly || eligibleLabel })}
+              </>
+            ) : windowState === "catching_up" && cw ? (
+              t("Catching up")
             ) : needs.length ? (
               <>
                 <TriangleAlert className="me-1 size-3" aria-hidden />
@@ -1162,15 +1365,104 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
               </>
             )}
           </Badge>
+          {showEarlyOverrideCta && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 md:min-h-9"
+              disabled={mutationPending || !canOpenEarlyOverride}
+              onClick={() => {
+                setOverrideErr(null)
+                setOverrideOpen(true)
+              }}
+            >
+              {t("Early Close (Admin Override)…")}
+            </Button>
+          )}
           {!state.ran && (
-            <Button className="min-h-11 md:min-h-9" disabled={mutationPending || !canClose} onClick={runAudit}
-              aria-describedby={ownerBlocker ? "audit-blocker-owner" : !closeAllowedByRole ? "audit-close-role" : undefined}>
+            <Button
+              className="min-h-11 md:min-h-9"
+              disabled={mutationPending || !canClose}
+              onClick={() => setConfirmOpen(true)}
+              aria-describedby={closeDescribedBy}
+            >
               {closing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <MoonStar className="size-4" aria-hidden />}
               {closing ? t("Posting…") : ownerBlocker?.category && !awaitingGlApproval ? t("Close blocked — GL tie-out") : t("Close {d}", { d: fmtDay(state.business_date) })}
             </Button>
           )}
         </div>
       </div>
+
+      {!state.ran && cw?.recently_closed && state.last_closed_audit && (
+        <div className="print:hidden">
+          <RecentlyClosedStrip
+            audit={state.last_closed_audit}
+            currentBusinessDate={state.business_date}
+            currency={wizardCurrency}
+            currencySymbol={wizardSymbol}
+            onInspectPack={(auditId) => navigate(`/end-of-day/pack/${encodeURIComponent(auditId)}`)}
+          />
+        </div>
+      )}
+
+      {showGateStrip && (
+        <div
+          id="audit-close-window-gate"
+          role={windowState === "future_blocked" || isEarlyState ? "alert" : "status"}
+          className={cn(
+            "flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm print:hidden",
+            windowState === "future_blocked"
+              ? "border-danger-line bg-danger-subtle text-danger-ink"
+              : isEarlyState
+                ? "border-warning-line bg-warning-subtle text-warning-ink"
+                : "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100",
+          )}
+        >
+          {windowState === "catching_up" ? (
+            <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+          ) : (
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+          )}
+          <div className="min-w-0 flex-1 space-y-1">
+            {windowState === "catching_up" && (
+              <p>
+                {t("Business date {bd} is behind today ({prop_date}). Close when checks are clear.", {
+                  bd: fmtDay(state.business_date),
+                  prop_date: fmtDay(propDate),
+                })}
+              </p>
+            )}
+            {windowState === "future_blocked" && (
+              <p>
+                {t("Business date {bd} is ahead of property date {prop_date}. It cannot be closed until that day begins.", {
+                  bd: fmtDay(state.business_date),
+                  prop_date: fmtDay(propDate),
+                })}
+              </p>
+            )}
+            {isEarlyState && (
+              <>
+                <p>
+                  {cooldownActive
+                    ? t("Too early to close {bd} — normal close window opens at {eligible} (post-close cooldown active until {cooldown}).", {
+                        bd: fmtDay(state.business_date),
+                        eligible: eligibleLabel,
+                        cooldown: cooldownLabel,
+                      })
+                    : t("Too early to close {bd} — normal close window opens at {eligible}.", {
+                        bd: fmtDay(state.business_date),
+                        eligible: eligibleLabel,
+                      })}
+                </p>
+                {autoNextLabel && <p>{t("Next automatic night audit: {at}.", { at: autoNextLabel })}</p>}
+                {showEarlyOverrideCta && (
+                  <p>{t("Authorized Finance or Hotel Admin override is available for emergencies.")}</p>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {!state.ran && !closeAllowedByRole && (
         <div id="audit-close-role" className="print:hidden">
@@ -1206,15 +1498,36 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
             variant="outline"
             className="min-h-11 md:min-h-9"
             disabled={mutationPending}
-            onClick={() =>
-              act("recover", async () => {
-                await recoverStuckBusinessDate(property)
-                setParams({})
-              })
-            }
+            onClick={() => void recoverStuck()}
           >
             {busy === "recover" ? t("Saving…") : t("Advance date")}
           </Button>}
+        </div>
+      )}
+      {lockBusy && (
+        <div
+          role="alert"
+          data-testid="eod-lock-busy-notice"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-line bg-warning-subtle px-3.5 py-2.5 text-sm text-warning-ink print:hidden"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <p className="min-w-0 flex-1">
+              {t("Another night audit operation is already in progress for this property. Wait a moment and reload End of Day.")}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="shrink-0 bg-surface text-ink"
+            disabled={mutationPending}
+            onClick={() => {
+              setLockBusy(false)
+              void load()
+            }}
+          >
+            {t("Reload")}
+          </Button>
         </div>
       )}
       {err && <p className="rounded-lg border border-danger-line bg-danger-subtle px-3 py-2 text-sm text-danger-ink print:hidden">{translate(err)}</p>}
@@ -1248,19 +1561,24 @@ function WizardSession({ property, audit, loc, runOut, onRun }: {
                 {t("{a} of {b} checks clear", { a: clearN, b: counted_.length })}
               </span>
               <span className="text-muted-ink">
-                {ahead
-                  ? t("The business date is ahead of the server date. The audit for it can run once that day has started.")
-                  : blockers.some(unverifiedOutlet)
-                    ? t("Restore outlet verification before closing the day.")
-                    : blockers.length
-                      ? (state.can_acknowledge === false
-                        ? t("Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.", { n: blockers.length })
-                        : t("Fix or override {n} blocking check(s) to close the day.", { n: blockers.length }))
-                      : !closeAllowedByRole
-                        ? t("Closing the day needs a Night Auditor on this hotel.")
-                        : needs.length
-                          ? t("Warnings do not stop the close. Look them over first.")
-                          : t("Everything is clear. Closing posts room and tax for every in-house guest and rolls the date. It cannot be undone.")}
+                {windowState === "future_blocked"
+                  ? t("Business date {bd} is ahead of property date {prop_date}. It cannot be closed until that day begins.", {
+                      bd: fmtDay(state.business_date),
+                      prop_date: fmtDay(propDate),
+                    })
+                  : isEarlyState
+                    ? t("Normal close window opens at {eligible}.", { eligible: eligibleLabel })
+                    : blockers.some(unverifiedOutlet)
+                      ? t("Restore outlet verification before closing the day.")
+                      : blockers.length
+                        ? (state.can_acknowledge === false
+                          ? t("Resolve {n} blocking check(s), or ask a Night Auditor, Finance or Hotel Admin to override.", { n: blockers.length })
+                          : t("Fix or override {n} blocking check(s) to close the day.", { n: blockers.length }))
+                        : !closeAllowedByRole
+                          ? t("Closing the day needs a Night Auditor on this hotel.")
+                          : needs.length
+                            ? t("Warnings do not stop the close. Look them over first.")
+                            : t("Everything is clear. Closing posts room and tax for every in-house guest and rolls the date. It cannot be undone.")}
               </span>
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-subtle" aria-hidden>

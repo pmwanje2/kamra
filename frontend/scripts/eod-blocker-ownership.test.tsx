@@ -50,6 +50,11 @@ function button(label: RegExp) {
   return match
 }
 
+async function clickCloseAndConfirm(closeBtn: HTMLButtonElement) {
+  await act(async () => closeBtn.click())
+  await act(async () => button(/^Confirm & Close /).click())
+}
+
 afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
@@ -81,7 +86,7 @@ it.each([
   })
   await act(async () => button(/Override with reason/).click())
   expect(acknowledge).toHaveBeenCalledWith("", "gl_control_tieout", note, "displayed", "2026-11-24")
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(run).toHaveBeenCalledOnce()
 })
 
@@ -93,7 +98,7 @@ it.each([
   expect(close).not.toBeDisabled()
   expect(close.getAttribute("aria-describedby")).toBeNull()
   expect(document.getElementById("audit-blocker-owner")).toBeNull()
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(run).toHaveBeenCalledOnce()
 })
 
@@ -129,8 +134,8 @@ it("closes using the persisted approval without submitting a fresh approval", as
     reason!.dispatchEvent(new Event("input", { bubbles: true }))
   })
   await act(async () => button(/Override with reason/).click())
-  await act(async () => close.click())
-  expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", acknowledge: ["gl_control_tieout"], note })
+  await clickCloseAndConfirm(close)
+  expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", expected_business_date: "2026-11-24", acknowledge: ["gl_control_tieout"], note })
 })
 
 it.each([
@@ -162,9 +167,13 @@ it.each([
     expect(document.getElementById(close.getAttribute("aria-describedby") ?? "")?.textContent)
       .toContain(test.hasRole ? "only when property policy allows it" : "Finance or Hotel Admin must approve the GL tie-out override in Step 4 before End of Day can be closed.")
   }
-  await act(async () => close.click())
-  if (test.disabled) expect(run).not.toHaveBeenCalled()
-  else expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", acknowledge: ["gl_control_tieout", "open_tills"], note, expected_evidence: "displayed" })
+  if (test.disabled) {
+    await act(async () => close.click())
+    expect(run).not.toHaveBeenCalled()
+  } else {
+    await clickCloseAndConfirm(close)
+    expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", expected_business_date: "2026-11-24", acknowledge: ["gl_control_tieout", "open_tills"], note, expected_evidence: "displayed" })
+  }
 })
 
 it.each(["open_tills", "open_pos_bills"])("keeps an unverified %s under Needs you", async key => {
@@ -272,7 +281,7 @@ it("keeps the close refusal visible after reloading the session", async () => {
   const close = await renderWizard(0, false)
   const refusal = "[HSP-NA-GL-003] Review the current variance."
   run.mockRejectedValueOnce({ status: 417, body: JSON.stringify({ exception: "ValidationError: " + refusal }) })
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(session).toHaveBeenCalledTimes(2)
   expect(host.textContent).toContain(refusal)
   expect(host.textContent).toContain("Review the five control buckets below")
@@ -288,9 +297,9 @@ it("explains when property policy disables a category 2 override", async () => {
 it("closes without saving unchanged progress", async () => {
   const close = await renderWizard(0, false)
   progress.mockRejectedValue(new Error("progress unavailable"))
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(progress).not.toHaveBeenCalled()
-  expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24" })
+  expect(run).toHaveBeenCalledWith("", { business_date: "2026-11-24", expected_business_date: "2026-11-24" })
 })
 
 it("formats and exports the selected history property's posted amounts on a fresh session", async () => {
@@ -333,7 +342,7 @@ it("saves manager notes against the date reviewed before close", async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Late checkout")
     field.dispatchEvent(new Event("input", { bubbles: true }))
   })
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(progress).toHaveBeenCalledWith("", { notes: "Late checkout", business_date: "2026-11-24" })
 })
 
@@ -392,10 +401,10 @@ it("preserves the typed handover after a failed save and retries it on Close", a
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Late arrival expected")
     field.dispatchEvent(new Event("input", { bubbles: true }))
   })
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(run).not.toHaveBeenCalled()
   expect(field.value).toBe("Late arrival expected")
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(progress).toHaveBeenCalledTimes(2)
   expect(run).toHaveBeenCalledOnce()
 })
@@ -433,8 +442,8 @@ it.each([false, true])("blocks stale actions while switching hotels (GL blocker 
   expect(progress).not.toHaveBeenCalled()
   expect(acknowledge).not.toHaveBeenCalled()
   await act(async () => resolveB({ ...openSession, property: "B", business_date: "2026-12-07" }))
-  await act(async () => button(/^Close /).click())
-  expect(run).toHaveBeenCalledWith("B", { business_date: "2026-12-07" })
+  await clickCloseAndConfirm(button(/^Close /))
+  expect(run).toHaveBeenCalledWith("B", { business_date: "2026-12-07", expected_business_date: "2026-12-07" })
 })
 
 it.each([false, true])("requires session recovery permission for Advance date (%s)", async allowed => {
@@ -449,7 +458,7 @@ it("identifies a replay as already closed and reports the current open date", as
   await renderRoutedWizard()
   run.mockResolvedValue({ already_ran: true, audit: "Prior audit", next_business_date: "2026-12-09",
     room_charges_posted: 3, amount_posted: 420 })
-  await act(async () => button(/^Close /).click())
+  await clickCloseAndConfirm(button(/^Close /))
   expect(host.textContent).toMatch(/already closed/i)
   expect(host.textContent).toMatch(/09 Dec|Dec 09/)
   expect(host.textContent).not.toMatch(/Posted 3 room nights/)
@@ -477,7 +486,7 @@ it("locks manager notes while Close awaits the reviewed note save", async () => 
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Hand over room 21")
     field.dispatchEvent(new Event("input", { bubbles: true }))
   })
-  await act(async () => close.click())
+  await clickCloseAndConfirm(close)
   expect(field.readOnly || field.disabled).toBe(true)
   expect(run).not.toHaveBeenCalled()
   await act(async () => finish())
@@ -499,7 +508,7 @@ it("locks bulk checkout and till closure during Close", async () => {
   expect(actions.map(action => action.disabled)).toEqual([false, false])
   let finish!: (result: object) => void
   run.mockImplementation(() => new Promise(resolve => { finish = resolve }))
-  await act(async () => button(/^Close /).click())
+  await clickCloseAndConfirm(button(/^Close /))
   expect(run).toHaveBeenCalledOnce()
   expect(actions.map(action => action.disabled)).toEqual([true, true])
   await act(async () => finish({}))
@@ -510,7 +519,7 @@ it("shows Front Desk replay counts without monetary amounts", async () => {
   await renderRoutedWizard()
   run.mockResolvedValue({ already_ran: true, audit: "Prior audit", next_business_date: "2026-12-09",
     room_charges_posted: 3, fixed_charges_posted: 2, fixed_charges_amount: null })
-  await act(async () => button(/^Close /).click())
+  await clickCloseAndConfirm(button(/^Close /))
   const card = host.querySelector('section[aria-label="Night audit posting summary"]')
   expect(card?.textContent).toContain("Room nights posted3")
   expect(card?.textContent).toContain("Fixed charges posted2")

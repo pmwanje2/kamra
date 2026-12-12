@@ -301,6 +301,313 @@ export interface Session {
   closed_at?: string
 }
 
+export type CloseWindowState =
+  | "catching_up"
+  | "eligible"
+  | "early_blocked"
+  | "early_override_eligible"
+  | "future_blocked"
+  | "stuck_date"
+
+export interface EarlyCloseReasonOption {
+  code: string
+  label: string
+}
+
+export const DEFAULT_EARLY_CLOSE_REASONS: EarlyCloseReasonOption[] = [
+  { code: "SEASONAL_SHUTDOWN", label: "Seasonal / temporary property closure" },
+  { code: "EMERGENCY_EARLY_CLOSE", label: "Emergency / force majeure early close" },
+  { code: "PROPERTY_TRANSFER_CUTOVER", label: "Ownership transfer / system cutover" },
+  { code: "AUDIT_CORRECTION_APPROVED", label: "Finance-approved audit alignment" },
+  { code: "OTHER", label: "Other (explain in rationale)" },
+]
+
+export interface LastClosedAudit {
+  audit: string
+  business_date: string
+  status: string
+  run_trigger?: string | null
+  run_by?: string | null
+  run_by_name?: string | null
+  closed_at_utc?: string | null
+  closed_at_property_local?: string | null
+  elapsed_minutes: number
+  room_charges_posted: number
+  amount_posted?: number | null
+  currency?: string | null
+  no_shows_flagged: number
+  exceptions: number
+  has_pack: boolean
+  early_close_override: boolean
+}
+
+export interface CloseWindow {
+  state: CloseWindowState
+  expected_business_date: string
+  earliest_manual_close_time: string
+  earliest_manual_close_at_local: string
+  earliest_manual_close_at_utc: string
+  cooldown_minutes: number
+  cooldown_until_local: string | null
+  cooldown_until_utc: string | null
+  eligible_at_local: string
+  eligible_at_utc: string
+  seconds_until_eligible: number
+  policy_source: "company_floor" | "property_setting" | "default" | string
+  recently_closed: boolean
+  recently_closed_window_minutes: number
+  auto_audit_enabled: boolean
+  auto_audit_next_run_local: string | null
+  early_close_override_allowed: boolean
+  early_close_reason_codes: EarlyCloseReasonOption[]
+}
+
+export interface DayCloseRefusalExpected {
+  current_business_date?: string
+  closed_audit?: string
+  closed_trigger?: string
+  closed_at_local?: string
+  eligible_at_local?: string
+  cooldown_until_local?: string | null
+  auto_audit_next_run_local?: string | null
+  property_date?: string
+  retry_after_ms?: number
+  confirm_business_date?: string
+  min_length?: number
+  allowed_reason_codes?: string[]
+  format?: string
+  [key: string]: unknown
+}
+
+export interface DayCloseRefusal {
+  rule_id: string
+  reason_code: string
+  stage: string
+  recoverable: boolean
+  retryable: boolean
+  message: string
+  field?: string
+  expected?: DayCloseRefusalExpected
+  last_closed_audit?: LastClosedAudit | null
+  close_window?: CloseWindow | null
+}
+
+const DAY_CLOSE_RULE_DEFAULTS: Record<string, { reason_code: string; stage: string; recoverable: boolean; retryable: boolean }> = {
+  "HSP-NA-010": { reason_code: "HSP-NA-DATE-REQUIRED", stage: "mandatory", recoverable: true, retryable: false },
+  "HSP-NA-011": { reason_code: "HSP-NA-DATE-CONFLICT", stage: "optimistic_lock_conflict", recoverable: true, retryable: false },
+  "HSP-NA-012": { reason_code: "HSP-NA-EARLY-CLOSE-BLOCKED", stage: "controller_validate", recoverable: false, retryable: false },
+  "HSP-NA-013": { reason_code: "HSP-NA-EARLY-OVERRIDE-DENIED", stage: "permission_doctype", recoverable: false, retryable: false },
+  "HSP-NA-014": { reason_code: "HSP-NA-EARLY-REASON-REQUIRED", stage: "mandatory", recoverable: true, retryable: false },
+  "HSP-NA-015": { reason_code: "HSP-NA-FUTURE-DATE-BLOCKED", stage: "controller_validate", recoverable: false, retryable: false },
+  "HSP-NA-016": { reason_code: "HSP-NA-LOCK-BUSY", stage: "optimistic_lock_conflict", recoverable: true, retryable: true },
+  "HSP-NA-017": { reason_code: "HSP-NA-POLICY-BOUNDS", stage: "controller_validate", recoverable: true, retryable: false },
+  "HSP-NA-018": { reason_code: "HSP-NA-CONFIRM-DATE-MISMATCH", stage: "controller_validate", recoverable: true, retryable: false },
+}
+
+function asDayCloseRefusal(raw: unknown): DayCloseRefusal | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  const rule_id = typeof r.rule_id === "string" ? r.rule_id.trim() : ""
+  const reason_code = typeof r.reason_code === "string" ? r.reason_code.trim() : ""
+  if (!rule_id && !reason_code) return null
+  const defaults = DAY_CLOSE_RULE_DEFAULTS[rule_id]
+  return {
+    rule_id: rule_id || reason_code,
+    reason_code: reason_code || defaults?.reason_code || rule_id,
+    stage: typeof r.stage === "string" ? r.stage : defaults?.stage ?? "controller_validate",
+    recoverable: typeof r.recoverable === "boolean" ? r.recoverable : defaults?.recoverable ?? true,
+    retryable: typeof r.retryable === "boolean" ? r.retryable : defaults?.retryable ?? false,
+    message: typeof r.message === "string" ? r.message : "",
+    ...(typeof r.field === "string" ? { field: r.field } : {}),
+    ...(r.expected && typeof r.expected === "object" && !Array.isArray(r.expected)
+      ? { expected: r.expected as DayCloseRefusalExpected }
+      : {}),
+    ...(r.last_closed_audit && typeof r.last_closed_audit === "object" && !Array.isArray(r.last_closed_audit)
+      ? { last_closed_audit: r.last_closed_audit as LastClosedAudit }
+      : r.last_closed_audit === null
+        ? { last_closed_audit: null }
+        : {}),
+    ...(r.close_window && typeof r.close_window === "object" && !Array.isArray(r.close_window)
+      ? { close_window: r.close_window as CloseWindow }
+      : r.close_window === null
+        ? { close_window: null }
+        : {}),
+  }
+}
+
+/** Extract structured day_close_refusal metadata attached by kamra/day_close_guard.py
+ *  from an API error (preferred: response.day_close_refusal; fallback: coded message). */
+export function parseDayCloseRefusal(err: unknown): DayCloseRefusal | null {
+  if (!err || typeof err !== "object") return null
+  const candidate = err as { day_close_refusal?: unknown; body?: unknown; message?: unknown }
+  const direct = asDayCloseRefusal(candidate.day_close_refusal)
+  if (direct) return direct
+
+  let parsedBody: Record<string, unknown> | null = null
+  if (typeof candidate.body === "string" && candidate.body.trim()) {
+    try {
+      const json = JSON.parse(candidate.body) as Record<string, unknown>
+      if (json && typeof json === "object") {
+        parsedBody = json
+        const fromBody = asDayCloseRefusal(json.day_close_refusal)
+        if (fromBody) return fromBody
+        if (json.message && typeof json.message === "object") {
+          const nested = asDayCloseRefusal((json.message as Record<string, unknown>).day_close_refusal)
+          if (nested) return nested
+        }
+      }
+    } catch {
+      /* non-JSON body */
+    }
+  }
+
+  // Fallback for proxies/mocks that strip top-level day_close_refusal but preserve the coded message.
+  const texts: string[] = []
+  if (typeof candidate.message === "string") texts.push(candidate.message)
+  if (parsedBody && typeof parsedBody.exception === "string") texts.push(parsedBody.exception)
+  if (parsedBody && typeof parsedBody._server_messages === "string") {
+    try {
+      const entries = JSON.parse(parsedBody._server_messages) as unknown[]
+      if (Array.isArray(entries)) {
+        for (const entry of entries) {
+          if (typeof entry === "string") {
+            try {
+              const parsed = JSON.parse(entry) as { message?: unknown } | string
+              if (typeof parsed === "string") {
+                texts.push(parsed)
+              } else if (typeof parsed?.message === "string") {
+                texts.push(parsed.message)
+              } else {
+                texts.push(entry)
+              }
+            } catch {
+              texts.push(entry)
+            }
+          } else if (entry && typeof entry === "object" && typeof (entry as { message?: unknown }).message === "string") {
+            texts.push((entry as { message: string }).message)
+          }
+        }
+      }
+    } catch {
+      /* ignore malformed _server_messages envelope */
+    }
+  }
+  const matchRefusalText = (raw: string, sanitizedMessage?: string): DayCloseRefusal | null => {
+    const match = /\b(HSP-NA-01[0-8])\b/.exec(raw)
+    if (match) {
+      const ruleId = match[1]
+      const meta = DAY_CLOSE_RULE_DEFAULTS[ruleId]
+      return {
+        rule_id: ruleId,
+        reason_code: meta.reason_code,
+        stage: meta.stage,
+        recoverable: meta.recoverable,
+        retryable: meta.retryable,
+        message: sanitizedMessage ?? raw,
+      }
+    }
+    const reasonMatch = Object.entries(DAY_CLOSE_RULE_DEFAULTS).find(([, meta]) => raw.includes(meta.reason_code))
+    if (reasonMatch) {
+      const [ruleId, meta] = reasonMatch
+      return {
+        rule_id: ruleId,
+        reason_code: meta.reason_code,
+        stage: meta.stage,
+        recoverable: meta.recoverable,
+        retryable: meta.retryable,
+        message: sanitizedMessage ?? raw,
+      }
+    }
+    return null
+  }
+  for (const text of texts) {
+    const matched = matchRefusalText(text)
+    if (matched) return matched
+  }
+  if (parsedBody && parsedBody.exc !== undefined) {
+    const excList: string[] = []
+    if (typeof parsedBody.exc === "string") {
+      try {
+        const parsedExc = JSON.parse(parsedBody.exc) as unknown
+        if (Array.isArray(parsedExc)) {
+          for (const item of parsedExc) if (typeof item === "string") excList.push(item)
+        } else if (typeof parsedExc === "string") {
+          excList.push(parsedExc)
+        }
+      } catch {
+        excList.push(parsedBody.exc)
+      }
+    } else if (Array.isArray(parsedBody.exc)) {
+      for (const item of parsedBody.exc) if (typeof item === "string") excList.push(item)
+    }
+    for (const trace of excList) {
+      const lines = trace.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      const tail = lines[lines.length - 1] ?? ""
+      const codeMatch = /\b(HSP-NA-01[0-8])\b/.exec(trace)
+      const concise =
+        codeMatch && tail.includes(codeMatch[1])
+          ? tail.slice(tail.indexOf(codeMatch[1]))
+          : codeMatch
+            ? `${codeMatch[1]}: ${DAY_CLOSE_RULE_DEFAULTS[codeMatch[1]].reason_code}`
+            : ""
+      const matched = matchRefusalText(trace, concise || undefined)
+      if (matched) {
+        if (!concise) matched.message = `${matched.rule_id}: ${matched.reason_code}`
+        return matched
+      }
+    }
+  }
+  return null
+}
+
+export function isDateConflictRefusal(refusal: DayCloseRefusal | null): boolean {
+  return Boolean(refusal && (refusal.rule_id === "HSP-NA-011" || refusal.reason_code === "HSP-NA-DATE-CONFLICT"))
+}
+
+export function isLockBusyRefusal(refusal: DayCloseRefusal | null): boolean {
+  return Boolean(refusal && (refusal.rule_id === "HSP-NA-016" || refusal.reason_code === "HSP-NA-LOCK-BUSY"))
+}
+
+/** Resolve the close-window state from server-authoritative close_window, falling back
+ *  only for legacy payloads that predate K-DAYCLOSE-1. */
+export function effectiveCloseWindowState(source: {
+  business_date: string
+  server_date?: string
+  property_date?: string
+  stuck_date?: unknown
+  close_window?: CloseWindow | null
+}): CloseWindowState {
+  if (source.close_window?.state) return source.close_window.state
+  if (source.stuck_date) return "stuck_date"
+  const refDate = source.property_date || source.server_date
+  if (refDate && source.business_date > refDate) return "future_blocked"
+  if (refDate && source.business_date < refDate) return "catching_up"
+  return "eligible"
+}
+
+/** Civil YYYY-MM-DD date arithmetic in pure UTC so DST/browser timezone never shifts days. */
+export function addCivilDays(isoDate: string, days: number): string {
+  const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(isoDate || ""))
+  if (!m) return isoDate
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days))
+  const y = dt.getUTCFullYear()
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, "0")
+  const d = String(dt.getUTCDate()).padStart(2, "0")
+  return `${y}-${mo}-${d}`
+}
+
+/** Extract HH:MM from a property-local ISO or space-separated timestamp without browser TZ shift. */
+export function extractLocalTime(iso?: string | null): string {
+  const m = /[T ](\d\d:\d\d)/.exec(String(iso ?? ""))
+  return m ? m[1] : ""
+}
+
+/** Extract YYYY-MM-DD from a property-local ISO or space-separated timestamp. */
+export function extractLocalDate(iso?: string | null): string {
+  const m = /^(\d{4}-\d\d-\d\d)/.exec(String(iso ?? ""))
+  return m ? m[1] : ""
+}
+
 export interface EodState {
   can_recover: boolean
   can_acknowledge?: boolean
@@ -310,6 +617,8 @@ export interface EodState {
   prechecks_rebuilt_at?: string
   property: string
   property_name: string
+  property_timezone?: string
+  property_date?: string
   currency?: string
   currency_symbol?: string
   business_date: string
@@ -318,6 +627,7 @@ export interface EodState {
   server_date: string
   server_time: string
   property_now: string
+  property_now_utc?: string
   require_cashier_pin: number
   blind_count: number
   high_balance_threshold: number
@@ -335,6 +645,8 @@ export interface EodState {
   sessions: Session[]
   cashier_warning?: {message: string} | null
   has_pack?: boolean
+  last_closed_audit?: LastClosedAudit | null
+  close_window?: CloseWindow | null
   /** Completed audit for the open BD but the date roll did not stick. */
   stuck_date?: {
     audit: string
@@ -350,8 +662,13 @@ export interface OverviewRow {
   front_desk_may_close_day?: number
   property: string
   property_name: string
+  property_timezone?: string
+  property_date?: string
+  currency?: string
+  currency_symbol?: string
   business_date: string
   property_now: string
+  property_now_utc?: string
   arrivals_pending: number
   departures_pending: number
   open_cashiers: number
@@ -372,6 +689,8 @@ export interface OverviewRow {
     business_date: string
     run_trigger?: string
   } | null
+  last_closed_audit?: LastClosedAudit | null
+  close_window?: CloseWindow | null
   last_run: {
     audit: string
     business_date: string
@@ -429,8 +748,21 @@ function businessDateChanged<T>(result: T): T {
   return result
 }
 
-export const runNightAudit = (property: string, close: { business_date: string; acknowledge?: string[]; note?: string; expected_evidence?: string }) =>
-  call<{
+export interface RunNightAuditParams {
+  business_date: string
+  expected_business_date?: string
+  acknowledge?: string[]
+  note?: string
+  expected_evidence?: string
+  early_close_override?: 0 | 1 | boolean
+  early_close_reason_code?: string
+  early_close_rationale?: string
+  confirm_business_date?: string
+}
+
+export const runNightAudit = (property: string, close: RunNightAuditParams) => {
+  const { early_close_override, expected_business_date, ...rest } = close
+  return call<{
     audit?: string
     already_ran?: boolean
     status?: string
@@ -444,7 +776,17 @@ export const runNightAudit = (property: string, close: { business_date: string; 
     amount_posted?: number
     no_shows_flagged?: number
     next_business_date?: string
-  }>("kamra.api.run_night_audit", { property, ...close }).then(businessDateChanged)
+    closed_at_utc?: string
+    closed_at_property_local?: string
+    early_close_override?: boolean
+    early_close_reason_code?: string
+  }>("kamra.api.run_night_audit", {
+    property,
+    ...rest,
+    expected_business_date: expected_business_date ?? close.business_date,
+    ...(early_close_override ? { early_close_override: 1 } : {}),
+  }).then(businessDateChanged)
+}
 
 export const auditHistory = (property: string, limit = 60, from_date?: string, to_date?: string) =>
   call<RunRow[]>("kamra.night_audit.night_audit_history", {
@@ -457,8 +799,11 @@ export const auditPack = (audit: string) =>
 export const rebuildAuditPack = (audit: string, rebuild_reason?: string) =>
   call<PackResponse>("kamra.night_audit.rebuild_audit_pack", { audit, rebuild_reason })
 
-export const recoverStuckBusinessDate = (property: string) =>
+export const recoverStuckBusinessDate = (property: string, expectedBusinessDate?: string) =>
   call<{ ok: boolean; audit: string; business_date: string; next_business_date: string }>(
     "kamra.night_audit.recover_stuck_business_date",
-    { property },
+    {
+      property,
+      ...(expectedBusinessDate ? { expected_business_date: expectedBusinessDate } : {}),
+    },
   ).then(businessDateChanged)
