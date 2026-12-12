@@ -531,13 +531,18 @@ def effective_policy(property: str) -> dict:
 
 	notice = None
 	if floor is not None:
-		parts = []
-		if floor_earliest is not None:
-			parts.append(f"{floor_earliest.hour:02d}:{floor_earliest.minute:02d}")
-		if floor_cool is not None:
-			parts.append(f"{floor_cool} min cooldown")
-		if parts:
-			notice = _("Company finance policy enforces at least {0}.").format(" and ".join(parts))
+		if floor_earliest is not None and floor_cool is not None:
+			notice = _(
+				"Company finance policy enforces an earliest close time of {0} and a post-close cooldown of {1} minutes."
+			).format(f"{floor_earliest.hour:02d}:{floor_earliest.minute:02d}", floor_cool)
+		elif floor_earliest is not None:
+			notice = _(
+				"Company finance policy enforces an earliest close time of {0}."
+			).format(f"{floor_earliest.hour:02d}:{floor_earliest.minute:02d}")
+		elif floor_cool is not None:
+			notice = _(
+				"Company finance policy enforces a post-close cooldown of {0} minutes."
+			).format(floor_cool)
 
 	return {
 		"earliest_time_obj": eff_earliest,
@@ -948,8 +953,8 @@ def enforce_day_close_guard(
 			_normalize_date_arg("", field="expected_business_date")
 
 	legacy_norm: str | None = None
-	if business_date is not None and str(business_date).strip():
-		legacy_norm = str(getdate(business_date))
+	if business_date is not None:
+		legacy_norm = _normalize_date_arg(business_date, field="business_date")
 
 	# 2. Row-level FOR UPDATE NOWAIT serialization on tabProperty
 	prop_row = lock_property_row(property)
