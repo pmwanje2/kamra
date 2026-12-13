@@ -276,7 +276,90 @@ it("CheckoutRefund routes kind=deposit_refund to request_security_deposit_refund
   expect(call).not.toHaveBeenCalledWith("kamra.api.request_folio_refund", expect.anything())
 })
 
-it("CheckOutDialog renders governed deposit_refund block and hides legacy local deposit form", async () => {
+it("SecurityDepositPanel supports multi-receipt (40 + 60 = 100) native deposit refund without pinning a single oldest row", async () => {
+  vi.mocked(call)
+    .mockResolvedValueOnce({
+      payment_entry: "ACC-PAY-DEP-NEW",
+      payment_entries: ["ACC-PAY-DEP-NEW", "ACC-PAY-DEP-OLD"],
+      drafts: [
+        { payment_entry: "ACC-PAY-DEP-NEW", workflow_state: "Draft", lane: "treasury", needs_approval: true },
+        { payment_entry: "ACC-PAY-DEP-OLD", workflow_state: "Draft", lane: "treasury", needs_approval: true },
+      ],
+      workflow_state: "Draft",
+      lane: "treasury",
+      needs_approval: true,
+      amount: 100,
+    })
+    .mockResolvedValueOnce({ payment_entry: "ACC-PAY-DEP-NEW", workflow_state: "Pending Approval" })
+    .mockResolvedValueOnce({ payment_entry: "ACC-PAY-DEP-OLD", workflow_state: "Pending Approval" })
+
+  const multiDeposit = {
+    ...BASE_DEPOSIT,
+    refund_lane: "native",
+    history: [
+      { kind: "Collected", date: "2026-12-10", amount: 40, mode: "Cash" },
+      { kind: "Collected", date: "2026-12-11", amount: 60, mode: "Card" },
+    ],
+    refund_options: {
+      ...NATIVE_REFUND_OPTIONS,
+      due: 100,
+      available: 100,
+      // Newest-first (as returned by options()), and also works without pinning oldest row
+      tenders: [
+        { row: "SD-NEW", mode: "Card", default_refund_mode: "Card", refundable: 60 },
+        { row: "SD-OLD", mode: "Cash", default_refund_mode: "Cash", refundable: 40 },
+      ],
+    },
+    refund_policy: { limit: 75, approver_role: "Accounts Manager", within_limit: false },
+  } as SecurityDepositState
+
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <SecurityDepositPanel reservation="RES-1" property="Hotel-1" deposit={multiDeposit} canStart onChanged={vi.fn()} />
+      </MemoryRouter>,
+    ),
+  )
+
+  const openBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Request deposit refund"))!
+  await act(async () => openBtn.click())
+
+  // Full 100 spans Card (60) + Cash (40) -> defaulting to newest receipt mode Card requires cross-tender reason for the Cash chunk
+  const amountInput = host.querySelector<HTMLInputElement>('input[type="number"]')!
+  expect(amountInput.value).toBe("100")
+  const reasonSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Cross-tender reason"]')
+  expect(reasonSelect).not.toBeNull()
+  await act(async () => {
+    reasonSelect!.value = "CLOSED"
+    reasonSelect!.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+
+  const treasuryRadio = [...host.querySelectorAll('button[role="radio"]')].find((b) =>
+    b.textContent?.includes("Treasury / Approvals"),
+  )!
+  await act(async () => treasuryRadio.click())
+
+  const sendBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Send to Approvals / Chat"))!
+  expect(sendBtn.disabled).toBe(false)
+  await act(async () => sendBtn.click())
+
+  const reqCall = vi.mocked(call).mock.calls.find(([m]) => m === "kamra.api.request_security_deposit_refund")
+  expect(reqCall).toBeDefined()
+  const reqArgs = reqCall![1] as Record<string, unknown>
+  expect(reqArgs.amount).toBe(100)
+  expect(reqArgs.destination_mode).toBe("Card")
+  expect(reqArgs.reason_code).toBe("CLOSED")
+  expect(reqArgs.source_row).toBeUndefined()
+
+  // Both created treasury drafts must be submitted for release
+  expect(call).toHaveBeenCalledWith("kamra.api.send_refund_for_release", { payment_entry: "ACC-PAY-DEP-NEW" })
+  expect(call).toHaveBeenCalledWith("kamra.api.send_refund_for_release", { payment_entry: "ACC-PAY-DEP-OLD" })
+  const statusText = host.querySelector('[role="status"]')?.textContent ?? ""
+  expect(statusText).toContain("ACC-PAY-DEP-NEW")
+  expect(statusText).toContain("ACC-PAY-DEP-OLD")
+})
+
+it("CheckOutDialog renders governed deposit_refund block, handles deposit_refund blocker like refund, and hides legacy local deposit form", async () => {
   const ctx = {
     reservation: { name: "RES-1", status: "Checked In" },
     currency: "USD",
@@ -289,7 +372,7 @@ it("CheckOutDialog renders governed deposit_refund block and hides legacy local 
     groups: {},
     totals: { owed: 0, refund_due: 100 },
     billing: { rules: [] },
-    sop: { steps: [] },
+    sop: { steps: [], next_tip: "Request the deposit refund ($100.00) before departure." },
     collect: [],
     refunds: [{ kind: "deposit", folio: "FOL-1", amount: 100, mode: "Card", source: "security_deposit", native: true }],
     pending_bills: [],
@@ -316,8 +399,15 @@ it("CheckOutDialog renders governed deposit_refund block and hides legacy local 
 
   expect(host.textContent).toContain("Security deposit refund due:")
   expect(host.textContent).toContain("Request the deposit refund ($100.00) before departure.")
+  // Consistent with "refund" / "owed", deposit_refund must NOT render as a red <Problems /> alert box on settle
+  expect(host.querySelector('ul[role="alert"]')).toBeNull()
   // Legacy local deposit form button ("Refund $100.00") must NOT render when governed deposit block is active
   expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Refund $100.00")).toBe(false)
+
+  // Confirm step must also exclude deposit_refund from <Problems /> (consistent with refund/owed)
+  const confirmTab = [...host.querySelectorAll("button")].find((b) => /Check out/.test(b.textContent ?? ""))!
+  await act(async () => confirmTab.click())
+  expect(host.querySelector('ul[role="alert"]')).toBeNull()
 })
 
 it("PendingRefundStatus renders distinct security deposit badge and message for kind=deposit_refund", async () => {

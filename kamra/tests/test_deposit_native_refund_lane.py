@@ -17,6 +17,7 @@ refund_lane, and legacy/K-DEP-1 fallback preservation.
 from __future__ import annotations
 
 import ast
+import csv
 import datetime
 import importlib.util
 import re
@@ -63,6 +64,10 @@ class _PermissionError(Exception):
 
 
 class _QueryDeadlockError(Exception):
+	pass
+
+
+class _DoesNotExistError(Exception):
 	pass
 
 
@@ -126,6 +131,7 @@ class _FakeDepositNativeSite:
 		user: str = "desk@hotel.test",
 		roles: list[str] | None = None,
 		interactive_session: bool = True,
+		has_payment_entry_doctype: bool = True,
 	):
 		self.script_body = script_body
 		self.workflow_active = workflow_active
@@ -143,6 +149,7 @@ class _FakeDepositNativeSite:
 			"manager@hotel.test": [approver_role],
 		}
 		self.interactive_session = interactive_session
+		self.has_payment_entry_doctype = has_payment_entry_doctype
 
 		self.properties: dict[str, dict] = {}
 		self.reservations: dict[str, dict] = {}
@@ -155,12 +162,12 @@ class _FakeDepositNativeSite:
 		]
 		self.enabled_modes: list[str] = ["Cash", "Card", "Bank Transfer"]
 		self.workflow_transitions: list[dict] = [
-			{"state": "Draft", "action": "Refund Within Limit", "allowed": "Front Desk", "next_state": "Submitted"},
-			{"state": "Draft", "action": "Approve Refund", "allowed": approver_role, "next_state": "Refund Approved"},
-			{"state": "Draft", "action": "Submit for Approval", "allowed": "Front Desk", "next_state": "Pending Approval"},
-			{"state": "Pending Approval", "action": "Release", "allowed": approver_role, "next_state": "Submitted"},
-			{"state": "Pending Approval", "action": "Reject", "allowed": approver_role, "next_state": "Rejected"},
-			{"state": "Refund Approved", "action": "Pay Out Refund", "allowed": "Front Desk", "next_state": "Submitted"},
+			{"parent": "Payment Entry Refund Workflow", "parenttype": "Workflow", "state": "Draft", "action": "Refund Within Limit", "allowed": "Front Desk", "next_state": "Submitted"},
+			{"parent": "Payment Entry Refund Workflow", "parenttype": "Workflow", "state": "Draft", "action": "Approve Refund", "allowed": approver_role, "next_state": "Refund Approved"},
+			{"parent": "Payment Entry Refund Workflow", "parenttype": "Workflow", "state": "Draft", "action": "Submit for Approval", "allowed": "Front Desk", "next_state": "Pending Approval"},
+			{"parent": "Payment Entry Refund Workflow", "parenttype": "Workflow", "state": "Pending Approval", "action": "Release", "allowed": approver_role, "next_state": "Submitted"},
+			{"parent": "Payment Entry Refund Workflow", "parenttype": "Workflow", "state": "Pending Approval", "action": "Reject", "allowed": approver_role, "next_state": "Rejected"},
+			{"parent": "Payment Entry Refund Workflow", "parenttype": "Workflow", "state": "Refund Approved", "action": "Pay Out Refund", "allowed": "Front Desk", "next_state": "Submitted"},
 		]
 
 		self.lock_events: list[tuple] = []
@@ -535,7 +542,12 @@ class _FakeDepositNativeSite:
 
 	def exists(self, dt: str, name=None) -> bool:
 		if dt == "DocType":
-			return name in {"Security Deposit", "Payment Entry", "Approval Limit"}
+			allowed = {"Security Deposit", "Approval Limit"}
+			if self.has_payment_entry_doctype:
+				allowed.add("Payment Entry")
+			return name in allowed
+		if dt == "Folio":
+			return name in self.folios
 		if dt == "Approval Limit":
 			return name in {p.get("custom_company") for p in self.properties.values()}
 		if dt == "Security Deposit":
@@ -757,6 +769,8 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 		till_session: str | None = "TILL-1",
 		checkout_with_pending_refund: int = 0,
 		roles: list[str] | None = None,
+		interactive_session: bool = True,
+		has_payment_entry_doctype: bool = True,
 	):
 		stack = ExitStack()
 		self.addCleanup(stack.close)
@@ -772,6 +786,8 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 			till_session=till_session,
 			checkout_with_pending_refund=checkout_with_pending_refund,
 			roles=roles,
+			interactive_session=interactive_session,
+			has_payment_entry_doctype=has_payment_entry_doctype,
 		)
 		site.add_property("Hotel-1", currency="USD", company="Hotel Co")
 		site.add_reservation("RES-1", property="Hotel-1", status="Checked In")
@@ -795,6 +811,8 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 
 		def _get_meta(dt: str):
 			if dt == "Payment Entry":
+				if not site.has_payment_entry_doctype:
+					raise _DoesNotExistError("DocType Payment Entry not found")
 				return SimpleNamespace(has_field=lambda field: field in site.pe_fields)
 			return SimpleNamespace(has_field=lambda field: False)
 
@@ -822,6 +840,7 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 			ValidationError=_ValidationError,
 			PermissionError=_PermissionError,
 			QueryDeadlockError=_QueryDeadlockError,
+			DoesNotExistError=_DoesNotExistError,
 			throw=_throw,
 			clear_last_message=lambda: None,
 			session=SimpleNamespace(user=site.user, sid="interactive-sid"),
@@ -831,7 +850,7 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 			_dict=lambda *a, **kw: _Doc(*a, **kw, _store=None),
 			get_request_header=lambda key: None,
 			get_roles=_get_roles,
-			generate_hash=lambda length=8: "a" * length,
+			generate_hash=lambda length=8: (site._next("rnd").replace("-", "") + "0" * length)[:length],
 			db=SimpleNamespace(
 				exists=site.exists,
 				get_value=site.get_value,
@@ -1327,7 +1346,7 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 	# --- D6: KMR-DEP-002 when native_ready_deposit() is False ---
 
 	def test_d6_not_native_ready_deposit_raises_kmr_dep_002(self):
-		"""D6: native_ready_deposit() False -> structured ADR-0058 KMR-DEP-002 naming legacy path."""
+		"""D6 / P3-1: native_ready_deposit() False -> structured ADR-0058 KMR-DEP-002 with clear staff-facing wording."""
 		env = self._build_env(script_body="if action == 'guest_refund': ...")
 		env.site.add_folio(
 			"FOL-1",
@@ -1339,8 +1358,9 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 			env.refunds.request_deposit_refund("RES-1", 60.0, destination_mode="Cash", idempotency_key="not-ready-key")
 
 		msg = str(ctx.exception)
-		self.assertIn("legacy", msg.lower())
 		self.assertIn("Nothing was paid out.", msg)
+		for jargon in ("native", "non-bridged", "legacy"):
+			self.assertNotIn(jargon, msg.lower(), f"KMR-DEP-002 must not expose internal jargon {jargon!r}")
 		self.assertIsNone(FORBIDDEN_VENDOR.search(msg))
 		self.assertEqual(env.site.bridge_calls, [])
 
@@ -1557,10 +1577,10 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 		self.assertFalse(any(a["id"] == "refund_local" for a in ctx["refund_actions"]))
 
 	def test_od6_unapproved_desk_draft_still_blocks_checkout(self):
-		"""OD-6: unapproved desk draft (within or over limit) must NOT clear checkout."""
+		"""OD-6: unapproved desk draft (within or over limit) must NOT clear checkout even when deferral is enabled."""
 		for amount, limit in ((60.0, 75.0), (100.0, 75.0)):
 			with self.subTest(amount=amount, limit=limit):
-				env = self._build_env(approval_limit=limit)
+				env = self._build_env(approval_limit=limit, checkout_with_pending_refund=1)
 				env.site.add_folio(
 					"FOL-1",
 					balance=0.0,
@@ -1603,16 +1623,15 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 		self.assertFalse(ctx["actions"]["can_refund_deposit"])
 
 	def test_d9_checkout_with_approved_or_treasury_deposit_request_proceeds_od6(self):
-		"""D9 / OD-6: approved desk request or treasury-lane request clears checkout blocker."""
-		cases = (
+		"""D9 / OD-6 / P2-2: approved desk or submitted treasury clears checkout (with setting enabled); unsubmitted treasury Draft STILL blocks."""
+		clearing_cases = (
 			("desk_approved", "Refund Approved", "desk"),
-			("treasury_draft", "Draft", "treasury"),
-			("treasury_pending_approval", "Pending Approval", "treasury"),
+			("treasury_submitted", "Pending Approval", "treasury"),
 			("treasury_approved_unpaid", "Refund Approved", "treasury"),
 		)
-		for label, wf_state, lane in cases:
+		for label, wf_state, lane in clearing_cases:
 			with self.subTest(case=label):
-				env = self._build_env(checkout_with_pending_refund=0)
+				env = self._build_env(checkout_with_pending_refund=1)
 				env.site.add_folio(
 					"FOL-1",
 					balance=0.0,
@@ -1640,6 +1659,35 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 				self.assertTrue(ctx["settled"])
 				self.assertTrue(ctx["can_checkout_with_pending_refund"])
 				self.assertTrue(ctx["actions"]["can_checkout"])
+				self.assertFalse(env.deposit.deposit_state("RES-1")["blocks_checkout"])
+
+		with self.subTest(case="treasury_draft_still_blocks"):
+			env = self._build_env(checkout_with_pending_refund=1)
+			env.site.add_folio(
+				"FOL-1",
+				balance=0.0,
+				payments=[{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Card", "amount": 100.0, "payment_entry": "PE-SD-1"}],
+			)
+			env.site.add_deposit("DEP-1", collected_amount=100.0)
+			env.site.add_draft_deposit_pe(
+				"PE-treasury_draft",
+				folio="FOL-1",
+				source_row="SD-ROW-1",
+				amount=100.0,
+				destination_mode="Card",
+				workflow_state="Draft",
+				lane="treasury",
+			)
+
+			pos = env.checkout.settlement_position("RES-1")
+			self.assertEqual(pos["refund_due"], 100.0)
+			self.assertEqual(pos["unreserved_refund"], 100.0)
+			ctx = env.checkout.checkout_context("RES-1")
+			self.assertIn("deposit_refund", [b["code"] for b in ctx["blockers"]])
+			self.assertFalse(ctx["settled"])
+			self.assertFalse(ctx["can_checkout_with_pending_refund"])
+			self.assertFalse(ctx["actions"]["can_checkout"])
+			self.assertTrue(env.deposit.deposit_state("RES-1")["blocks_checkout"])
 
 	def test_d10_non_bridged_site_keeps_local_deposit_checkout_regression(self):
 		"""D10: non-bridged site keeps legacy local deposit refund path and blocker at checkout."""
@@ -1701,6 +1749,372 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 		self.assertEqual(rows[0]["kind"], "deposit_refund")
 		self.assertEqual(rows[0]["lane"], "treasury")
 		self.assertEqual(rows[1]["kind"], "folio")
+
+	# --- Opus 5.5 Round 1 Closure Tests (P1-1, P1-2, P2-1, P2-2, P3-1..5) ---
+
+	def test_p1_1_standalone_hotel_without_payment_entry_doctype_does_not_crash(self):
+		"""P1-1: standalone hotel where Payment Entry DocType does not exist and get_meta raises DoesNotExistError."""
+		env = self._build_env(
+			script_body="",
+			bridge_scripts=set(),
+			workflow_active=False,
+			pe_fields=set(),
+			has_payment_entry_doctype=False,
+		)
+		env.site.add_folio(
+			"FOL-1",
+			balance=-25.0,
+			payments=[
+				{"name": "PAY-1", "payment_kind": "Payment", "mode": "Cash", "amount": 50.0, "payment_entry": None},
+				{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Cash", "amount": 100.0, "payment_entry": None},
+			],
+		)
+		env.site.add_deposit("DEP-1", collected_amount=100.0)
+
+		self.assertFalse(env.refunds._pe_has_payment_kind())
+		self.assertFalse(env.refunds.native_ready())
+		self.assertFalse(env.refunds.native_ready_deposit())
+
+		fdoc = env.site.get_doc("Folio", "FOL-1")
+		opt = env.refunds.options(fdoc)
+		self.assertIsNone(opt.get("deposit"))
+		self.assertEqual([t["row"] for t in opt["tenders"]], ["PAY-1"])
+
+		blocks = env.refunds.checkout_blocks([{"kind": "folio", "folio": "FOL-1", "amount": 25.0}], ["FOL-1"])
+		self.assertIn("FOL-1", blocks)
+
+		dep_st = env.deposit.deposit_state("RES-1")
+		self.assertEqual(dep_st["refund_lane"], "legacy")
+		self.assertEqual(dep_st["held"], 100.0)
+
+		pos = env.checkout.settlement_position("RES-1")
+		self.assertEqual(pos["deposit_refund_due"], 100.0)
+		self.assertEqual(pos["folio_refund_due"], 25.0)
+
+		ctx = env.checkout.checkout_context("RES-1")
+		self.assertIn("refund", [b["code"] for b in ctx["blockers"]])
+
+		# native_ready_deposit() must safely handle bridge script objects without a .script attribute
+		with patch.object(env.refunds, "native_ready", return_value=True), patch.object(
+			env.erp_bridge, "get_bridge_script", return_value=object()
+		):
+			self.assertFalse(env.refunds.native_ready_deposit())
+
+		# _pe_has_payment_kind() must NOT return True when get_meta is absent/non-callable
+		env_pe = self._build_env()
+		env_pe.frappe.get_meta = None
+		self.assertFalse(env_pe.refunds._pe_has_payment_kind())
+
+	def test_p1_1_checkout_context_survives_rolled_back_preview_folio(self):
+		"""P1-1 / eval harness t343: a transient folio created inside _NoTrace and rolled back must not crash checkout_context."""
+		env = self._build_env(
+			script_body="",
+			bridge_scripts=set(),
+			workflow_active=False,
+			pe_fields=set(),
+			has_payment_entry_doctype=False,
+		)
+
+		def _post_remaining_nights(res):
+			env.site.add_folio(
+				"FOL-PREVIEW",
+				status="Open",
+				balance=120.0,
+				payments=[],
+				charges=[
+					_Doc(
+						{
+							"name": "FC-PREVIEW-1",
+							"charge_type": "Room",
+							"description": "Room night",
+							"posting_date": "2026-12-12",
+							"amount": 120.0,
+							"gst_amount": 0.0,
+						},
+						_store=None,
+					)
+				],
+			)
+
+		with patch.object(sys.modules["kamra.folio"], "post_remaining_nights", side_effect=_post_remaining_nights):
+			ctx = env.checkout.checkout_context("RES-1")
+		self.assertEqual(ctx["totals"]["owed"], 120.0)
+		self.assertNotIn("FOL-PREVIEW", env.site.folios)
+
+	def test_p1_2_settlement_position_compatible_with_minimal_refunds_stub(self):
+		"""P1-2: settlement_position works even when kamra.refunds stub omits deposit helpers."""
+		env = self._build_env(script_body="", bridge_scripts=set())
+		env.site.add_folio("FOL-1", balance=0.0, payments=[])
+		minimal_refunds = _mod(
+			"kamra.refunds",
+			native_ready=lambda: False,
+			checkout_credit=lambda *a, **kw: Decimal(0),
+		)
+		with patch.dict(sys.modules, {"kamra.refunds": minimal_refunds}), patch.object(
+			sys.modules["kamra"], "refunds", minimal_refunds
+		):
+			pos = env.checkout.settlement_position("RES-1")
+		self.assertEqual(pos["owed"], 0.0)
+		self.assertEqual(pos["refund_due"], 0.0)
+
+	def test_p2_1_multi_receipt_deposit_refund_allocates_newest_first_and_pinned_cap_names_receipt(self):
+		"""P2-1: 40 + 60 = 100 across two receipts allocates newest-first (60 + 40), replays idempotently, and pinned excess names the receipt."""
+		env = self._build_env(approval_limit=75.0)
+		env.site.add_folio(
+			"FOL-1",
+			payments=[
+				{"name": "SD-OLD", "payment_kind": "Security Deposit", "mode": "Cash", "amount": 40.0, "payment_entry": "PE-SD-1"},
+				{"name": "SD-NEW", "payment_kind": "Security Deposit", "mode": "Cash", "amount": 60.0, "payment_entry": "PE-SD-2"},
+			],
+		)
+		env.site.add_deposit("DEP-1", collected_amount=100.0)
+
+		# options() lists deposit tenders newest-first
+		opt = env.refunds.options(env.site.get_doc("Folio", "FOL-1"))
+		self.assertEqual([t["row"] for t in opt["deposit"]["tenders"]], ["SD-NEW", "SD-OLD"])
+
+		# Unpinned 100 allocates 60 from SD-NEW then 40 from SD-OLD
+		res = env.refunds.request_deposit_refund(
+			"RES-1", 100.0, destination_mode="Cash", idempotency_key="multi-dep-100"
+		)
+		self.assertEqual(len(env.site.bridge_calls), 2)
+		self.assertEqual(env.site.bridge_calls[0][1]["source_row"], "SD-NEW")
+		self.assertEqual(env.site.bridge_calls[0][1]["amount"], 60.0)
+		self.assertEqual(env.site.bridge_calls[1][1]["source_row"], "SD-OLD")
+		self.assertEqual(env.site.bridge_calls[1][1]["amount"], 40.0)
+		self.assertEqual(res["amount"], 100.0)
+		self.assertEqual(len(res["drafts"]), 2)
+		self.assertEqual(len(set(res["payment_entries"])), 2)
+		self.assertEqual(res["drafts"][0]["source_row"], "SD-NEW")
+		self.assertEqual(res["drafts"][1]["source_row"], "SD-OLD")
+		self.assertEqual(res["idempotent_replay"], 0)
+
+		# Network retry with same idempotency_key replays both drafts with zero duplicates
+		replay = env.refunds.request_deposit_refund(
+			"RES-1", 100.0, destination_mode="Cash", idempotency_key="multi-dep-100"
+		)
+		self.assertEqual(replay["payment_entries"], res["payment_entries"])
+		self.assertEqual(replay["idempotent_replay"], 1)
+		self.assertEqual(len([p for p in env.site.payment_entries.values() if p.get("payment_type") == "Pay"]), 2)
+
+		# Pinned receipt cap: requesting 70 pinned to 40 receipt raises KMR-DEP-003 referencing that receipt's 40.00 balance
+		env_pin = self._build_env(approval_limit=75.0)
+		env_pin.site.add_folio(
+			"FOL-1",
+			payments=[
+				{"name": "SD-OLD", "payment_kind": "Security Deposit", "mode": "Cash", "amount": 40.0, "payment_entry": "PE-SD-1"},
+				{"name": "SD-NEW", "payment_kind": "Security Deposit", "mode": "Cash", "amount": 60.0, "payment_entry": "PE-SD-2"},
+			],
+		)
+		env_pin.site.add_deposit("DEP-1", collected_amount=100.0)
+		with self.assertRaisesRegex(_ValidationError, r"KMR-DEP-003") as ctx:
+			env_pin.refunds.request_deposit_refund(
+				"RES-1", 70.0, destination_mode="Cash", idempotency_key="pin-over-40", source_row="SD-OLD"
+			)
+		msg = str(ctx.exception)
+		self.assertIn("40.00", msg)
+		self.assertIn("SD-OLD", msg)
+		self.assertIn("Nothing was paid out.", msg)
+		self.assertEqual(env_pin.site.bridge_calls, [])
+
+		# Currency precision rounding: 33.3333 on 2-decimal USD rounds cleanly to 33.33
+		r_round = env_pin.refunds.request_deposit_refund(
+			"RES-1", 33.3333, destination_mode="Cash", idempotency_key="round-dep-key"
+		)
+		self.assertEqual(env_pin.site.bridge_calls[-1][1]["amount"], 33.33)
+		self.assertEqual(r_round["amount"], 33.33)
+
+	def test_p2_2_treasury_lane_requires_submit_for_approval_permission(self):
+		"""P2-2: lane='treasury' refuses callers who cannot submit for treasury approval."""
+		env = self._build_env(roles=["Finance"])
+		env.site.add_folio(
+			"FOL-1",
+			payments=[{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Card", "amount": 100.0, "payment_entry": "PE-SD-1"}],
+		)
+		env.site.add_deposit("DEP-1", collected_amount=100.0)
+		with self.assertRaises(_PermissionError):
+			env.refunds.request_deposit_refund(
+				"RES-1", 50.0, destination_mode="Card", idempotency_key="treasury-denied", lane="treasury"
+			)
+		self.assertEqual(env.site.bridge_calls, [])
+
+		# Non-interactive caller also refused on treasury lane
+		env_ni = self._build_env(roles=["Front Desk"], interactive_session=False)
+		env_ni.site.add_folio(
+			"FOL-1",
+			payments=[{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Card", "amount": 100.0, "payment_entry": "PE-SD-1"}],
+		)
+		env_ni.site.add_deposit("DEP-1", collected_amount=100.0)
+		with self.assertRaises(_PermissionError):
+			env_ni.refunds.request_deposit_refund(
+				"RES-1", 50.0, destination_mode="Card", idempotency_key="treasury-ni", lane="treasury"
+			)
+		self.assertEqual(env_ni.site.bridge_calls, [])
+
+	def test_p3_1_kmr_dep_messages_translated_across_all_8_locales_and_jargon_free(self):
+		"""P3-1: KMR-DEP-002/003 and treasury permission strings are wrapped in _(), jargon-free, and translated in all 8 locales."""
+		source = (KAMRA / "refunds.py").read_text(encoding="utf-8")
+		for phrase in ("native deposit refund", "non-bridged", "legacy deposit refund path"):
+			self.assertNotIn(phrase, source.lower(), f"kamra/refunds.py must not retain internal jargon {phrase!r}")
+
+		required_messages = (
+			"KMR-DEP-002: Deposit refund requests are not yet enabled for this property's accounting setup. "
+			"Use the standard deposit refund action if available, or ask your administrator to enable deposit refund requests. "
+			"Nothing was paid out.",
+			"KMR-DEP-003: Select a held security-deposit receipt on this stay with funds available to refund. "
+			"Nothing was paid out.",
+			"KMR-DEP-003: Only {0} of the security deposit is still available to refund ({1} is already requested). "
+			"Lower the amount. Nothing was paid out.",
+			"KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. "
+			"Lower the amount or leave the receipt unselected to refund across all held receipts. Nothing was paid out.",
+			"KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. "
+			"Lower the amount. Nothing was paid out.",
+			"KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. "
+			"Lower the amount. Nothing was paid out.",
+			"Your role cannot submit deposit refunds for treasury approval.",
+		)
+		placeholder_re = re.compile(r"\{[^{}]*\}")
+		trans_dir = KAMRA / "translations"
+		for lang in ("ar", "de", "es", "fil", "fr", "id", "pt", "zh"):
+			csv_path = trans_dir / f"{lang}.csv"
+			with csv_path.open(encoding="utf-8", newline="") as fh:
+				rows = {row[0]: row[1] for row in csv.reader(fh) if len(row) >= 2}
+			for msg in required_messages:
+				with self.subTest(lang=lang, msg=msg[:40]):
+					translated = rows.get(msg, "")
+					self.assertTrue(translated.strip(), f"{lang}.csv missing translation for: {msg!r}")
+					self.assertEqual(
+						sorted(placeholder_re.findall(msg)),
+						sorted(placeholder_re.findall(translated)),
+						f"{lang}.csv placeholder mismatch for: {msg!r}",
+					)
+					self.assertIsNone(FORBIDDEN_VENDOR.search(translated), f"{lang}.csv brand leak in: {translated!r}")
+
+	def test_p3_2_bridged_pre_s_dep_preserves_legacy_checkout_blocker(self):
+		"""P3-2: bridged site BEFORE S-DEP (native_ready True, native_ready_deposit False) keeps backwards-compatible refund blocker."""
+		env = self._build_env(script_body="if action == 'guest_refund': ...", till_open=True)
+		env.site.add_folio(
+			"FOL-1",
+			balance=0.0,
+			payments=[{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Card", "amount": 100.0, "payment_entry": "PE-SD-1"}],
+		)
+		env.site.add_deposit("DEP-1", collected_amount=100.0)
+
+		self.assertTrue(env.refunds.native_ready())
+		self.assertFalse(env.refunds.native_ready_deposit())
+
+		ctx = env.checkout.checkout_context("RES-1")
+		codes = [b["code"] for b in ctx["blockers"]]
+		self.assertNotIn("deposit_refund", codes, "Pre-S-DEP site must not emit unactionable deposit_refund blocker")
+		self.assertIn("refund", codes)
+		self.assertEqual(ctx["deposit"]["refund_lane"], "legacy")
+		self.assertTrue(ctx["actions"]["can_refund_deposit"])
+
+	def test_p3_3_deposit_state_does_not_swallow_unexpected_options_errors_and_checkout_calls_options_once(self):
+		"""P3-3: deposit_state handles PermissionError narrowly (never swallows unexpected RuntimeError) and checkout_context calls options() once."""
+		env = self._build_env()
+		env.site.add_folio(
+			"FOL-1",
+			balance=0.0,
+			payments=[{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Card", "amount": 100.0, "payment_entry": "PE-SD-1"}],
+		)
+		env.site.add_deposit("DEP-1", collected_amount=100.0)
+
+		with patch.object(env.refunds, "options", side_effect=RuntimeError("unexpected options bug")):
+			with self.assertRaisesRegex(RuntimeError, "unexpected options bug"):
+				env.deposit.deposit_state("RES-1")
+
+		with patch.object(env.refunds, "options", side_effect=_PermissionError("no read access")):
+			st = env.deposit.deposit_state("RES-1")
+			self.assertIsNone(st["refund_options"])
+
+		real_options = env.refunds.options
+		call_count = 0
+
+		def _counting_options(doc):
+			nonlocal call_count
+			call_count += 1
+			return real_options(doc)
+
+		with patch.object(env.refunds, "options", side_effect=_counting_options):
+			env.checkout.checkout_context("RES-1")
+		self.assertEqual(call_count, 1, "checkout_context must not invoke refunds.options() twice for the same folio")
+
+	def test_p3_4_api_refund_security_deposit_native_lane_is_idempotent_on_retry(self):
+		"""P3-4: refund_security_deposit without idempotency_key uses a deterministic key so retries replay instead of duplicating drafts."""
+		env = self._build_env()
+		env.site.add_folio(
+			"FOL-1",
+			payments=[{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Cash", "amount": 100.0, "payment_entry": "PE-SD-1"}],
+		)
+		env.site.add_deposit("DEP-1", collected_amount=100.0)
+
+		first = env.wrappers["refund_security_deposit"]("RES-1", 60.0, mode="Cash", note="Retryable")
+		second = env.wrappers["refund_security_deposit"]("RES-1", 60.0, mode="Cash", note="Retryable")
+		self.assertEqual(first["idempotent_replay"], 0)
+		self.assertEqual(second["idempotent_replay"], 1)
+		self.assertEqual(second["payment_entry"], first["payment_entry"])
+		self.assertEqual(
+			env.site.bridge_calls[0][1]["idempotency_key"],
+			env.site.bridge_calls[1][1]["idempotency_key"],
+		)
+		pay_pes = [p for p in env.site.payment_entries.values() if p.get("payment_type") == "Pay"]
+		self.assertEqual(len(pay_pes), 1)
+
+		# Explicit idempotency_key is respected verbatim
+		third = env.wrappers["refund_security_deposit"](
+			"RES-1", 40.0, mode="Cash", note="Remaining", idempotency_key="caller-explicit-key"
+		)
+		self.assertEqual(env.site.bridge_calls[-1][1]["idempotency_key"], "caller-explicit-key")
+		self.assertNotEqual(third["payment_entry"], first["payment_entry"])
+
+	def test_p3_5_checkout_with_pending_refund_setting_governs_deposit_deferral(self):
+		"""P3-5: checkout_with_pending_refund=0 keeps checkout blocked even with submitted/approved pending deposit refunds; =1 allows departure."""
+		for label, wf_state, lane in (
+			("treasury_submitted", "Pending Approval", "treasury"),
+			("desk_approved", "Refund Approved", "desk"),
+		):
+			with self.subTest(case=label):
+				env = self._build_env(checkout_with_pending_refund=0)
+				env.site.add_folio(
+					"FOL-1",
+					balance=0.0,
+					payments=[{"name": "SD-ROW-1", "payment_kind": "Security Deposit", "mode": "Card", "amount": 100.0, "payment_entry": "PE-SD-1"}],
+				)
+				env.site.add_deposit("DEP-1", collected_amount=100.0)
+				env.site.add_draft_deposit_pe(
+					f"PE-SET-{label}",
+					folio="FOL-1",
+					source_row="SD-ROW-1",
+					amount=100.0,
+					destination_mode="Card",
+					workflow_state=wf_state,
+					lane=lane,
+				)
+
+				pos_off = env.checkout.settlement_position("RES-1")
+				self.assertEqual(pos_off["unreserved_refund"], 100.0)
+				ctx_off = env.checkout.checkout_context("RES-1")
+				self.assertFalse(ctx_off["settled"])
+				self.assertFalse(ctx_off["can_checkout_with_pending_refund"])
+				self.assertFalse(ctx_off["actions"]["can_checkout"])
+				self.assertIn("deposit_refund", [b["code"] for b in ctx_off["blockers"]])
+				self.assertTrue(env.deposit.deposit_state("RES-1")["blocks_checkout"])
+				self.assertFalse(
+					env.refunds.options(env.site.get_doc("Folio", "FOL-1"))["deposit"]["can_checkout_with_pending_refund"]
+				)
+
+				env.site.checkout_with_pending_refund = 1
+				pos_on = env.checkout.settlement_position("RES-1")
+				self.assertEqual(pos_on["unreserved_refund"], 0.0)
+				ctx_on = env.checkout.checkout_context("RES-1")
+				self.assertTrue(ctx_on["settled"])
+				self.assertTrue(ctx_on["can_checkout_with_pending_refund"])
+				self.assertTrue(ctx_on["actions"]["can_checkout"])
+				self.assertFalse(env.deposit.deposit_state("RES-1")["blocks_checkout"])
+				self.assertTrue(
+					env.refunds.options(env.site.get_doc("Folio", "FOL-1"))["deposit"]["can_checkout_with_pending_refund"]
+				)
 
 
 if __name__ == "__main__":
