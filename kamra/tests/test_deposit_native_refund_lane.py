@@ -2116,6 +2116,200 @@ class TestDepositNativeRefundLane(unittest.TestCase):
 					env.refunds.options(env.site.get_doc("Folio", "FOL-1"))["deposit"]["can_checkout_with_pending_refund"]
 				)
 
+	def test_r2_p1_fractional_unreserved_refund_and_deposit_emit_blockers_in_whole_unit_currency(self):
+		"""R2 P1: whole-unit currency (UGX, places=0, eps=0.5) must still emit refund & deposit_refund blockers for 0 < unreserved < eps."""
+		with self.subTest("folio_fraction_ugx"):
+			env = self._build_env(checkout_with_pending_refund=1)
+			env.site.properties["Hotel-1"]["currency"] = "UGX"
+			env.site.add_folio(
+				"FOL-1",
+				balance=-1.0,
+				payments=[{"name": "FP-1", "payment_kind": "Payment", "mode": "Cash", "amount": 100.0, "payment_entry": "PE-1"}],
+			)
+			ledger_mod = sys.modules["kamra.ledger"]
+			with (
+				patch.object(ledger_mod, "_currency_places", return_value=0),
+				patch.object(
+					ledger_mod,
+					"_settlement_places",
+					side_effect=lambda places, amt: 2 if (places == 0 and round(float(amt), 2) != round(float(amt), 0)) else places,
+				),
+				patch.object(env.refunds, "active_holds", return_value={"FP-1": Decimal("0.68")}),
+			):
+				ctx = env.checkout.checkout_context("RES-1")
+				self.assertFalse(ctx["settled"])
+				block = next((b for b in ctx["blockers"] if b["code"] == "refund"), None)
+				self.assertIsNotNone(block, f"expected refund blocker in {ctx['blockers']}")
+				self.assertAlmostEqual(block["amount"], 0.32, places=2)
+				self.assertIn("0.32", block["message"])
+
+		with self.subTest("deposit_fraction_ugx"):
+			env = self._build_env(checkout_with_pending_refund=1)
+			env.site.properties["Hotel-1"]["currency"] = "UGX"
+			env.site.add_folio(
+				"FOL-1",
+				balance=0.0,
+				payments=[{"name": "SD-1", "payment_kind": "Security Deposit", "mode": "Cash", "amount": 1.0, "payment_entry": "PE-SD-1"}],
+			)
+			env.site.add_deposit("DEP-1", collected_amount=1.0)
+			env.site.add_draft_deposit_pe(
+				"PE-DEP-PART",
+				folio="FOL-1",
+				source_row="SD-1",
+				amount=0.68,
+				destination_mode="Cash",
+				workflow_state="Refund Approved",
+				lane="desk",
+			)
+			ledger_mod = sys.modules["kamra.ledger"]
+			with (
+				patch.object(ledger_mod, "_currency_places", return_value=0),
+				patch.object(
+					ledger_mod,
+					"_settlement_places",
+					side_effect=lambda places, amt: 2 if (places == 0 and round(float(amt), 2) != round(float(amt), 0)) else places,
+				),
+			):
+				ctx = env.checkout.checkout_context("RES-1")
+				self.assertFalse(ctx["settled"])
+				block = next((b for b in ctx["blockers"] if b["code"] == "deposit_refund"), None)
+				self.assertIsNotNone(block, f"expected deposit_refund blocker in {ctx['blockers']}")
+				self.assertAlmostEqual(block["amount"], 0.32, places=2)
+				self.assertIn("0.32", block["message"])
+
+	def test_r2_p3_5_pending_entries_includes_over_limit_desk_deposit_draft(self):
+		"""R2 P3-5: pending_entries surfaces over-limit desk deposit Drafts for approvals/overdue while OD-6 still blocks checkout."""
+		env = self._build_env(approval_limit=75.0, checkout_with_pending_refund=1)
+		env.site.add_folio(
+			"FOL-1",
+			balance=0.0,
+			payments=[{"name": "SD-1", "payment_kind": "Security Deposit", "mode": "Card", "amount": 200.0, "payment_entry": "PE-SD-1"}],
+		)
+		env.site.add_deposit("DEP-1", collected_amount=200.0)
+		_d = env.refunds.frappe._dict
+		rows = [
+			_d(
+				name="PE-DESK-OVER",
+				kamra_ref="FOL-1",
+				workflow_state="Draft",
+				kamra_correction_lane="desk",
+				kamra_refund_destination="Card",
+				kamra_payment_kind="Security Deposit",
+				base_paid_amount=120.0,
+				paid_amount=120.0,
+				paid_from_account_currency="USD",
+				kamra_cross_tender=0,
+				kamra_agent_origin=0,
+				owner="desk@example.test",
+				creation="2026-12-13 00:00:00",
+			),
+			_d(
+				name="PE-DESK-UNDER",
+				kamra_ref="FOL-1",
+				workflow_state="Draft",
+				kamra_correction_lane="desk",
+				kamra_refund_destination="Card",
+				kamra_payment_kind="Security Deposit",
+				base_paid_amount=50.0,
+				paid_amount=50.0,
+				paid_from_account_currency="USD",
+				kamra_cross_tender=0,
+				kamra_agent_origin=0,
+				owner="desk@example.test",
+				creation="2026-12-13 00:00:00",
+			),
+			_d(
+				name="PE-TREAS-DRAFT",
+				kamra_ref="FOL-1",
+				workflow_state="Draft",
+				kamra_correction_lane="treasury",
+				kamra_refund_destination="Bank Transfer",
+				kamra_payment_kind="Security Deposit",
+				base_paid_amount=120.0,
+				paid_amount=120.0,
+				paid_from_account_currency="USD",
+				kamra_cross_tender=0,
+				kamra_agent_origin=0,
+				owner="desk@example.test",
+				creation="2026-12-13 00:00:00",
+			),
+			_d(
+				name="PE-TREAS-PEND",
+				kamra_ref="FOL-1",
+				workflow_state="Pending Approval",
+				kamra_correction_lane="treasury",
+				kamra_refund_destination="Bank Transfer",
+				kamra_payment_kind="Security Deposit",
+				base_paid_amount=120.0,
+				paid_amount=120.0,
+				paid_from_account_currency="USD",
+				kamra_cross_tender=0,
+				kamra_agent_origin=0,
+				owner="desk@example.test",
+				creation="2026-12-13 00:00:00",
+			),
+			_d(
+				name="PE-DESK-APPR",
+				kamra_ref="FOL-1",
+				workflow_state="Refund Approved",
+				kamra_correction_lane="desk",
+				kamra_refund_destination="Card",
+				kamra_payment_kind="Security Deposit",
+				base_paid_amount=120.0,
+				paid_amount=120.0,
+				paid_from_account_currency="USD",
+				kamra_cross_tender=0,
+				kamra_agent_origin=0,
+				owner="desk@example.test",
+				creation="2026-12-13 00:00:00",
+			),
+		]
+
+		class _FakeCol:
+			def __eq__(self, _other):
+				return self
+
+			def __ne__(self, _other):
+				return self
+
+			def __and__(self, _other):
+				return self
+
+			def isin(self, _vals):
+				return self
+
+		class _FakeDocType:
+			def __getattr__(self, _name):
+				return _FakeCol()
+
+		class _FakeQuery:
+			def join(self, *_a, **_kw):
+				return self
+
+			def on(self, *_a, **_kw):
+				return self
+
+			def select(self, *_a, **_kw):
+				return self
+
+			def where(self, *_a, **_kw):
+				return self
+
+			def orderby(self, *_a, **_kw):
+				return self
+
+			def run(self, **_kw):
+				return list(rows)
+
+		fake_qb = SimpleNamespace(DocType=lambda _dt: _FakeDocType(), from_=lambda _t: _FakeQuery())
+		with patch.object(env.refunds.frappe, "qb", fake_qb, create=True):
+			names = [r.name for r in env.refunds.pending_entries("Hotel-1")]
+		self.assertEqual(names, ["PE-DESK-OVER", "PE-TREAS-PEND", "PE-DESK-APPR"])
+		self.assertFalse(env.refunds.deposit_checkout_governed(rows[0]))
+		self.assertFalse(env.refunds.deposit_checkout_governed(rows[2]))
+		self.assertTrue(env.refunds.deposit_checkout_governed(rows[3]))
+		self.assertTrue(env.refunds.deposit_checkout_governed(rows[4]))
+
 
 if __name__ == "__main__":
 	unittest.main()
