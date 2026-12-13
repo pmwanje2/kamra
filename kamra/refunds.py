@@ -1570,7 +1570,7 @@ def checkout_credit(folio, due, currency, *, lock=False):
 
 
 def checkout_deposit_credit(reservation, due, prop, *, lock=False, folios=None):
-	"""OD-6: count deposit refund holds that are approved or on the treasury/approval lane."""
+	"""OD-6: count deposit refund holds that are Refund Approved or Pending Approval (never unsubmitted Drafts)."""
 	if not reservation or not due or due <= 0 or not native_ready_deposit():
 		return Decimal(0)
 	from kamra.folio import guest_security_windows
@@ -1650,7 +1650,7 @@ def pending_entries(prop, folio=None):
 	prop_doc = frappe._dict(property=prop)
 	return [
 		row for row in query.orderby(pe.creation).run(as_dict=True)
-		if (deposit_checkout_governed(row) if _is_deposit_pe(row) else governed_pending(row, prop_doc))
+		if governed_pending(row, prop_doc)
 	]
 
 

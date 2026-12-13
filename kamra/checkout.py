@@ -846,7 +846,7 @@ def _checkout_context(reservation: str) -> dict:
 		                 .format(f"{symbol}{_fmt_money(owed, display_places)}")})
 	unreserved_dep = pos.get("unreserved_deposit_refund", 0.0)
 	unreserved_folio = pos.get("unreserved_folio_refund", max(0.0, refund_to_settle - unreserved_dep))
-	if unreserved_dep > eps and dep_native:
+	if unreserved_dep > 0 and dep_native:
 		dep_places = _settlement_places(display_places, unreserved_dep)
 		blockers.append({
 			"code": "deposit_refund",
@@ -857,7 +857,7 @@ def _checkout_context(reservation: str) -> dict:
 			.format(f"{symbol}{_fmt_money(unreserved_dep, dep_places)}"),
 		})
 	folio_refund_to_settle = unreserved_folio if dep_native else refund_to_settle
-	if folio_refund_to_settle > eps:
+	if folio_refund_to_settle > 0:
 		refund_places = _settlement_places(display_places, folio_refund_to_settle)
 		blockers.append({"code": "refund", "step": "settle", "amount": folio_refund_to_settle,
 		                 "message": _("Refund {0} before departure.")
