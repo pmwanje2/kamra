@@ -66,6 +66,7 @@ _PIN_HTTP_FIELDS = {
 	"kamra.settings.save_settings": {"door_lock_secret": "password"},
 	"kamra.api.approve_folio_refund": {"pin_secret": "supervisor_pin"},
 	"kamra.api.request_folio_refund": {"pin_secret": "pin"},
+	"kamra.api.request_security_deposit_refund": {"pin_secret": "pin"},
 	"kamra.api.pay_out_folio_refund": {"pin_secret": "pin"},
 	"kamra.api.correct_folio_payment": {
 		"pin_secret": "pin", "confirm_pin_secret": "supervisor_pin", "pin": "pin", "supervisor_pin": "supervisor_pin",

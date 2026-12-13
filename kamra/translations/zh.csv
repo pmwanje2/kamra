@@ -2607,3 +2607,5 @@ Class,分类
 NC,免单
 KMR-SET-004: Folio residual includes both an exchange difference (9400) and a payment difference (9410). Settle manually with Finance or clear the payment difference first.,KMR-SET-004：账单余额同时包含汇兑差额（9400）和收款差额（9410）。请由财务手工结算，或先清结收款差额。
 Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,{0} 的结算容差限额无效。请输入正的有限金额或百分比。
+Request the deposit refund ({0}) before departure.,请在退房前申请退还押金（{0}）。
+Revise or replace the pending deposit refund. It exceeds the available deposit.,请修改或替换待处理的押金退款申请，其金额超出了可用押金余额。

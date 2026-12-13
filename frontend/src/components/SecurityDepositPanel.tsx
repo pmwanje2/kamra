@@ -5,6 +5,7 @@
     server call; cashier PIN is checked where money or holds move. */
 
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
+import { PendingRequest, type RefundOptions } from "./CheckoutRefund"
 import { receiptPath } from "../lib/routing"
 import { useState } from "react"
 import { CreditCard, ShieldCheck } from "lucide-react"
@@ -42,6 +43,9 @@ export interface SecurityDepositState {
   reason: string | null
   folio: string | null
   folio_credit: number
+  refund_lane?: "native" | "legacy"
+  refund_options?: RefundOptions | null
+  refund_policy?: { limit: number; approver_role: string; within_limit: boolean } | null
   preauth_hold?: string | null
   gateway_auth_ref?: string | null
   card_brand?: string | null
@@ -141,8 +145,11 @@ export default function SecurityDepositPanel(props: {
   const loc = useLocale(props.property)
   const modes = homeTenderModeNames(loc, loc.currency)
   const { roles } = useAuth()
-  const { ensureUnlocked } = useCashierAuth(props.property)
+  const { ensureUnlocked, withPin, status: cashierStatus } = useCashierAuth(props.property)
   const d = props.deposit
+  const isNativeRefund = d.refund_lane === "native"
+  const depositRefundOptions = d.refund_options ?? null
+  const refundModes = isNativeRefund && depositRefundOptions?.enabled_modes?.length ? depositRefundOptions.enabled_modes : modes
   const currency = loc.currency || undefined
   const digits = moneyDigits(currency, loc.decimals)
   const step = moneyStep(digits)
@@ -152,7 +159,11 @@ export default function SecurityDepositPanel(props: {
   const [mode, setMode] = useState<Mode | null>(null)
   const [amount, setAmount] = useState("")
   const [requestedMode, setPayMode] = useState("")
-  const payMode = modes.includes(requestedMode) ? requestedMode : modes[0] ?? ""
+  const payMode = (mode === "refund" ? refundModes : modes).includes(requestedMode)
+    ? requestedMode
+    : (mode === "refund" ? refundModes[0] : modes[0]) ?? ""
+  const [reasonCode, setReasonCode] = useState("")
+  const [refundLaneChoice, setRefundLaneChoice] = useState<"desk" | "treasury">("desk")
   const [text, setText] = useState("")
   const [gatewayRef, setGatewayRef] = useState("")
   const [cardBrand, setCardBrand] = useState("")
@@ -163,9 +174,12 @@ export default function SecurityDepositPanel(props: {
   const [newCaptureDraft, setNewCaptureDraft] = useState<{ deposit: SecurityDepositState; name: string } | null>(null)
   const pendingCapture = d.pending_capture_payment_entry ??
     (newCaptureDraft?.deposit === d ? newCaptureDraft.name : null)
+  const [refundNotice, setRefundNotice] = useState<{ deposit: SecurityDepositState; message: string } | null>(null)
+  const activeRefundNotice = refundNotice?.deposit === d ? refundNotice.message : null
   const [error, setError] = useState<string | null>(null)
-  // one key per Collect press; reused on retry (#550)
+  // one key per Collect / native Refund press; reused on retry (#550)
   const [collectKey, setCollectKey] = useState(newIdempotencyKey)
+  const [refundKey, setRefundKey] = useState(newIdempotencyKey)
 
   const allowed = (m: Mode) => GATES[m].some((r) => roles.includes(r))
   const authorizedAmt = Number(d.authorized_amount ?? 0)
@@ -173,6 +187,12 @@ export default function SecurityDepositPanel(props: {
   const hasPreauth = Boolean(
     d.preauth_hold || authorizedAmt > eps || d.status === "Authorized" || d.status === "Released" || d.status === "Expired",
   )
+  const freeRefundable = isNativeRefund && depositRefundOptions?.available !== undefined ? depositRefundOptions.available : d.held
+  const defaultNativeSource = depositRefundOptions?.tenders?.find((row) => row.refundable > 0)
+  const lastCollectedMode = [...d.history].reverse().find((h) => h.kind === "Collected")?.mode
+  const sourceMode = defaultNativeSource?.mode || lastCollectedMode || ""
+  const isCrossTenderRefund = isNativeRefund && mode === "refund" && Boolean(sourceMode) && Boolean(payMode) && payMode !== sourceMode
+  const crossReasons = depositRefundOptions?.cross_tender_reasons ?? []
   const nothingYet = d.status === "None" && d.history.length === 0 && !hasPreauth
   if (nothingYet && !props.canStart) return null
 
@@ -180,12 +200,13 @@ export default function SecurityDepositPanel(props: {
     setMode(m)
     setError(null)
     setText("")
+    setReasonCode("")
+    setRefundLaneChoice("desk")
     setEvidence("")
     setGatewayRef("")
     setCardBrand("")
     setCardLast4("")
     setExpiresOn("")
-    const last = [...d.history].reverse().find((h) => h.kind === "Collected")?.mode
     if (m === "collect") setAmount(String(d.due || d.policy_amount || ""))
     if (m === "authorize") {
       setAmount(String(d.due || d.policy_amount || ""))
@@ -198,8 +219,13 @@ export default function SecurityDepositPanel(props: {
     if (m === "capture") setAmount(String(remainingHold || authorizedAmt || ""))
     if (m === "withhold") setAmount("")
     if (m === "refund") {
-      setAmount(String(Math.min(d.held, d.folio_credit) || ""))
-      if (last && modes.includes(last)) setPayMode(last)
+      if (isNativeRefund) {
+        setAmount(String(freeRefundable || ""))
+        if (sourceMode && refundModes.includes(sourceMode)) setPayMode(sourceMode)
+      } else {
+        setAmount(String(Math.min(d.held, d.folio_credit) || ""))
+        if (lastCollectedMode && modes.includes(lastCollectedMode)) setPayMode(lastCollectedMode)
+      }
     }
   }
 
@@ -213,63 +239,120 @@ export default function SecurityDepositPanel(props: {
     hasPciViolation(text) ||
     hasPciViolation(evidence)
 
+  async function runPendingAction(fn: (pin?: string) => Promise<unknown>, money = true) {
+    setBusy(true)
+    setError(null)
+    try {
+      if (money && cashierStatus?.required && typeof withPin === "function") {
+        await withPin(fn, true)
+      } else {
+        if (money) await ensureUnlocked()
+        await fn()
+      }
+      props.onChanged()
+    } catch (e) {
+      setError(serverError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submit() {
     if (!mode || busy || !ready) return
     setBusy(true)
     setError(null)
     try {
-      if (mode !== "waive") await ensureUnlocked()
-      const args: Record<string, unknown> = { reservation: props.reservation }
-      let method = ""
-      if (mode === "collect") {
-        method = "kamra.api.collect_security_deposit"
-        Object.assign(args, {
-          amount: Number(amount),
-          mode: payMode,
-          reference: text.trim() || undefined,
-          idempotency_key: collectKey,
-        })
-      } else if (mode === "waive") {
-        method = "kamra.api.waive_security_deposit"
-        args.reason = text.trim()
-      } else if (mode === "withhold") {
-        method = "kamra.api.withhold_security_deposit"
-        Object.assign(args, { amount: Number(amount), reason: text.trim() })
-      } else if (mode === "refund") {
-        method = "kamra.api.refund_security_deposit"
-        Object.assign(args, { amount: Number(amount), mode: payMode, note: text.trim() || undefined })
-      } else if (mode === "authorize") {
-        method = "kamra.deposit.authorize_deposit"
-        Object.assign(args, {
-          amount: Number(amount),
-          gateway_auth_ref: gatewayRef.trim(),
-          card_brand: cardBrand.trim() || undefined,
-          card_last4: last4Trimmed,
-          expires_on: expiresOn.trim(),
-        })
-      } else if (mode === "increment") {
-        method = "kamra.deposit.increment_deposit_auth"
-        Object.assign(args, {
-          additional_amount: Number(amount),
-          gateway_auth_ref: gatewayRef.trim() || undefined,
-          expires_on: expiresOn.trim() || undefined,
-        })
-      } else if (mode === "capture") {
-        method = "kamra.deposit.capture_deposit_auth"
-        Object.assign(args, {
-          amount: Number(amount),
-          reason: text.trim(),
-          evidence: evidence.trim() || undefined,
-        })
+      const invoke = async (pin?: string) => {
+        const args: Record<string, unknown> = { reservation: props.reservation }
+        let method = ""
+        if (mode === "collect") {
+          method = "kamra.api.collect_security_deposit"
+          Object.assign(args, {
+            amount: Number(amount),
+            mode: payMode,
+            reference: text.trim() || undefined,
+            idempotency_key: collectKey,
+          })
+        } else if (mode === "waive") {
+          method = "kamra.api.waive_security_deposit"
+          args.reason = text.trim()
+        } else if (mode === "withhold") {
+          method = "kamra.api.withhold_security_deposit"
+          Object.assign(args, { amount: Number(amount), reason: text.trim() })
+        } else if (mode === "refund" && isNativeRefund) {
+          method = "kamra.api.request_security_deposit_refund"
+          Object.assign(args, {
+            amount: Number(amount),
+            destination_mode: payMode,
+            reason_code: isCrossTenderRefund ? reasonCode : "REF-DEP",
+            note: text.trim() || undefined,
+            idempotency_key: refundKey,
+            lane: refundLaneChoice,
+            ...(defaultNativeSource?.row ? { source_row: defaultNativeSource.row } : {}),
+            ...(d.folio ? { folio: d.folio } : {}),
+            ...(pin ? { pin_secret: pin } : {}),
+          })
+        } else if (mode === "refund") {
+          method = "kamra.api.refund_security_deposit"
+          Object.assign(args, { amount: Number(amount), mode: payMode, note: text.trim() || undefined })
+        } else if (mode === "authorize") {
+          method = "kamra.deposit.authorize_deposit"
+          Object.assign(args, {
+            amount: Number(amount),
+            gateway_auth_ref: gatewayRef.trim(),
+            card_brand: cardBrand.trim() || undefined,
+            card_last4: last4Trimmed,
+            expires_on: expiresOn.trim(),
+          })
+        } else if (mode === "increment") {
+          method = "kamra.deposit.increment_deposit_auth"
+          Object.assign(args, {
+            additional_amount: Number(amount),
+            gateway_auth_ref: gatewayRef.trim() || undefined,
+            expires_on: expiresOn.trim() || undefined,
+          })
+        } else if (mode === "capture") {
+          method = "kamra.deposit.capture_deposit_auth"
+          Object.assign(args, {
+            amount: Number(amount),
+            reason: text.trim(),
+            evidence: evidence.trim() || undefined,
+          })
+        } else {
+          method = "kamra.deposit.release_deposit_auth"
+          Object.assign(args, { reason: text.trim() || undefined })
+        }
+        const result = await call<{
+          capture_mode?: string
+          pending_payment_entry?: string
+          payment_entry?: string
+          workflow_state?: string
+          needs_approval?: boolean
+          lane?: string
+        }>(method, args)
+        if (mode === "refund" && isNativeRefund && result?.payment_entry) {
+          if (refundLaneChoice === "treasury" && result.workflow_state === "Draft") {
+            await call("kamra.api.send_refund_for_release", { payment_entry: result.payment_entry })
+          }
+          const msg = refundLaneChoice === "treasury"
+            ? t("Deposit refund request {pe} sent for treasury release.", { pe: result.payment_entry })
+            : result.needs_approval
+              ? t("Deposit refund request {pe} created — awaiting approval.", { pe: result.payment_entry })
+              : t("Deposit refund request {pe} ready for desk payout.", { pe: result.payment_entry })
+          setRefundNotice({ deposit: d, message: msg })
+          setRefundKey(newIdempotencyKey())
+        }
+        if (mode === "capture" && result?.capture_mode === "draft_pending_submit" && result.pending_payment_entry) {
+          setNewCaptureDraft({ deposit: d, name: result.pending_payment_entry })
+        }
+        if (mode === "collect") setCollectKey(newIdempotencyKey())
+      }
+      if (mode === "refund" && isNativeRefund && cashierStatus?.required && typeof withPin === "function") {
+        await withPin(invoke, true)
       } else {
-        method = "kamra.deposit.release_deposit_auth"
-        Object.assign(args, { reason: text.trim() || undefined })
+        if (mode !== "waive") await ensureUnlocked()
+        await invoke()
       }
-      const result = await call<{ capture_mode?: string; pending_payment_entry?: string }>(method, args)
-      if (mode === "capture" && result?.capture_mode === "draft_pending_submit" && result.pending_payment_entry) {
-        setNewCaptureDraft({ deposit: d, name: result.pending_payment_entry })
-      }
-      if (mode === "collect") setCollectKey(newIdempotencyKey())
       setMode(null)
       props.onChanged()
     } catch (e) {
@@ -288,7 +371,9 @@ export default function SecurityDepositPanel(props: {
       : mode === "withhold"
         ? amt > 0 && amt <= d.held + eps && text.trim().length > 0
         : mode === "refund"
-          ? amt > 0 && amt <= d.held + eps
+          ? isNativeRefund
+            ? amt > 0 && amt <= freeRefundable + eps && (!isCrossTenderRefund || !crossReasons.length || !!reasonCode)
+            : amt > 0 && amt <= d.held + eps
           : mode === "authorize"
             ? amt > 0 &&
               gatewayRef.trim().length > 0 &&
@@ -306,7 +391,11 @@ export default function SecurityDepositPanel(props: {
     collect: t("Collect {amt}", { amt: fmt(amt) }),
     waive: t("Waive deposit"),
     withhold: t("Withhold {amt}", { amt: fmt(amt) }),
-    refund: t("Refund {amt}", { amt: fmt(amt) }),
+    refund: isNativeRefund
+      ? refundLaneChoice === "treasury"
+        ? t("Send to Approvals / Chat")
+        : t("Request refund {amt}", { amt: fmt(amt) })
+      : t("Refund {amt}", { amt: fmt(amt) }),
     authorize: t("Authorize {amt}", { amt: fmt(amt) }),
     increment: t("Increment hold by {amt}", { amt: fmt(amt) }),
     capture: t("Capture {amt}", { amt: fmt(amt) }),
@@ -435,6 +524,41 @@ export default function SecurityDepositPanel(props: {
         </p>
       )}
 
+      {isNativeRefund && d.held > eps && (
+        <div className="mt-2 rounded-lg border border-info-line bg-info-subtle px-3 py-2 text-xs text-info-ink">
+          <p className="font-medium">{t("Governed refund workflow")}</p>
+          {d.refund_policy && (
+            <p className="mt-0.5 text-secondary-ink">
+              {t("Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.", {
+                amt: fmt(d.refund_policy.limit),
+                role: t(d.refund_policy.approver_role),
+              })}
+            </p>
+          )}
+        </div>
+      )}
+
+      {activeRefundNotice && (
+        <p role="status" className="mt-2 rounded-lg bg-info-subtle px-3 py-2 text-xs font-medium text-info-ink">
+          {activeRefundNotice}
+        </p>
+      )}
+
+      {isNativeRefund && depositRefundOptions && depositRefundOptions.pending_requests.length > 0 && (
+        <div className="mt-3 space-y-2 rounded-lg border border-line bg-canvas p-3 text-xs">
+          <p className="font-medium text-ink">{t("Pending deposit refund requests")}</p>
+          {depositRefundOptions.pending_requests.map((pe) => (
+            <PendingRequest
+              key={pe.name}
+              pe={pe}
+              actions={depositRefundOptions.actions ?? []}
+              busy={busy}
+              run={runPendingAction}
+            />
+          ))}
+        </div>
+      )}
+
       {d.blocks_checkout && (
         <p className="mt-2 rounded-lg bg-warning-subtle px-3 py-2 text-xs font-medium text-warning-ink dark:bg-amber-50 dark:text-amber-800">
           {d.status === "Authorized"
@@ -475,9 +599,9 @@ export default function SecurityDepositPanel(props: {
               {t("Withhold for damage")}
             </Button>
           )}
-          {d.can_refund && allowed("refund") && (
+          {d.can_refund && (!isNativeRefund || freeRefundable > eps) && allowed("refund") && (
             <Button variant="outline" className="min-h-11" onClick={() => open("refund")}>
-              {t("Refund deposit")}
+              {isNativeRefund ? t("Request deposit refund") : t("Refund deposit")}
             </Button>
           )}
           {d.can_waive && allowed("waive") && (
@@ -493,9 +617,13 @@ export default function SecurityDepositPanel(props: {
           {mode !== "waive" && mode !== "release" && (
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-secondary-ink">
-                {mode === "withhold" || mode === "refund"
+                {mode === "withhold"
                   ? t("Amount (held {amt})", { amt: fmt(d.held) })
-                  : mode === "capture"
+                  : mode === "refund"
+                    ? isNativeRefund && freeRefundable < d.held
+                      ? t("Amount (available {amt})", { amt: fmt(freeRefundable) })
+                      : t("Amount (held {amt})", { amt: fmt(d.held) })
+                    : mode === "capture"
                     ? t("Amount (authorized {amt})", { amt: fmt(maxCapture) })
                     : mode === "increment"
                       ? t("Additional amount")
@@ -587,13 +715,16 @@ export default function SecurityDepositPanel(props: {
 
           {(mode === "collect" || mode === "refund") && (
             <div role="radiogroup" aria-label={t("Payment mode")} className="flex flex-wrap gap-2">
-              {modes.map((m) => (
+              {(mode === "refund" ? refundModes : modes).map((m) => (
                 <button
                   key={m}
                   type="button"
                   role="radio"
                   aria-checked={payMode === m}
-                  onClick={() => setPayMode(m)}
+                  onClick={() => {
+                    setPayMode(m)
+                    setReasonCode("")
+                  }}
                   className={
                     "min-h-11 rounded-lg border px-3 py-1.5 text-sm font-medium " +
                     (payMode === m
@@ -607,7 +738,56 @@ export default function SecurityDepositPanel(props: {
             </div>
           )}
 
-          {(mode === "collect" || mode === "refund") && !modes.length && <NoPaymentMethods currency={loc.currency} />}
+          {(mode === "collect" || mode === "refund") && !(mode === "refund" ? refundModes : modes).length && <NoPaymentMethods currency={loc.currency} />}
+
+          {mode === "refund" && isNativeRefund && isCrossTenderRefund && (
+            <div className="space-y-2 rounded-lg border border-warning-line bg-warning-subtle px-3 py-2 text-xs text-warning-ink">
+              <p>{t("A different payment method always needs a supervisor and a reason.")}</p>
+              {crossReasons.length > 0 && (
+                <label className="block">
+                  <span className="mb-1 block font-medium text-secondary-ink">{t("Cross-tender reason")}</span>
+                  <select
+                    aria-label={t("Cross-tender reason")}
+                    className={inputCls}
+                    value={reasonCode}
+                    onChange={(e) => setReasonCode(e.target.value)}
+                  >
+                    <option value="">{t("Select…")}</option>
+                    {crossReasons.map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.description}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
+
+          {mode === "refund" && isNativeRefund && depositRefundOptions?.lanes?.L3?.enabled && (
+            <div>
+              <span className="mb-1 block text-xs font-medium text-secondary-ink">{t("Refund lane")}</span>
+              <div role="radiogroup" aria-label={t("Refund lane")} className="flex flex-wrap gap-2">
+                {(["desk", "treasury"] as const).map((laneOpt) => (
+                  <button
+                    key={laneOpt}
+                    type="button"
+                    role="radio"
+                    aria-checked={refundLaneChoice === laneOpt}
+                    onClick={() => setRefundLaneChoice(laneOpt)}
+                    className={
+                      "min-h-11 rounded-lg border px-3 py-1.5 text-sm font-medium " +
+                      (refundLaneChoice === laneOpt
+                        ? "border-accent-control bg-accent-subtle text-accent-ink"
+                        : "border-line bg-surface text-secondary-ink")
+                    }
+                  >
+                    {laneOpt === "desk" ? t("Desk payout") : t("Treasury / Approvals")}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {mode !== "authorize" && mode !== "increment" && (
             <label className="block">
@@ -680,7 +860,7 @@ export default function SecurityDepositPanel(props: {
             </p>
           )}
 
-          {mode === "refund" && d.folio_credit < d.held && (
+          {mode === "refund" && !isNativeRefund && d.folio_credit < d.held && (
             <p className="text-xs text-warning-ink">
               {t("The folio only has {amt} in credit - settle the bill first, or let the deposit cover it.", {
                 amt: fmt(d.folio_credit),

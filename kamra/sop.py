@@ -623,7 +623,7 @@ def evaluate_checkout_step(step: dict, context: dict) -> dict:
 		settlement_tip = None
 		if "settled" in context and "blockers" in context:
 			# Checkout already accounts for refund holds and formats the exact amount.
-			settlement_tip = next((b.get("message") for b in blockers if b.get("code") in ("owed", "refund")), None)
+			settlement_tip = next((b.get("message") for b in blockers if b.get("code") in ("owed", "refund", "deposit_refund")), None)
 		elif owed > eps:
 			settlement_tip = _("Collect {0} before departure.").format(
 				format_money(symbol, owed, currency=currency, decimals=decimals))

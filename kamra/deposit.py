@@ -1140,7 +1140,8 @@ def refund_deposit(reservation: str, amount: float | None = None,
 	form = frappe.local.form_dict or {}
 	rpc = "kamra.api.refund_security_deposit"
 	request = getattr(frappe.local, "request", None)
-	if folio is None and (form.get("cmd") == rpc or (request and request.path.endswith("/method/" + rpc))):
+	req_path = getattr(request, "path", "") or ""
+	if folio is None and (form.get("cmd") == rpc or req_path.endswith("/method/" + rpc)):
 		folio = form.get("folio")
 	names = guest_security_windows(res.name, res.property, for_update=True)
 	if not names or (folio is not None and folio not in names):
@@ -1396,7 +1397,29 @@ def deposit_state(res) -> dict:
 	else:
 		due = max(0.0, _round_currency(_money(required) - _money(collected), rplaces))
 
+	from kamra import refunds as refund_mod
+
+	native_dep = refund_mod.native_ready_deposit()
+	refund_lane = "native" if native_dep else "legacy"
+	refund_options = None
+	refund_policy = None
+	if native_dep and folio and guest_visible:
+		try:
+			folio_doc = frappe.get_doc("Folio", folio.name)
+			refund_options = refund_mod.options(folio_doc).get("deposit")
+			limit, approver_role = refund_mod.approval_policy(res.property)
+			refund_policy = {
+				"limit": limit,
+				"approver_role": approver_role,
+				"within_limit": bool(held > cash_eps and held <= limit),
+			}
+		except Exception:
+			refund_options = None
+
 	cash_blocks_checkout = res.status == "Checked In" and held > cash_eps
+	if cash_blocks_checkout and native_dep:
+		if refund_mod.checkout_deposit_credit(res.name, _money(held), res.property) >= _money(held):
+			cash_blocks_checkout = False
 	preauth_blocks_checkout = _card_hold_blocks_checkout(res, eff, eps)
 
 	return {
@@ -1415,6 +1438,9 @@ def deposit_state(res) -> dict:
 		"reason": row.reason if row else None,
 		"folio": folio.name if guest_visible else None,
 		"folio_credit": max(0.0, -flt(folio.balance)) if folio else 0.0,
+		"refund_lane": refund_lane,
+		"refund_options": refund_options,
+		"refund_policy": refund_policy,
 		"preauth_hold": eff["preauth_hold"],
 		"gateway_auth_ref": eff["gateway_auth_ref"],
 		"card_brand": eff["card_brand"],

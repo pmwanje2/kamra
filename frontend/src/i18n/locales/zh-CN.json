@@ -8227,5 +8227,22 @@
   "{expected} was closed manually by {who} at {when}. The property's current open business date is now {current}. No changes were made to {current}.": "{expected} 已由 {who} 于 {when} 手动关闭。酒店当前开放的营业日现为 {current}。未对 {current} 做任何更改。",
   "{h}h {m}m before normal window": "早于正常窗口 {h} 小时 {m} 分钟",
   "{m}m before normal window": "早于正常窗口 {m} 分钟",
-  "{n} / 15 min characters": "{n} / 最少 15 个字符"
+  "{n} / 15 min characters": "{n} / 最少 15 个字符",
+  "Amount (available {amt})": "金额（可用 {amt}）",
+  "Deposit refund request {pe} created — awaiting approval.": "押金退款申请 {pe} 已创建 — 等待审批。",
+  "Deposit refund request {pe} ready for desk payout.": "押金退款申请 {pe} 已就绪，可在前台支付。",
+  "Deposit refund request {pe} sent for treasury release.": "押金退款申请 {pe} 已提交资金部门放款。",
+  "Desk payout": "前台支付",
+  "Governed refund workflow": "受控退款审批流程",
+  "Pending deposit refund requests": "待处理的押金退款申请",
+  "Refund lane": "退款通道",
+  "Request deposit refund": "申请退还押金",
+  "Request refund {amt}": "申请退款 {amt}",
+  "Security deposit refund at check-out": "退房时退还押金",
+  "Security deposit refund due: {amount}": "待退押金：{amount}",
+  "Security deposit refund pending: {currency} {amount} (awaiting {role})": "押金退款待处理：{currency} {amount}（等待{role}）",
+  "Security deposit refund requests": "押金退款申请",
+  "Treasury": "资金部",
+  "Treasury / Approvals": "资金部 / 审批",
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "前台最高可直接支付 {amt}；超出额度或更换退款方式需经{role}审批。"
 }

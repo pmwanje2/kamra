@@ -3575,3 +3575,5 @@ Too early to close business date {0}. Normal close window opens at {1}.,Il est t
 Your role is not authorized to override an early business-date close.,Votre rôle n'est pas autorisé à déroger au blocage de clôture anticipée.
 expected_business_date is required (YYYY-MM-DD). Reload End of Day and try again.,expected_business_date est requis (AAAA-MM-JJ). Rechargez la clôture de journée et réessayez.
 expected_business_date must be a valid YYYY-MM-DD date.,expected_business_date doit être une date valide au format AAAA-MM-JJ.
+Request the deposit refund ({0}) before departure.,Demandez le remboursement de la caution ({0}) avant le départ.
+Revise or replace the pending deposit refund. It exceeds the available deposit.,Modifiez ou remplacez le remboursement de caution en attente. Il dépasse la caution disponible.

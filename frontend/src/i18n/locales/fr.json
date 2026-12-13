@@ -8729,5 +8729,22 @@
   "{expected} was closed manually by {who} at {when}. The property's current open business date is now {current}. No changes were made to {current}.": "Le {expected} a été clôturé manuellement par {who} le {when}. La date d'exploitation ouverte actuelle de l'établissement est désormais le {current}. Aucune modification n'a été apportée au {current}.",
   "{h}h {m}m before normal window": "{h} h {m} min avant la fenêtre normale",
   "{m}m before normal window": "{m} min avant la fenêtre normale",
-  "{n} / 15 min characters": "{n} / 15 caractères min."
+  "{n} / 15 min characters": "{n} / 15 caractères min.",
+  "Amount (available {amt})": "Montant (disponible {amt})",
+  "Deposit refund request {pe} created — awaiting approval.": "Demande de remboursement de caution {pe} créée — en attente d’approbation.",
+  "Deposit refund request {pe} ready for desk payout.": "Demande de remboursement de caution {pe} prête pour versement à la réception.",
+  "Deposit refund request {pe} sent for treasury release.": "Demande de remboursement de caution {pe} transmise à la trésorerie pour règlement.",
+  "Desk payout": "Versement à la réception",
+  "Governed refund workflow": "Circuit de remboursement contrôlé",
+  "Pending deposit refund requests": "Demandes de remboursement de caution en attente",
+  "Refund lane": "Voie de remboursement",
+  "Request deposit refund": "Demander le remboursement de la caution",
+  "Request refund {amt}": "Demander le remboursement de {amt}",
+  "Security deposit refund at check-out": "Remboursement de caution au départ",
+  "Security deposit refund due: {amount}": "Caution à rembourser : {amount}",
+  "Security deposit refund pending: {currency} {amount} (awaiting {role})": "Remboursement de caution en attente : {currency} {amount} (en attente de {role})",
+  "Security deposit refund requests": "Demandes de remboursement de caution",
+  "Treasury": "Trésorerie",
+  "Treasury / Approvals": "Trésorerie / Approbations",
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Jusqu’à {amt} peuvent être versés à la réception ; un montant supérieur ou un autre moyen de règlement nécessite l’approbation de {role}."
 }

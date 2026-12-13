@@ -523,7 +523,7 @@ export async function call<T = unknown>(
     const { pin, supervisor_pin, pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? pin ?? supervisor_pin }
   } else if (method === "kamra.api.post_discount" || method === "kamra.api.decide_allowance" || method === "kamra.api.request_folio_refund"
-    || method === "kamra.api.pay_out_folio_refund" || method === "kamra.api.correct_folio_payment") {
+    || method === "kamra.api.request_security_deposit_refund" || method === "kamra.api.pay_out_folio_refund" || method === "kamra.api.correct_folio_payment") {
     const { pin, supervisor_pin, pin_secret, confirm_pin_secret, ...fields } = params
     params = { ...fields, pin_secret: pin_secret ?? pin }
     if (method === "kamra.api.decide_allowance" || method === "kamra.api.correct_folio_payment") params.confirm_pin_secret = confirm_pin_secret ?? supervisor_pin

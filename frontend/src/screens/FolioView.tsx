@@ -1036,17 +1036,33 @@ function LiveFolioView() {
       <PendingRefundStatus rows={data.pending_refunds} />
       {refundBlock?.folio === name && <details className="mb-3 print:hidden">
         <summary>{t("Refund requests")}</summary>
-        <CheckoutRefund folio={name} options={refundBlock} actions={refundBlock.actions} busy={busy}
-          fmt={value => fmtMoney(value, money)} homeCurrency={docCurrency} receipt={() => load()}
-          run={async (fn, moneyAction = true) => {
-            setBusy(true)
-            try {
-              if (moneyAction) await runWithPin(fn, true)
-              else await fn()
-              load()
-            } catch (e) { setError(serverError(e)) }
-            finally { setBusy(false) }
-          }} />
+        <div className="space-y-3">
+          <CheckoutRefund folio={name} options={refundBlock} actions={refundBlock.actions} busy={busy}
+            fmt={value => fmtMoney(value, money)} homeCurrency={docCurrency} receipt={() => load()}
+            run={async (fn, moneyAction = true) => {
+              setBusy(true)
+              try {
+                if (moneyAction) await runWithPin(fn, true)
+                else await fn()
+                load()
+              } catch (e) { setError(serverError(e)) }
+              finally { setBusy(false) }
+            }} />
+          {refundBlock.deposit && (refundBlock.deposit.due > 0 || refundBlock.deposit.pending_requests.length > 0) && (
+            <CheckoutRefund folio={name} reservation={refundBlock.deposit.reservation ?? undefined} options={refundBlock.deposit}
+              actions={refundBlock.deposit.actions ?? []} busy={busy}
+              fmt={value => fmtMoney(value, money)} homeCurrency={docCurrency} receipt={() => load()}
+              run={async (fn, moneyAction = true) => {
+                setBusy(true)
+                try {
+                  if (moneyAction) await runWithPin(fn, true)
+                  else await fn()
+                  load()
+                } catch (e) { setError(serverError(e)) }
+                finally { setBusy(false) }
+              }} />
+          )}
+        </div>
       </details>}
       {preArrival && <p role="status" className="mb-4 rounded-lg bg-info-subtle p-3 text-info-ink print:hidden">
         {t("No charges are posted before arrival. Print the pro forma for the stay estimate, or the deposit receipt for money received.")}

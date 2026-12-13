@@ -6,13 +6,14 @@ import { Button } from "./ui/button"
 export interface Capability {
   id: string
   folio: string
+  kind?: "folio" | "deposit_refund"
   payment_entry?: string
   enabled: boolean
   hidden?: boolean
   why?: string
 }
 type Approver = { user: string; full_name: string }
-interface Pending {
+export interface Pending {
   name: string
   workflow_state: string
   paid_amount: number
@@ -26,6 +27,9 @@ interface Pending {
   approvers: Approver[]
 }
 export interface RefundOptions {
+  kind?: "folio" | "deposit_refund"
+  folio?: string
+  reservation?: string | null
   treasury_only?: boolean
   due: number
   available?: number
@@ -33,13 +37,16 @@ export interface RefundOptions {
   enabled_modes: string[]
   cash_modes: string[]
   cross_tender_reasons: { code: string; description: string }[]
-  lanes: { L1: { enabled: boolean; limit: number }; L2?: { enabled?: boolean } }
+  lanes: { L1: { enabled: boolean; limit: number }; L2?: { enabled?: boolean }; L3?: { enabled?: boolean } }
   cash_payout: { enabled: boolean }
+  can_checkout_with_pending_refund?: boolean
   pending_requests: Pending[]
+  deposit?: RefundOptions | null
+  actions?: Capability[]
 }
 type Run = (fn: (pin?: string) => Promise<unknown>, money?: boolean) => Promise<void>
 
-function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions: Capability[]; busy: boolean; run: Run; retry: () => void}) {
+export function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions: Capability[]; busy: boolean; run: Run; retry?: () => void}) {
   const { t } = useT()
   const [reference, setReference] = useState("")
   const [user, setUser] = useState("")
@@ -74,22 +81,23 @@ function PendingRequest({ pe, actions, busy, run, retry }: {pe: Pending; actions
       <input value={reference} onChange={e => setReference(e.target.value)} />
       <Button disabled={busy || !reference.trim()} onClick={() => void submit("kamra.api.pay_out_folio_refund", {reference_no:reference})}>{t("Pay Out")}</Button>
     </label>}
-    {action("retry_refund")?.enabled && <Button disabled={busy} onClick={retry}>{t("Retry")}</Button>}
+    {action("retry_refund")?.enabled && retry && <Button disabled={busy} onClick={retry}>{t("Retry")}</Button>}
     {action("withdraw_refund")?.enabled && <Button disabled={busy} onClick={() => void submit("kamra.api.withdraw_folio_refund")}>{t("Withdraw")}</Button>}
   </article>
 }
 
-export default function CheckoutRefund({ folio, options, actions, fmt, busy, run, receipt, homeCurrency }: {
-  homeCurrency?: string; folio: string; options: RefundOptions; actions: Capability[]; fmt: (amount: number) => string
+export default function CheckoutRefund({ folio, reservation, options, actions, fmt, busy, run, receipt, homeCurrency }: {
+  homeCurrency?: string; folio: string; reservation?: string; options: RefundOptions; actions: Capability[]; fmt: (amount: number) => string
   busy: boolean; run: Run; receipt: (payment: string) => void
 }) {
   const { t } = useT()
+  const isDeposit = options.kind === "deposit_refund"
   const [selected, setSelected] = useState("")
   const [retryAmount, setRetryAmount] = useState<number | null>(null)
   const [override, setOverride] = useState("")
   const [reason, setReason] = useState("")
   const [ref, setRef] = useState("")
-  const [note, setNote] = useState(t("Refund of overpayment at check-out"))
+  const [note, setNote] = useState(isDeposit ? t("Security deposit refund at check-out") : t("Refund of overpayment at check-out"))
   const receiptSelect = useRef<HTMLSelectElement>(null)
   const keys = useRef(new Map<string,string>())
   const available = options.tenders.filter(p => p.refundable > 0)
@@ -98,25 +106,52 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
   const mode = override || source?.default_refund_mode || source?.mode || ""
   const cross = mode !== source?.mode
   const amount = Math.min(options.available ?? options.due, source?.refundable ?? 0, retryAmount ?? Infinity)
-  const caps = actions.filter(a => a.folio === folio && !a.hidden)
-  const local = caps.some(a => a.id === "refund_local" && a.enabled)
-  const request = caps.find(a => a.id === "request_refund")
+  const pendingNames = new Set(options.pending_requests.map(pe => pe.name))
+  const caps = actions.filter(a => a.folio === folio && !a.hidden && (
+    isDeposit
+      ? (a.kind === "deposit_refund" || a.id === "request_deposit_refund" || a.id === "request_deposit_treasury_refund" || (a.payment_entry ? pendingNames.has(a.payment_entry) : false))
+      : a.kind !== "deposit_refund"
+  ))
+  const local = !isDeposit && caps.some(a => a.id === "refund_local" && a.enabled)
+  const request = isDeposit
+    ? (caps.find(a => a.id === "request_deposit_refund") ?? caps.find(a => a.id === "request_refund"))
+    : caps.find(a => a.id === "request_refund")
   const l1 = !options.treasury_only && !cross && options.lanes.L1.enabled && amount <= options.lanes.L1.limit
-  const treasury = caps.some(a => a.id === "request_treasury_refund" && a.enabled)
+  const treasury = isDeposit
+    ? caps.some(a => (a.id === "request_deposit_treasury_refund" || a.id === "request_treasury_refund") && a.enabled)
+    : caps.some(a => a.id === "request_treasury_refund" && a.enabled)
   const remoteApproval = treasury && (options.treasury_only || (!l1 && options.lanes.L2?.enabled === false))
   const noTill = !local && (options.cash_modes ?? []).includes(mode) && !options.cash_payout.enabled
   const send = (lane: "desk" | "treasury") => run(async pin => {
     if (!source) return
-    const intent = JSON.stringify([source.row, source.refundable, options.due, amount, mode, reason, lane, note])
+    const intent = JSON.stringify([isDeposit ? "deposit" : "folio", source.row, source.refundable, options.due, amount, mode, reason, lane, note])
     const key = keys.current.get(intent) || newIdempotencyKey()
     keys.current.set(intent, key)
-    const args = {folio, payment_row:source.row, amount, idempotency_key:key}
     if (local) {
-      const result = await call<{refund?:string}>("kamra.api.refund_folio_payment", {...args, mode, reason:note})
+      const result = await call<{refund?:string}>("kamra.api.refund_folio_payment", {folio, payment_row:source.row, amount, idempotency_key:key, mode, reason:note})
       if (result?.refund) receipt(result.refund)
+    } else if (isDeposit) {
+      const result = await call<{payment_entry:string; needs_approval:boolean}>("kamra.api.request_security_deposit_refund", {
+        reservation: reservation || options.reservation || undefined,
+        folio,
+        source_row: source.row,
+        amount,
+        idempotency_key: key,
+        ...(pin ? {pin_secret:pin} : {}),
+        destination_mode: mode,
+        reason_code: cross ? reason : "REF-DEP",
+        note,
+        lane,
+      })
+      if (lane === "treasury") await call("kamra.api.send_refund_for_release", {payment_entry:result.payment_entry})
+      else if (l1 && !noTill && !result.needs_approval) {
+        await call("kamra.api.pay_out_folio_refund", {payment_entry:result.payment_entry, reference_no:ref, ...(pin ? {pin_secret:pin} : {})})
+        setRef("")
+      }
+      setRetryAmount(null)
     } else {
       const result = await call<{payment_entry:string; needs_approval:boolean}>("kamra.api.request_folio_refund", {
-        ...args, ...(pin ? {pin_secret:pin} : {}), destination_mode:mode, reason_code:cross ? reason : "REF-OVER", note, lane,
+        folio, payment_row:source.row, amount, idempotency_key:key, ...(pin ? {pin_secret:pin} : {}), destination_mode:mode, reason_code:cross ? reason : "REF-OVER", note, lane,
       })
       if (lane === "treasury") await call("kamra.api.send_refund_for_release", {payment_entry:result.payment_entry})
       else if (l1 && !noTill && !result.needs_approval) {
@@ -127,8 +162,11 @@ export default function CheckoutRefund({ folio, options, actions, fmt, busy, run
     }
   })
   const invalid = busy || !options.enabled_modes.includes(mode) || (!local && cross && !reason)
+  const heading = isDeposit
+    ? (options.due > 0 ? t("Security deposit refund due: {amount}", {amount:fmt(options.due)}) : t("Security deposit refund requests"))
+    : (options.due > 0 ? t("The guest is owed {amount}", {amount:fmt(options.due)}) : t("Refund requests"))
   return <section className="space-y-3 rounded-lg border p-4">
-    <h3>{options.due > 0 ? t("The guest is owed {amount}", {amount:fmt(options.due)}) : t("Refund requests")} · {folio}</h3>
+    <h3>{heading} · {folio}</h3>
     {request?.why === "bridge_upgrade_required" && <p>{t("Native refund requests are unavailable on this site.")}</p>}
     {(local || request?.enabled) && source && amount > 0 && <>
       <label>{t("Original receipt")}
