@@ -2609,3 +2609,10 @@ KMR-SET-004: Folio residual includes both an exchange difference (9400) and a pa
 Invalid settlement tolerance limit for {0}. Enter positive finite amounts or percentages.,{0} 的结算容差限额无效。请输入正的有限金额或百分比。
 Request the deposit refund ({0}) before departure.,请在退房前申请退还押金（{0}）。
 Revise or replace the pending deposit refund. It exceeds the available deposit.,请修改或替换待处理的押金退款申请，其金额超出了可用押金余额。
+"KMR-DEP-002: Deposit refund requests are not yet enabled for this property's accounting setup. Use the standard deposit refund action if available, or ask your administrator to enable deposit refund requests. Nothing was paid out.",KMR-DEP-002：本酒店的财务配置尚未启用押金退款申请。如可用请使用常规押金退款操作，或请联系管理员启用押金退款申请。未支付任何款项。
+KMR-DEP-003: Select a held security-deposit receipt on this stay with funds available to refund. Nothing was paid out.,KMR-DEP-003：请选择本次入住中仍有可退余额的已收押金收据。未支付任何款项。
+KMR-DEP-003: Only {0} of the security deposit is still available to refund ({1} is already requested). Lower the amount. Nothing was paid out.,KMR-DEP-003：押金仅剩 {0} 可退（已申请 {1}）。请调低金额。未支付任何款项。
+KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower the amount or leave the receipt unselected to refund across all held receipts. Nothing was paid out.,KMR-DEP-003：押金收据 {1} 仅剩 {0} 可退。请调低金额，或不指定单张收据以按所有已收押金收据自动分配退款。未支付任何款项。
+KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003：押金退款申请金额超出了该押金收据的剩余余额。请调低金额。未支付任何款项。
+KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003：押金退款申请金额超出了剩余已收押金余额。请调低金额。未支付任何款项。
+Your role cannot submit deposit refunds for treasury approval.,您的角色无权提交押金退款以供资金部审批。

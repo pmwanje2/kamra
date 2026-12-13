@@ -471,7 +471,7 @@ export default function CheckOutDialog(props: {
   })
   const folioLink = (f: string) => toFullPath(`/billing/${encodeURIComponent(f)}`)
   const blockersFor = (step: StepKey) => (ctx?.blockers ?? []).filter((b) => b.step === step &&
-    !["owed", "refund"].includes(b.code))
+    !["owed", "refund", "deposit_refund"].includes(b.code))
 
   const settleProblems = blockersFor("settle")
   const reviewProblems = blockersFor("review")
@@ -876,7 +876,7 @@ export default function CheckOutDialog(props: {
   const blockersHere: Blocker[] = !ctx ? [] : current === "review" ? reviewProblems
     : current === "company" ? blockersFor("company")
     : current === "settle" ? settleProblems
-    : current === "confirm" ? ctx.blockers.filter((b) => !["owed", "refund", "credit_blocked"].includes(b.code))
+    : current === "confirm" ? ctx.blockers.filter((b) => !["owed", "refund", "deposit_refund", "credit_blocked"].includes(b.code))
     : []
 
   // ---- footer: what Continue means on each step ----------------------
@@ -1845,7 +1845,7 @@ export default function CheckOutDialog(props: {
 
           {current === "confirm" && (
             <div className="space-y-4">
-              <Problems items={ctx.blockers.filter((b) => !["owed", "refund", "credit_blocked"].includes(b.code))}
+              <Problems items={ctx.blockers.filter((b) => !["owed", "refund", "deposit_refund", "credit_blocked"].includes(b.code))}
                 folioLink={folioLink} />
               <Section title={t("Ready to check out")}>
                 <ul className="space-y-1 text-sm text-secondary-ink">

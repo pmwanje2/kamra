@@ -65,10 +65,15 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	refund_due      what the guest is owed back
 	to_city_ledger  [(folio, company, balance)] check-out will move
 	"""
+	from kamra import refunds as refunds_mod
 	from kamra.folio import project_settlement_balances, settlement_balance
 	from kamra.ledger import _money, company_payer_of, home_currency
-	from kamra.refunds import checkout_credit, checkout_deposit_credit, native_ready, native_ready_deposit
 	from kamra.settings import get_setting
+
+	checkout_credit = refunds_mod.checkout_credit
+	native_ready = refunds_mod.native_ready
+	native_ready_deposit = getattr(refunds_mod, "native_ready_deposit", None)
+	checkout_deposit_credit = getattr(refunds_mod, "checkout_deposit_credit", None)
 
 	res_prop = frappe.db.get_value("Reservation", reservation, "property")
 	folio_rows = frappe.get_all(
@@ -86,9 +91,11 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	owed = Decimal(0)
 	folio_refund = Decimal(0)
 	folio_pending = Decimal(0)
-	defer_refunds = get_setting(res_prop, "checkout_with_pending_refund") and native_ready()
+	defer_setting = bool(get_setting(res_prop, "checkout_with_pending_refund"))
+	defer_refunds = defer_setting and native_ready()
 	refund_currency = home_currency(res_prop) if defer_refunds else None
-	dep_native = native_ready_deposit()
+	dep_native = bool(callable(native_ready_deposit) and native_ready_deposit())
+	defer_deposit = bool(defer_setting and dep_native and callable(checkout_deposit_credit))
 	to_city_ledger: list[tuple[str, str, float]] = []
 	folios = []
 	guest_docs = []
@@ -101,11 +108,11 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 		# carry real fractional debt even in a whole-unit property currency.
 		refund_doc = f
 		balance = float(f.balance or 0)
-		lock_folio = bool(lock_refunds and (refund_currency or (dep_native and f.folio_type == "Guest")))
+		lock_folio = bool(lock_refunds and (refund_currency or (defer_deposit and f.folio_type == "Guest")))
 		if lock_folio:
 			refund_doc = frappe.get_doc("Folio", f.name, for_update=True)
 			balance = float(settlement_balance(refund_doc, for_update=True) or 0)
-		if dep_native and f.folio_type == "Guest":
+		if defer_deposit and f.folio_type == "Guest":
 			guest_docs.append(refund_doc)
 		payer = company_payer_of(f) if balance > 0 else None
 		if payer:
@@ -127,14 +134,14 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 					"Security Deposit",
 					{"reservation": reservation},
 					"balance",
-					for_update=bool(lock_refunds and dep_native),
+					for_update=bool(lock_refunds and defer_deposit),
 				)
 			),
 			res_places,
 		)
 		if dep_held > res_eps:
 			deposit_refund = _money(dep_held)
-			if dep_native:
+			if defer_deposit:
 				deposit_pending = checkout_deposit_credit(
 					reservation,
 					deposit_refund,
@@ -657,8 +664,13 @@ def _checkout_context(reservation: str) -> dict:
 				"main_mode": _main_mode(doc.payments, modes),
 				"charges": lines,
 			})
+		import inspect
+
 		from kamra.deposit import deposit_state
-		deposit = deposit_state(res)
+		if "include_refund_options" in inspect.signature(deposit_state).parameters:
+			deposit = deposit_state(res, include_refund_options=False)
+		else:
+			deposit = deposit_state(res)
 		credit = None
 		if in_house and not nights_error and pos["to_city_ledger"]:
 			from kamra.credit import (_for_ui, can_override,
@@ -695,14 +707,13 @@ def _checkout_context(reservation: str) -> dict:
 		                 "message": msg})
 
 	# --- the money plan: guest side only, through the existing writers ------
-	from kamra.refunds import bridge_site, checkout_blocks
+	from kamra.refunds import checkout_blocks
 
 	collect: list[dict] = []
 	refunds: list[dict] = []
 	held = _r(deposit.get("held"), places)
 	dep_folio = deposit.get("folio")
 	dep_native = deposit.get("refund_lane") == "native"
-	dep_bridged = dep_native or bool(dep_folio and bridge_site(frappe.get_doc("Folio", dep_folio)))
 	dep_plan_item = None
 	if held > eps and dep_folio:
 		dep_row = next((f for f in own if f["folio"] == dep_folio), None)
@@ -773,7 +784,7 @@ def _checkout_context(reservation: str) -> dict:
 	till_open = till["open"]
 	money_due = bool(
 		collect
-		or any(r["kind"] == "deposit" and not r.get("native") and not dep_bridged for r in refunds)
+		or any(r["kind"] == "deposit" and not r.get("native") for r in refunds)
 		or any(
 			a["id"] == "refund_local" and (a["enabled"] or a.get("why") == "no_open_till")
 			for a in refund_actions
@@ -835,7 +846,7 @@ def _checkout_context(reservation: str) -> dict:
 		                 .format(f"{symbol}{_fmt_money(owed, display_places)}")})
 	unreserved_dep = pos.get("unreserved_deposit_refund", 0.0)
 	unreserved_folio = pos.get("unreserved_folio_refund", max(0.0, refund_to_settle - unreserved_dep))
-	if unreserved_dep > eps and (dep_native or dep_bridged):
+	if unreserved_dep > eps and dep_native:
 		dep_places = _settlement_places(display_places, unreserved_dep)
 		blockers.append({
 			"code": "deposit_refund",
@@ -845,7 +856,7 @@ def _checkout_context(reservation: str) -> dict:
 			"message": _("Request the deposit refund ({0}) before departure.")
 			.format(f"{symbol}{_fmt_money(unreserved_dep, dep_places)}"),
 		})
-	folio_refund_to_settle = unreserved_folio if (dep_native or dep_bridged) else refund_to_settle
+	folio_refund_to_settle = unreserved_folio if dep_native else refund_to_settle
 	if folio_refund_to_settle > eps:
 		refund_places = _settlement_places(display_places, folio_refund_to_settle)
 		blockers.append({"code": "refund", "step": "settle", "amount": folio_refund_to_settle,
@@ -966,7 +977,7 @@ def _checkout_context(reservation: str) -> dict:
 			"can_refund_deposit": (
 				bool(dep_block and any(a["id"] == "request_deposit_refund" and a["enabled"] for a in dep_block.get("actions", ())))
 				if dep_native
-				else (False if dep_bridged else (held > eps and bool(dep_folio)))
+				else (held > eps and bool(dep_folio))
 			),
 			"can_withhold_deposit": held > eps and in_house,
 		},

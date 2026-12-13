@@ -1251,7 +1251,7 @@ def _capture_voucher_matches_folio(entry, folio):
 	return bool(voucher and voucher.docstatus == 1 and (voucher.get("kamra_ref") or "").strip() in ("", folio))
 
 
-def deposit_state(res) -> dict:
+def deposit_state(res, *, include_refund_options: bool = True) -> dict:
 	"""What the deposit panel shows: the policy, what is held or authorized,
 	what came out, and which actions are open right now."""
 	if isinstance(res, str):
@@ -1403,7 +1403,7 @@ def deposit_state(res) -> dict:
 	refund_lane = "native" if native_dep else "legacy"
 	refund_options = None
 	refund_policy = None
-	if native_dep and folio and guest_visible:
+	if include_refund_options and native_dep and folio and guest_visible:
 		try:
 			folio_doc = frappe.get_doc("Folio", folio.name)
 			refund_options = refund_mod.options(folio_doc).get("deposit")
@@ -1413,12 +1413,18 @@ def deposit_state(res) -> dict:
 				"approver_role": approver_role,
 				"within_limit": bool(held > cash_eps and held <= limit),
 			}
-		except Exception:
+		except frappe.PermissionError as exc:
+			if getattr(exc, "__frappe_exc_id", None):
+				frappe.clear_last_message()
 			refund_options = None
 
 	cash_blocks_checkout = res.status == "Checked In" and held > cash_eps
 	if cash_blocks_checkout and native_dep:
-		if refund_mod.checkout_deposit_credit(res.name, _money(held), res.property) >= _money(held):
+		from kamra.settings import get_setting
+
+		if get_setting(res.property, "checkout_with_pending_refund") and refund_mod.checkout_deposit_credit(
+			res.name, _money(held), res.property
+		) >= _money(held):
 			cash_blocks_checkout = False
 	preauth_blocks_checkout = _card_hold_blocks_checkout(res, eff, eps)
 

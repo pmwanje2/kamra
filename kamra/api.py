@@ -1179,10 +1179,22 @@ def refund_security_deposit(reservation: str, amount: float | None = None,
 	"""Refund what is still held (all of it by default). Routes through the
 	governed native deposit refund lane when enabled; otherwise preserves the
 	legacy local deposit refund path and K-DEP-1 fail-fast guard."""
-	from kamra.refunds import native_ready_deposit, request_deposit_refund
+	from kamra.refunds import (
+		deterministic_deposit_refund_key,
+		native_ready_deposit,
+		request_deposit_refund,
+	)
 
 	if native_ready_deposit():
-		key = (idempotency_key or "").strip() or f"dep-rfd-{frappe.generate_hash(length=12)}"
+		key = (idempotency_key or "").strip() or deterministic_deposit_refund_key(
+			reservation=reservation,
+			folio=folio,
+			source_row=source_row,
+			amount=amount,
+			destination_mode=mode,
+			reason_code=reason_code,
+			lane=lane,
+		)
 		return request_deposit_refund(
 			reservation,
 			amount,

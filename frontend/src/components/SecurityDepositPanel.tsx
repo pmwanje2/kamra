@@ -188,10 +188,28 @@ export default function SecurityDepositPanel(props: {
     d.preauth_hold || authorizedAmt > eps || d.status === "Authorized" || d.status === "Released" || d.status === "Expired",
   )
   const freeRefundable = isNativeRefund && depositRefundOptions?.available !== undefined ? depositRefundOptions.available : d.held
-  const defaultNativeSource = depositRefundOptions?.tenders?.find((row) => row.refundable > 0)
+  const refundableNativeTenders = (depositRefundOptions?.tenders ?? []).filter((row) => row.refundable > 0)
+  const defaultNativeSource = refundableNativeTenders[0]
   const lastCollectedMode = [...d.history].reverse().find((h) => h.kind === "Collected")?.mode
   const sourceMode = defaultNativeSource?.mode || lastCollectedMode || ""
-  const isCrossTenderRefund = isNativeRefund && mode === "refund" && Boolean(sourceMode) && Boolean(payMode) && payMode !== sourceMode
+  const plannedRefundAmount = Number(amount) > 0 ? Number(amount) : freeRefundable
+  const plannedNativeTenders = (() => {
+    const out: typeof refundableNativeTenders = []
+    let rem = plannedRefundAmount
+    for (const row of refundableNativeTenders) {
+      if (rem <= eps) break
+      out.push(row)
+      rem -= row.refundable
+    }
+    return out
+  })()
+  const isCrossTenderRefund =
+    isNativeRefund &&
+    mode === "refund" &&
+    Boolean(payMode) &&
+    (plannedNativeTenders.length > 0
+      ? plannedNativeTenders.some((row) => row.mode !== payMode)
+      : Boolean(sourceMode) && payMode !== sourceMode)
   const crossReasons = depositRefundOptions?.cross_tender_reasons ?? []
   const nothingYet = d.status === "None" && d.history.length === 0 && !hasPreauth
   if (nothingYet && !props.canStart) return null
@@ -288,7 +306,9 @@ export default function SecurityDepositPanel(props: {
             note: text.trim() || undefined,
             idempotency_key: refundKey,
             lane: refundLaneChoice,
-            ...(defaultNativeSource?.row ? { source_row: defaultNativeSource.row } : {}),
+            ...(refundableNativeTenders.length === 1 && defaultNativeSource?.row
+              ? { source_row: defaultNativeSource.row }
+              : {}),
             ...(d.folio ? { folio: d.folio } : {}),
             ...(pin ? { pin_secret: pin } : {}),
           })
@@ -326,19 +346,39 @@ export default function SecurityDepositPanel(props: {
           capture_mode?: string
           pending_payment_entry?: string
           payment_entry?: string
+          payment_entries?: string[]
+          drafts?: { payment_entry: string; workflow_state?: string; needs_approval?: boolean; lane?: string }[]
           workflow_state?: string
           needs_approval?: boolean
           lane?: string
         }>(method, args)
-        if (mode === "refund" && isNativeRefund && result?.payment_entry) {
-          if (refundLaneChoice === "treasury" && result.workflow_state === "Draft") {
-            await call("kamra.api.send_refund_for_release", { payment_entry: result.payment_entry })
+        const createdDrafts = result?.drafts?.length
+          ? result.drafts
+          : result?.payment_entry
+            ? [
+                {
+                  payment_entry: result.payment_entry,
+                  workflow_state: result.workflow_state,
+                  needs_approval: result.needs_approval,
+                  lane: result.lane,
+                },
+              ]
+            : []
+        if (mode === "refund" && isNativeRefund && createdDrafts.length > 0) {
+          if (refundLaneChoice === "treasury") {
+            for (const draft of createdDrafts) {
+              if (draft.workflow_state === "Draft") {
+                await call("kamra.api.send_refund_for_release", { payment_entry: draft.payment_entry })
+              }
+            }
           }
+          const peList = createdDrafts.map((dr) => dr.payment_entry).join(", ")
+          const anyNeedsApproval = createdDrafts.some((dr) => dr.needs_approval)
           const msg = refundLaneChoice === "treasury"
-            ? t("Deposit refund request {pe} sent for treasury release.", { pe: result.payment_entry })
-            : result.needs_approval
-              ? t("Deposit refund request {pe} created — awaiting approval.", { pe: result.payment_entry })
-              : t("Deposit refund request {pe} ready for desk payout.", { pe: result.payment_entry })
+            ? t("Deposit refund request {pe} sent for treasury release.", { pe: peList })
+            : anyNeedsApproval
+              ? t("Deposit refund request {pe} created — awaiting approval.", { pe: peList })
+              : t("Deposit refund request {pe} ready for desk payout.", { pe: peList })
           setRefundNotice({ deposit: d, message: msg })
           setRefundKey(newIdempotencyKey())
         }
