@@ -1,5 +1,6 @@
 """Checkout adapter for SiteOps' governed native Payment Entry refund workflow."""
 
+import hashlib
 import json
 import math
 from decimal import Decimal
@@ -11,6 +12,83 @@ SCRIPT = "hospitality_kamra.correct_folio_payment"
 LEGACY_WITHDRAW = "Withdraw Legacy Refund"
 ACTIVE_STATES = ("Draft", "Pending Approval", "Refund Approved")
 CLOSED_TILL = "KMR-RFD-003: Open your till to pay out cash, or refund to how the guest paid."
+
+
+def _kmr_dep_002_message() -> str:
+	return frappe._(
+		"KMR-DEP-002: Deposit refund requests are not yet enabled for this property's accounting setup. "
+		"Use the standard deposit refund action if available, or ask your administrator to enable deposit refund requests. "
+		"Nothing was paid out."
+	)
+
+
+def _kmr_dep_003_source_message() -> str:
+	return frappe._(
+		"KMR-DEP-003: Select a held security-deposit receipt on this stay with funds available to refund. "
+		"Nothing was paid out."
+	)
+
+
+def _script_text(script) -> str:
+	if not script:
+		return ""
+	if isinstance(script, dict):
+		return script.get("script") or ""
+	return getattr(script, "script", "") or ""
+
+
+def _chunk_key_prefix(key: str) -> str:
+	if len(key) <= 90:
+		return f"{key}:"
+	digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+	return f"m-{digest}:"
+
+
+def _chunk_idempotency_key(key: str, idx: int, total: int) -> str:
+	if total <= 1:
+		return key
+	return f"{_chunk_key_prefix(key)}{idx}"
+
+
+def _matches_excluded_key(row_key: str | None, exclude_key: str | None) -> bool:
+	if not exclude_key or not row_key:
+		return False
+	if row_key == exclude_key:
+		return True
+	prefix = _chunk_key_prefix(exclude_key)
+	return row_key.startswith(prefix) and row_key[len(prefix):].isdigit()
+
+
+def deterministic_deposit_refund_key(
+	reservation=None,
+	folio=None,
+	source_row=None,
+	amount=None,
+	destination_mode=None,
+	reason_code=None,
+	lane="desk",
+) -> str:
+	"""Deterministic idempotency key for legacy refund_security_deposit callers routed to the governed lane."""
+	if amount is None:
+		norm_amt = "full"
+	else:
+		try:
+			norm_amt = f"{float(amount):.6f}"
+		except (TypeError, ValueError):
+			norm_amt = str(amount)
+	payload = "|".join(
+		[
+			str(reservation or "").strip(),
+			str(folio or "").strip(),
+			str(source_row or "").strip(),
+			norm_amt,
+			str(destination_mode or "").strip(),
+			str(reason_code or "").strip(),
+			str(lane or "desk").strip(),
+		]
+	)
+	digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+	return f"dep-rfd-{digest}"
 
 
 def bridge_site(doc):
@@ -61,7 +139,7 @@ def native_ready():
 	script = get_bridge_script(SCRIPT)
 	if (
 		not script
-		or "guest_refund" not in (script.script or "")
+		or "guest_refund" not in _script_text(script)
 		or not frappe.db.exists("DocType", "Payment Entry")
 	):
 		return False
@@ -80,6 +158,65 @@ def native_ready():
 			)
 		)
 	)
+
+
+def native_ready_deposit():
+	if not native_ready():
+		return False
+	from kamra.erp_bridge import get_bridge_script
+
+	script = get_bridge_script(SCRIPT)
+	return bool(script and "deposit_refund" in _script_text(script))
+
+
+def _pe_has_payment_kind():
+	if not frappe.db.exists("DocType", "Payment Entry"):
+		return False
+	get_meta = getattr(frappe, "get_meta", None)
+	if not callable(get_meta):
+		return False
+	not_found = getattr(frappe, "DoesNotExistError", None)
+	try:
+		meta = get_meta("Payment Entry")
+	except Exception as exc:
+		if isinstance(not_found, type) and isinstance(exc, not_found):
+			return False
+		raise
+	return bool(meta and meta.has_field("kamra_payment_kind"))
+
+
+def _is_deposit_pe(pe, doc=None):
+	if pe.get("kamra_payment_kind") == "Security Deposit":
+		return True
+	if doc is not None and pe.get("kamra_correction_row"):
+		source = next((p for p in (doc.get("payments") or ()) if p.name == pe.kamra_correction_row), None)
+		if source and source.get("payment_kind") == "Security Deposit":
+			return True
+	return False
+
+
+def deposit_checkout_governed(pe):
+	"""OD-6: deposit refund clears checkout only once approved (Refund Approved)
+	or already submitted for approval (Pending Approval) — never while an
+	unsubmitted desk or treasury Draft sits outside any approver queue."""
+	if pe.workflow_state not in ACTIVE_STATES or not pe.get("kamra_refund_destination"):
+		return False
+	return pe.workflow_state in ("Refund Approved", "Pending Approval")
+
+
+def _can_submit_treasury_refund() -> bool:
+	if not interactive():
+		return False
+	wf = frappe.db.get_value("Workflow", {"document_type": "Payment Entry", "is_active": 1})
+	if not wf:
+		return False
+	edges = frappe.get_all(
+		"Workflow Transition",
+		filters={"parent": wf, "state": "Draft", "action": "Submit for Approval"},
+		fields=["action", "allowed"],
+	)
+	roles = set(frappe.get_roles())
+	return any(e.get("allowed") in roles for e in edges)
 
 
 def request_policy(prop, *, foreign_currency=None):
@@ -190,19 +327,25 @@ def draft_request(doc, args):
 	from kamra.api import _booked_correction_script, _execute_correction_script
 	from kamra.ledger import home_currency
 
+	is_deposit = args.get("action") == "deposit_refund"
 	script = _booked_correction_script(doc, args["payment_row"], "correct_folio_payment")
-	if not script or not native_ready():
+	if is_deposit:
+		if not script or not native_ready_deposit():
+			frappe.throw(_kmr_dep_002_message(), frappe.ValidationError)
+	elif not script or not native_ready():
 		frappe.throw("Native refund requests are unavailable on this site.")
-	result = _execute_correction_script(
-		script,
-		{
-			**args,
-			"row_name": args["payment_row"],
-			"refund_amount": args["amount"],
-			"reason_text": args["note"],
-			"new_payment_mode": args["destination_mode"],
-		},
-	)
+	payload = {
+		**args,
+		"row_name": args["payment_row"],
+		"refund_amount": args["amount"],
+		"reason_text": args["note"],
+		"new_payment_mode": args["destination_mode"],
+	}
+	if is_deposit:
+		payload.setdefault("source_row", args["payment_row"])
+		if doc.get("reservation"):
+			payload.setdefault("reservation", doc.reservation)
+	result = _execute_correction_script(script, payload)
 	pe, _ = locked_request(
 		result.get("payment_entry") or result.get("name"), destination_mode=args["destination_mode"],
 		allow_unrecorded=not result.get("idempotent_replay"),
@@ -215,6 +358,7 @@ def draft_request(doc, args):
 		or ((pe.docstatus or pe.workflow_state != "Draft") and not result.get("idempotent_replay"))
 		or bool(pe.kamra_cross_tender) != bool(args["cross_tender"])
 		or pe.kamra_correction_lane != args["lane"]
+		or (is_deposit and _pe_has_payment_kind() and pe.get("kamra_payment_kind") != "Security Deposit")
 	):
 		frappe.throw("KMR-RFD-002: Native refund does not match the original request.")
 	if args["kamra_agent_origin"] and pe.get("kamra_agent_origin") not in (1, "1"):
@@ -292,6 +436,245 @@ def request(
 			kamra_agent_origin=origin,
 			cross_tender=cross,
 		),
+	)
+
+
+def _deposit_held_balance(dep) -> Decimal:
+	collected = Decimal(str(dep.get("collected_amount") or 0))
+	refunded = Decimal(str(dep.get("refunded_amount") or 0))
+	withheld = Decimal(str(dep.get("withheld_amount") or 0))
+	held = max(Decimal(0), collected - refunded - withheld)
+	if dep.get("balance") is not None:
+		held = min(held, max(Decimal(0), Decimal(str(dep.balance))))
+	return held
+
+
+def request_deposit_refund(
+	reservation,
+	amount=None,
+	destination_mode=None,
+	reason_code=None,
+	note="",
+	pin=None,
+	idempotency_key="",
+	*,
+	lane="desk",
+	source_row=None,
+	folio=None,
+):
+	"""Request a governed security-deposit refund through the correction bridge."""
+	if not native_ready_deposit():
+		frappe.throw(_kmr_dep_002_message(), frappe.ValidationError)
+	key = (idempotency_key or "").strip()
+	if not key or len(key) > 100 or lane not in ("desk", "treasury"):
+		frappe.throw("A request key, positive amount, reason and valid refund lane are required.")
+	if lane == "treasury" and not _can_submit_treasury_refund():
+		frappe.throw(
+			frappe._("Your role cannot submit deposit refunds for treasury approval."),
+			frappe.PermissionError,
+		)
+	amount_val = None
+	if amount is not None:
+		try:
+			amount_val = float(amount)
+		except (TypeError, ValueError):
+			frappe.throw("Enter a positive refund amount.")
+		if not math.isfinite(amount_val) or amount_val <= 0:
+			frappe.throw("Enter a positive refund amount.")
+
+	if not reservation and folio:
+		reservation = frappe.db.get_value("Folio", folio, "reservation")
+	if not reservation:
+		frappe.throw(_kmr_dep_003_source_message(), frappe.ValidationError)
+
+	from frappe.utils import flt
+
+	from kamra.authz import assert_property_access
+	from kamra.folio import (
+		_security_deposit_row_ids,
+		allocate_historical_security_refunds,
+		guest_security_windows,
+		lock_guest_deposit_windows,
+		refundable_security_on_folio,
+	)
+	from kamra.ledger import _currency_places, _fmt_currency, home_currency
+
+	# Lock order (§1.1): Reservation -> guest deposit windows -> Folios -> Security Deposit -> draft PEs.
+	res = frappe.get_doc("Reservation", reservation, for_update=True)
+	assert_property_access(res.property)
+	lock_guest_deposit_windows(res.name)
+	window_names = guest_security_windows(res.name, res.property, for_update=True)
+	if not window_names or (folio and folio not in window_names):
+		frappe.throw(_kmr_dep_003_source_message(), frappe.ValidationError)
+	windows = []
+	for wname in window_names:
+		wdoc = frappe.get_doc("Folio", wname, for_update=True)
+		windows.append((wdoc, _security_deposit_row_ids(wdoc)))
+
+	dep_name = frappe.db.get_value("Security Deposit", {"reservation": res.name}, "name", for_update=True)
+	if not dep_name:
+		frappe.throw(_kmr_dep_003_source_message(), frappe.ValidationError)
+	dep = frappe.get_doc("Security Deposit", dep_name, for_update=True)
+
+	home = home_currency(res.property)
+	rplaces = _currency_places(res.property)
+	dep_holds_by_window = {}
+	total_open_drafts = Decimal(0)
+	for wdoc, _ in windows:
+		holds = active_holds(wdoc.name, home, lock=True, deposit=True, doc=wdoc, exclude_key=key)
+		if None in holds.values():
+			frappe.throw("An existing refund has no verified home-currency amount.")
+		dep_holds_by_window[wdoc.name] = holds
+		total_open_drafts += sum(holds.values(), Decimal(0))
+
+	held = _deposit_held_balance(dep)
+	free_held = max(Decimal(0), held - total_open_drafts)
+	amt = (
+		Decimal(str(flt(free_held, rplaces)))
+		if amount_val is None
+		else Decimal(str(flt(amount_val, rplaces)))
+	)
+	if amt <= 0:
+		frappe.throw("Enter a positive refund amount.")
+	if amt > free_held:
+		frappe.throw(
+			frappe._(
+				"KMR-DEP-003: Only {0} of the security deposit is still available to refund "
+				"({1} is already requested). Lower the amount. Nothing was paid out."
+			).format(_fmt_currency(free_held, rplaces), _fmt_currency(total_open_drafts, rplaces)),
+			frappe.ValidationError,
+		)
+
+	historical = allocate_historical_security_refunds(windows, Decimal(str(dep.get("refunded_amount") or 0)))
+	win_remaining = {}
+	candidates = []
+	for wdoc, sec_idx in reversed(windows):
+		if folio and wdoc.name != folio:
+			continue
+		win_avail = refundable_security_on_folio(wdoc, sec_idx, historical.get(wdoc.name, Decimal(0)))
+		win_holds = dep_holds_by_window.get(wdoc.name, {})
+		win_free = max(Decimal(0), win_avail - sum(win_holds.values(), Decimal(0)))
+		win_remaining[wdoc.name] = win_free
+		for p in reversed(wdoc.get("payments") or ()):
+			if (
+				p.get("payment_kind") != "Security Deposit"
+				or Decimal(str(p.get("amount") or 0)) <= 0
+				or not p.get("payment_entry")
+			):
+				continue
+			row_rem = remaining_refundable(wdoc, p)
+			row_held = win_holds.get(p.name, Decimal(0))
+			row_free = max(Decimal(0), min(row_rem - row_held, win_free))
+			candidates.append((wdoc, p, row_free))
+
+	allocations = []
+	if source_row:
+		match = next((c for c in candidates if c[1].name == source_row), None)
+		if not match:
+			frappe.throw(_kmr_dep_003_source_message(), frappe.ValidationError)
+		target_doc, source, row_free = match
+		if amt > row_free:
+			frappe.throw(
+				frappe._(
+					"KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. "
+					"Lower the amount or leave the receipt unselected to refund across all held receipts. "
+					"Nothing was paid out."
+				).format(_fmt_currency(row_free, rplaces), source.name),
+				frappe.ValidationError,
+			)
+		allocations.append((target_doc, source, amt))
+	else:
+		if not candidates:
+			frappe.throw(_kmr_dep_003_source_message(), frappe.ValidationError)
+		remaining = amt
+		for target_doc, source, row_free in candidates:
+			if remaining <= 0:
+				break
+			w_left = win_remaining.get(target_doc.name, Decimal(0))
+			avail_chunk = min(row_free, w_left)
+			take = Decimal(str(flt(min(remaining, avail_chunk), rplaces)))
+			if take <= 0:
+				continue
+			allocations.append((target_doc, source, take))
+			win_remaining[target_doc.name] = max(Decimal(0), w_left - take)
+			remaining -= take
+		if remaining > 0:
+			allocatable = amt - remaining
+			frappe.throw(
+				frappe._(
+					"KMR-DEP-003: Only {0} of the security deposit is still available to refund "
+					"({1} is already requested). Lower the amount. Nothing was paid out."
+				).format(_fmt_currency(allocatable, rplaces), _fmt_currency(total_open_drafts, rplaces)),
+				frappe.ValidationError,
+			)
+
+	prepared = []
+	for target_doc, source, chunk_amt in allocations:
+		mode = destination_mode or source.mode
+		currency = None
+		if mode == source.mode:
+			currency = frappe.db.get_value("Payment Entry", source.payment_entry, "paid_to_account_currency")
+		modes, reasons = request_policy(target_doc.property, foreign_currency=currency)
+		cross = int(mode != source.mode)
+		code = (reason_code or "").strip() or ("" if cross else "REF-DEP")
+		if mode not in modes or (cross and code not in {r["code"] for r in reasons}):
+			frappe.throw("Choose an enabled tender and a valid cross-tender refund reason.")
+		prepared.append((target_doc, source, chunk_amt, mode, cross, code))
+
+	origin = guard_request_pin(prepared[0][0], pin)
+	total_chunks = len(prepared)
+	savepoint = f"dep_rfd_{frappe.generate_hash(length=8)}" if total_chunks > 1 else None
+	if savepoint:
+		frappe.db.savepoint(savepoint)
+	drafts = []
+	try:
+		for idx, (target_doc, source, chunk_amt, mode, cross, code) in enumerate(prepared, start=1):
+			chunk_key = _chunk_idempotency_key(key, idx, total_chunks)
+			chunk_amount = flt(chunk_amt, rplaces)
+			result = draft_request(
+				target_doc,
+				dict(
+					action="deposit_refund",
+					folio=target_doc.name,
+					reservation=res.name,
+					payment_row=source.name,
+					source_row=source.name,
+					amount=chunk_amount,
+					reason_code=code,
+					note=note or "",
+					idempotency_key=chunk_key,
+					destination_mode=mode,
+					lane=lane,
+					kamra_agent_origin=origin,
+					cross_tender=cross,
+				),
+			)
+			result["kind"] = "deposit_refund"
+			result["folio"] = target_doc.name
+			result["source_row"] = source.name
+			result["amount"] = chunk_amount
+			drafts.append(result)
+	except Exception:
+		if savepoint:
+			frappe.db.rollback(save_point=savepoint)
+		raise
+	if savepoint:
+		frappe.db.release_savepoint(savepoint)
+
+	first = drafts[0]
+	return dict(
+		payment_entry=first["payment_entry"],
+		workflow_state=first["workflow_state"],
+		lane=first["lane"],
+		needs_approval=any(d["needs_approval"] for d in drafts),
+		cross_tender=int(any(d["cross_tender"] for d in drafts)),
+		idempotent_replay=int(all(d["idempotent_replay"] for d in drafts)),
+		kind="deposit_refund",
+		folio=first["folio"],
+		source_row=first["source_row"],
+		amount=flt(amt, rplaces),
+		payment_entries=[d["payment_entry"] for d in drafts],
+		drafts=drafts,
 	)
 
 
@@ -459,8 +842,21 @@ def home_amount(pe, currency):
 	return None
 
 
-def active_holds(folio, currency, *, lock=False, checkout_doc=None):
+def active_holds(folio, currency, *, lock=False, checkout_doc=None, deposit=False, doc=None, exclude_key=None):
 	"""Home-currency holds by receipt. None means an active hold has no verifiable value."""
+	fields = [
+		"kamra_correction_row",
+		"base_paid_amount",
+		*(["workflow_state", "owner", "kamra_correction_lane", "kamra_refund_destination",
+		   "kamra_cross_tender", "kamra_agent_origin"] if checkout_doc else []),
+		*(["kamra_payment_kind"] if _pe_has_payment_kind() else []),
+		*(["kamra_correction_key"] if exclude_key else []),
+		"paid_from_account_currency",
+		"source_exchange_rate",
+		"received_amount",
+		"paid_to_account_currency",
+		"paid_amount",
+	]
 	rows = frappe.db.get_values(
 		"Payment Entry",
 		{
@@ -472,24 +868,24 @@ def active_holds(folio, currency, *, lock=False, checkout_doc=None):
 			"kamra_correction_lane": ["in", ["desk", "treasury"]],
 			"workflow_state": ["in", ACTIVE_STATES],
 		},
-		[
-			"kamra_correction_row",
-			"base_paid_amount",
-			*(["workflow_state", "owner", "kamra_correction_lane", "kamra_refund_destination",
-			   "kamra_cross_tender", "kamra_agent_origin"] if checkout_doc else []),
-			"paid_from_account_currency",
-			"source_exchange_rate",
-			"received_amount",
-			"paid_to_account_currency",
-			"paid_amount",
-		],
+		fields,
 		as_dict=True,
 		for_update=lock,
 	)
 	holds = {}
+	ref_doc = doc or checkout_doc
 	for row in rows:
-		if checkout_doc and not governed_pending(row, checkout_doc):
+		if _matches_excluded_key(row.get("kamra_correction_key"), exclude_key):
 			continue
+		is_dep = _is_deposit_pe(row, ref_doc)
+		if deposit != is_dep:
+			continue
+		if checkout_doc:
+			if deposit:
+				if not deposit_checkout_governed(row):
+					continue
+			elif not governed_pending(row, checkout_doc):
+				continue
 		key = row.kamra_correction_row
 		amount = home_amount(row, currency)
 		total = holds.get(key, Decimal(0))
@@ -508,7 +904,41 @@ def check_reserved_credit(doc, pe):
 	"""A new charge or refund can change the available credit while approval is pending."""
 	from kamra.ledger import home_currency
 
-	holds = active_holds(doc.name, home_currency(doc.property), lock=True)
+	home = home_currency(doc.property)
+	if _is_deposit_pe(pe, doc):
+		holds = active_holds(doc.name, home, lock=True, deposit=True, doc=doc)
+		if None in holds.values():
+			frappe.throw("An existing refund has no verified home-currency amount.")
+		source = next((p for p in doc.payments if p.name == pe.kamra_correction_row), None)
+		if not source or source.get("payment_kind") != "Security Deposit":
+			frappe.throw(_kmr_dep_003_source_message(), frappe.ValidationError)
+		remaining = remaining_refundable(doc, source)
+		if holds.get(source.name, Decimal(0)) > remaining:
+			frappe.throw(
+				frappe._(
+					"KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. "
+					"Lower the amount. Nothing was paid out."
+				),
+				frappe.ValidationError,
+			)
+		if doc.get("reservation") and frappe.db.exists("DocType", "Security Deposit"):
+			dep = frappe.db.get_value(
+				"Security Deposit",
+				{"reservation": doc.reservation},
+				["collected_amount", "refunded_amount", "withheld_amount", "balance"],
+				as_dict=True,
+				for_update=True,
+			)
+			if dep and sum(holds.values(), Decimal(0)) > _deposit_held_balance(dep):
+				frappe.throw(
+					frappe._(
+						"KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. "
+						"Lower the amount. Nothing was paid out."
+					),
+					frappe.ValidationError,
+				)
+		return
+	holds = active_holds(doc.name, home, lock=True, doc=doc)
 	if None in holds.values():
 		frappe.throw("An existing refund has no verified home-currency amount.")
 	source = next(p for p in doc.payments if p.name == pe.kamra_correction_row)
@@ -556,7 +986,7 @@ def submit_payment(pe, doc, reference, action, tender):
 
 	check_reserved_credit(doc, pe)
 	check_payout_tender(doc, pe, tender)
-	if doc.get("charges"):
+	if doc.get("charges") and not _is_deposit_pe(pe, doc):
 		from kamra.settlement_difference import reconcile_linked_difference
 		source = next(p for p in doc.payments if p.name == pe.kamra_correction_row)
 		if reconcile_linked_difference(doc, source):
@@ -698,6 +1128,7 @@ def options(doc):
 	due = max(0, -Decimal(str(folio_balance(doc))))
 	bridge = bridge_site(doc)
 	ready = bridge and native_ready()
+	deposit_ready = bridge and native_ready_deposit()
 	roles = set(frappe.get_roles())
 	reader = bool(roles.intersection(set(ROLES) | set(ADMIN)))
 	desk = interactive() and bool(roles.intersection({"Front Desk", "Hotel Admin", *ADMIN}))
@@ -710,25 +1141,27 @@ def options(doc):
 	till = till_state(prop)
 	session = till["session"]
 	cash_enabled = bool(session) if bridge else till["open"]
-	fields = [
-		"name",
-		"workflow_state",
-		"paid_amount",
-		"received_amount",
-		"paid_to_account_currency",
-		"base_paid_amount",
-		"paid_from_account_currency",
-		"source_exchange_rate",
-		"mode_of_payment",
-		"kamra_cross_tender",
-		"kamra_correction_lane",
-		"kamra_correction_row",
-		"modified_by",
-		"owner",
-		"custom_refund_approved_amount",
-	]
-	candidates = (
-		frappe.get_all(
+	candidates = []
+	if ready and reader:
+		fields = [
+			"name",
+			"workflow_state",
+			"paid_amount",
+			"received_amount",
+			"paid_to_account_currency",
+			"base_paid_amount",
+			"paid_from_account_currency",
+			"source_exchange_rate",
+			"mode_of_payment",
+			"kamra_cross_tender",
+			"kamra_correction_lane",
+			"kamra_correction_row",
+			"modified_by",
+			"owner",
+			"custom_refund_approved_amount",
+			*(["kamra_payment_kind"] if _pe_has_payment_kind() else []),
+		]
+		candidates = frappe.get_all(
 			"Payment Entry",
 			filters={
 				"docstatus": 0,
@@ -739,31 +1172,41 @@ def options(doc):
 			},
 			fields=[*fields, "kamra_refund_destination"],
 		)
-		if ready and reader
-		else []
-	)
 	pending = []
-	reserved = active_holds(doc.name, home) if ready and reader else {}
+	dep_pending = []
+	reserved = active_holds(doc.name, home, doc=doc) if ready and reader else {}
 	actions = []
+	dep_actions = []
+
+	def _record_action(target, id, enabled, why="", *, pe=None, hidden=False, kind=None):
+		entry_dict = dict(
+			id=id,
+			enabled=bool(enabled),
+			hidden=hidden,
+			why="" if enabled else why,
+			folio=doc.name,
+			payment_entry=pe,
+		)
+		if kind:
+			entry_dict["kind"] = kind
+		target.append(entry_dict)
 
 	def action(id, enabled, why="", *, pe=None, hidden=False):
-		actions.append(
-			dict(
-				id=id,
-				enabled=bool(enabled),
-				hidden=hidden,
-				why="" if enabled else why,
-				folio=doc.name,
-				payment_entry=pe,
-			)
-		)
+		_record_action(actions, id, enabled, why, pe=pe, hidden=hidden)
+
+	def dep_action(id, enabled, why="", *, pe=None, hidden=False):
+		_record_action(dep_actions, id, enabled, why, pe=pe, hidden=hidden, kind="deposit_refund")
 
 	modes_by_currency = {}
 	for pe in candidates:
 		entry = frappe.get_doc("Payment Entry", pe.name)
 		if not frappe.has_permission("Payment Entry", "read", doc=entry):
 			continue
-		pending.append(pe)
+		is_dep = _is_deposit_pe(pe, doc)
+		if is_dep and not deposit_ready:
+			continue
+		(dep_pending if is_dep else pending).append(pe)
+		emit = dep_action if is_dep else action
 		pe["destination_tender"] = _payout_tender(doc, pe)
 		amount_home = home_amount(pe, home)
 		pe["home_amount"] = float(amount_home) if amount_home is not None else None
@@ -786,7 +1229,7 @@ def options(doc):
 			if pe["destination_tender"] not in modes_by_currency.get(currency, ()):
 				payable = False
 				payout_reason = "currency_unavailable"
-		action(
+		emit(
 			"pay_out_refund",
 			desk and pe.get("kamra_refund_destination") and pe.kamra_correction_lane == "desk" and payable and (session or not cash),
 			payout_reason, pe=pe.name,
@@ -805,7 +1248,7 @@ def options(doc):
 				):
 					verified.append(candidate)
 		pe["approvers"] = verified
-		action(
+		emit(
 			"approve_refund",
 			interactive()
 			and verified
@@ -815,13 +1258,13 @@ def options(doc):
 			"supervisor_required",
 			pe=pe.name,
 		)
-		action(
+		emit(
 			"send_refund_for_release",
 			interactive() and pe.get("kamra_refund_destination") and "Submit for Approval" in transitions,
 			"unavailable",
 			pe=pe.name,
 		)
-		action(
+		emit(
 			"withdraw_refund",
 			pe.owner == frappe.session.user
 			and (
@@ -903,6 +1346,103 @@ def options(doc):
 		"bridge_upgrade_required" if bridge and not ready else "unavailable",
 		hidden=not bridge,
 	)
+	lanes = dict(
+		L1=dict(
+			enabled=bool(desk and desk_edge and limit > 0),
+			limit=limit,
+			why="" if desk and desk_edge and limit > 0 else "approval_required",
+		),
+		L2=dict(enabled=bool(ready and approvers), approver_role=role, approvers=approvers),
+		L3=dict(enabled=bool(ready and release_edge)),
+	)
+	cash_payout = dict(enabled=cash_enabled, session=session, why="" if cash_enabled else "no_open_till")
+	cash_modes = [m for m in modes if payment_tender_type(m, prop) in ("Cash", "Foreign Cash")]
+
+	deposit_group = None
+	if deposit_ready:
+		dep_reserved = active_holds(doc.name, home, deposit=True, doc=doc) if reader else {}
+		dep_due = Decimal(0)
+		if doc.get("reservation") and frappe.db.exists("DocType", "Security Deposit"):
+			dep_row = frappe.db.get_value(
+				"Security Deposit",
+				{"reservation": doc.reservation},
+				["collected_amount", "refunded_amount", "withheld_amount", "balance"],
+				as_dict=True,
+			)
+			if dep_row:
+				dep_due = _deposit_held_balance(dep_row)
+		dep_tenders = []
+		for p in reversed(doc.payments):
+			if p.amount <= 0 or p.get("payment_kind") != "Security Deposit" or not p.get("payment_entry"):
+				continue
+			left = remaining_refundable(doc, p)
+			held_row = dep_reserved.get(p.name, 0)
+			dep_tenders.append(
+				dict(
+					row=p.name,
+					mode=p.mode,
+					default_refund_mode=p.mode,
+					received=p.amount,
+					refunded=float(Decimal(str(p.amount)) - left),
+					reserved=float(held_row) if held_row is not None else None,
+					refundable=float(max(0, left - held_row)) if held_row is not None else 0,
+					payment_entry=p.get("payment_entry"),
+					currency=home,
+				)
+			)
+		dep_available = (
+			Decimal(0)
+			if None in dep_reserved.values()
+			else max(Decimal(0), dep_due - sum(dep_reserved.values(), Decimal(0)))
+		)
+		dep_actor = bool(roles.intersection({"Front Desk", "Finance", "Hotel Admin", *ADMIN}))
+		can_request_deposit = bool(
+			can_create
+			and dep_actor
+			and modes
+			and dep_available > 0
+			and any(t["refundable"] > 0 and (t["mode"] in modes or reasons) for t in dep_tenders)
+		)
+		for pe in dep_pending:
+			if pe.workflow_state == "Rejected":
+				can_retry_dep = can_request_deposit and pe["destination_tender"] in modes and any(
+					t["row"] == pe.kamra_correction_row and t["refundable"] > 0 for t in dep_tenders
+				)
+				dep_action("retry_refund", can_retry_dep, "credit_unavailable", pe=pe.name)
+		dep_action(
+			"request_deposit_treasury_refund",
+			can_request_deposit and interactive() and release_edge,
+			"unavailable",
+			hidden=not can_request_deposit,
+		)
+		dep_action(
+			"request_deposit_refund",
+			can_request_deposit,
+			"unavailable",
+		)
+		deposit_group = dict(
+			kind="deposit_refund",
+			folio=doc.name,
+			reservation=doc.get("reservation"),
+			due=float(dep_due),
+			available=float(dep_available),
+			tenders=dep_tenders,
+			enabled_modes=modes,
+			cross_tender_reasons=reasons,
+			cash_modes=cash_modes,
+			lanes=lanes,
+			cash_payout=cash_payout,
+			can_checkout_with_pending_refund=bool(
+				dep_due
+				and reader
+				and doc.get("reservation")
+				and get_setting(prop, "checkout_with_pending_refund")
+				and checkout_deposit_credit(doc.reservation, dep_due, prop, folios=[doc]) == dep_due
+			),
+			pending_requests=dep_pending,
+			actions=dep_actions,
+		)
+
 	return dict(
 		due=float(due),
 		treasury_only=closed_retry,
@@ -910,17 +1450,9 @@ def options(doc):
 		tenders=tenders,
 		enabled_modes=modes,
 		cross_tender_reasons=reasons,
-		cash_modes=[m for m in modes if payment_tender_type(m, prop) in ("Cash", "Foreign Cash")],
-		lanes=dict(
-			L1=dict(
-				enabled=bool(desk and desk_edge and limit > 0),
-				limit=limit,
-				why="" if desk and desk_edge and limit > 0 else "approval_required",
-			),
-			L2=dict(enabled=bool(ready and approvers), approver_role=role, approvers=approvers),
-			L3=dict(enabled=bool(ready and release_edge)),
-		),
-		cash_payout=dict(enabled=cash_enabled, session=session, why="" if cash_enabled else "no_open_till"),
+		cash_modes=cash_modes,
+		lanes=lanes,
+		cash_payout=cash_payout,
 		can_checkout_with_pending_refund=bool(
 			due and ready and reader and get_setting(prop, "checkout_with_pending_refund")
 			and checkout_credit(doc, due, home) == due
@@ -928,36 +1460,50 @@ def options(doc):
 		checkout_with_pending_refund=int(get_setting(prop, "checkout_with_pending_refund") or 0),
 		pending_requests=pending,
 		actions=actions,
+		deposit=deposit_group,
 	)
 
 
 def checkout_blocks(plan, guest_folios):
 	credits = {item["folio"]: item["amount"] for item in plan if item["kind"] == "folio"}
-	if not guest_folios and not credits:
+	dep_credits = {item["folio"]: item["amount"] for item in plan if item["kind"] == "deposit"}
+	if not guest_folios and not credits and not dep_credits:
 		return {}
 	from kamra.authz import ADMIN
 
 	if not (set(ADMIN) | set(ROLES)).intersection(frappe.get_roles()):
 		return {}
 	# A later charge can exhaust a credit while its draft still needs withdrawal.
+	pending_folios = set()
 	other_folios = sorted(set(guest_folios).difference(credits))
 	if other_folios and native_ready():
-		pending_folios = frappe.get_all(
-			"Payment Entry",
-			filters={
-				"docstatus": 0,
-				"payment_type": "Pay",
-				"kamra_ref": ["in", other_folios],
-				"kamra_correction_key": ["is", "set"],
-				"kamra_correction_lane": ["in", ["desk", "treasury"]],
-			},
-			pluck="kamra_ref",
-			distinct=True,
+		pending_folios = set(
+			frappe.get_all(
+				"Payment Entry",
+				filters={
+					"docstatus": 0,
+					"payment_type": "Pay",
+					"kamra_ref": ["in", other_folios],
+					"kamra_correction_key": ["is", "set"],
+					"kamra_correction_lane": ["in", ["desk", "treasury"]],
+				},
+				pluck="kamra_ref",
+				distinct=True,
+			)
 		)
-		credits.update(dict.fromkeys(pending_folios, 0))
 
+	dep_ready = native_ready_deposit()
+	target_folios = list(
+		dict.fromkeys(
+			[
+				*credits.keys(),
+				*(dep_credits.keys() if dep_ready else ()),
+				*sorted(pending_folios),
+			]
+		)
+	)
 	blocks = {}
-	for folio, amount in credits.items():
+	for folio in target_folios:
 		try:
 			block = options(frappe.get_doc("Folio", folio))
 		except frappe.PermissionError as exc:
@@ -965,14 +1511,28 @@ def checkout_blocks(plan, guest_folios):
 			if getattr(exc, "__frappe_exc_id", None):
 				frappe.clear_last_message()
 			continue
-		if not amount and not block["pending_requests"]:
-			continue
-		due = Decimal(str(block["due"]))
-		held_credit = max(0, due - Decimal(str(block["available"])))
-		projected_due = min(due, Decimal(str(amount)))
-		block["due"] = float(projected_due)
-		block["available"] = float(max(0, projected_due - held_credit))
-		blocks[folio] = block
+		amount = credits.get(folio, 0)
+		if amount or block.get("pending_requests"):
+			due = Decimal(str(block["due"]))
+			held_credit = max(0, due - Decimal(str(block["available"])))
+			projected_due = min(due, Decimal(str(amount)))
+			block["due"] = float(projected_due)
+			block["available"] = float(max(0, projected_due - held_credit))
+			blocks[folio] = block
+		dep_block = block.get("deposit") if dep_ready else None
+		dep_amount = dep_credits.get(folio, 0)
+		if dep_block and (dep_amount or dep_block.get("pending_requests")):
+			dep_due = Decimal(str(dep_block["due"]))
+			dep_held = max(0, dep_due - Decimal(str(dep_block["available"])))
+			projected_dep = min(dep_due, Decimal(str(dep_amount))) if dep_amount else dep_due
+			dep_block = {
+				**dep_block,
+				"kind": "deposit_refund",
+				"folio": folio,
+				"due": float(projected_dep),
+				"available": float(max(0, projected_dep - dep_held)),
+			}
+			blocks[f"deposit:{folio}"] = dep_block
 	return blocks
 
 def governed_pending(pe, doc):
@@ -1009,6 +1569,59 @@ def checkout_credit(folio, due, currency, *, lock=False):
 	return covered_credit(True, due, governed)
 
 
+def checkout_deposit_credit(reservation, due, prop, *, lock=False, folios=None):
+	"""OD-6: count deposit refund holds that are Refund Approved or Pending Approval (never unsubmitted Drafts)."""
+	if not reservation or not due or due <= 0 or not native_ready_deposit():
+		return Decimal(0)
+	from kamra.folio import guest_security_windows
+	from kamra.ledger import home_currency
+
+	currency = home_currency(prop)
+	if folios is None:
+		names = guest_security_windows(reservation, prop, for_update=lock)
+		docs = [frappe.get_doc("Folio", name, for_update=lock) for name in names]
+	else:
+		docs = [
+			f if f.get("payments") is not None else frappe.get_doc("Folio", f.name, for_update=lock)
+			for f in folios
+		]
+	if not docs:
+		return Decimal(0)
+
+	governed_total = Decimal(0)
+	reserved_total = Decimal(0)
+	for doc in docs:
+		governed = active_holds(doc.name, currency, lock=lock, checkout_doc=doc, deposit=True, doc=doc)
+		reserved = active_holds(doc.name, currency, lock=lock, deposit=True, doc=doc)
+		if any(v is None or not Decimal(v).is_finite() or v <= 0 for v in reserved.values()):
+			if lock:
+				frappe.throw(
+					frappe._("Revise or replace the pending deposit refund. It exceeds the available deposit.")
+				)
+			return Decimal(0)
+		sources = {
+			p.name: p for p in (doc.get("payments") or ()) if p.get("payment_kind") == "Security Deposit"
+		}
+		if any(
+			key not in sources or value > remaining_refundable(doc, sources[key])
+			for key, value in reserved.items()
+		):
+			if lock:
+				frappe.throw(
+					frappe._("Revise or replace the pending deposit refund. It exceeds the available deposit.")
+				)
+			return Decimal(0)
+		reserved_total += sum(reserved.values(), Decimal(0))
+		governed_total += sum(governed.values(), Decimal(0))
+	if reserved_total > due:
+		if lock:
+			frappe.throw(
+				frappe._("Revise or replace the pending deposit refund. It exceeds the available deposit.")
+			)
+		return Decimal(0)
+	return governed_total if governed_total <= due else Decimal(0)
+
+
 def refund_overdue(created, now, hours):
 	from datetime import timedelta
 
@@ -1020,17 +1633,25 @@ def pending_entries(prop, folio=None):
 		return []
 	pe = frappe.qb.DocType("Payment Entry")
 	f = frappe.qb.DocType("Folio")
+	cols = [
+		pe.name, pe.kamra_ref, pe.creation, pe.workflow_state, pe.owner,
+		pe.kamra_refund_destination, pe.kamra_correction_lane, pe.kamra_cross_tender,
+		pe.kamra_agent_origin, pe.base_paid_amount, pe.paid_amount, pe.paid_from_account_currency,
+	]
+	if _pe_has_payment_kind():
+		cols.append(pe.kamra_payment_kind)
 	query = (frappe.qb.from_(pe).join(f).on(f.name == pe.kamra_ref)
-		.select(pe.name, pe.kamra_ref, pe.creation, pe.workflow_state, pe.owner,
-		        pe.kamra_refund_destination, pe.kamra_correction_lane, pe.kamra_cross_tender,
-		        pe.kamra_agent_origin, pe.base_paid_amount, pe.paid_amount, pe.paid_from_account_currency)
+		.select(*cols)
 		.where((f.property == prop) & (pe.docstatus == 0) & (pe.payment_type == "Pay")
 		       & pe.workflow_state.isin(ACTIVE_STATES) & pe.kamra_correction_lane.isin(("desk", "treasury"))
 		       & (pe.kamra_correction_key != "") & (pe.kamra_correction_row != "")))
 	if folio:
 		query = query.where(f.name == folio)
-	return [row for row in query.orderby(pe.creation).run(as_dict=True)
-	        if governed_pending(row, frappe._dict(property=prop))]
+	prop_doc = frappe._dict(property=prop)
+	return [
+		row for row in query.orderby(pe.creation).run(as_dict=True)
+		if governed_pending(row, prop_doc)
+	]
 
 
 def inbox_transitions(pe, doc):
@@ -1127,5 +1748,14 @@ def pending_status(doc):
 			role = ", ".join(sorted(roles)) or role
 		elif row.workflow_state == "Refund Approved":
 			role = "Front Desk"
-		status.append(dict(amount=row.base_paid_amount, currency=home_currency(doc.property), role=role))
+		status.append(
+			dict(
+				amount=row.base_paid_amount,
+				currency=home_currency(doc.property),
+				role=role,
+				kind="deposit_refund" if _is_deposit_pe(row, doc) else "folio",
+				workflow_state=row.workflow_state,
+				lane=row.get("kamra_correction_lane"),
+			)
+		)
 	return status

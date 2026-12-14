@@ -17,6 +17,7 @@ _APPROVAL_METHODS = {
 	"kamra.api.set_agreed_rate": _CASHIER_FIELDS,
 	"kamra.api.approve_folio_refund": _SUPERVISOR_FIELDS,
 	"kamra.api.request_folio_refund": _CASHIER_FIELDS,
+	"kamra.api.request_security_deposit_refund": _CASHIER_FIELDS,
 	"kamra.api.pay_out_folio_refund": _CASHIER_FIELDS,
 	"kamra.api.correct_folio_payment": {"pin_secret": "pin", "confirm_pin_secret": "supervisor_pin"},
 }

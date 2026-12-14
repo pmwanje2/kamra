@@ -1170,9 +1170,43 @@ def withhold_security_deposit(reservation: str, amount: float, reason: str,
 @require_roles("Front Desk", "Finance", "Hotel Admin")
 def refund_security_deposit(reservation: str, amount: float | None = None,
                             mode: str | None = None, note: str | None = None,
-                            pin: str | None = None):
-	"""Refund what is still held (all of it by default) through the folio
-	refund path - till, folio and a Deposit-ledger debit. Cashier PIN."""
+                            pin: str | None = None,
+                            reason_code: str | None = None,
+                            idempotency_key: str | None = None,
+                            lane: str = "desk",
+                            source_row: str | None = None,
+                            folio: str | None = None):
+	"""Refund what is still held (all of it by default). Routes through the
+	governed native deposit refund lane when enabled; otherwise preserves the
+	legacy local deposit refund path and K-DEP-1 fail-fast guard."""
+	from kamra.refunds import (
+		deterministic_deposit_refund_key,
+		native_ready_deposit,
+		request_deposit_refund,
+	)
+
+	if native_ready_deposit():
+		key = (idempotency_key or "").strip() or deterministic_deposit_refund_key(
+			reservation=reservation,
+			folio=folio,
+			source_row=source_row,
+			amount=amount,
+			destination_mode=mode,
+			reason_code=reason_code,
+			lane=lane,
+		)
+		return request_deposit_refund(
+			reservation,
+			amount,
+			destination_mode=mode,
+			reason_code=reason_code,
+			note=note or "",
+			pin=pin,
+			idempotency_key=key,
+			lane=lane,
+			source_row=source_row,
+			folio=folio,
+		)
 	from kamra.deposit import refund_deposit
 	return refund_deposit(reservation, amount, mode=mode, note=note, pin=pin)
 
@@ -2310,6 +2344,37 @@ def request_folio_refund(folio: str, payment_row: str, amount: float, reason_cod
                          note="", idempotency_key="", destination_mode=None, lane="desk", pin=None):
 	from kamra.refunds import request
 	return request(folio, payment_row, amount, reason_code, note, idempotency_key, destination_mode, lane, pin)
+
+
+@frappe.whitelist(methods=["POST"])
+@require_roles("Front Desk", "Finance", "Hotel Admin")
+def request_security_deposit_refund(
+	reservation: str | None = None,
+	amount: float | None = None,
+	destination_mode: str | None = None,
+	reason_code: str | None = None,
+	note: str = "",
+	pin=None,
+	idempotency_key: str = "",
+	lane: str = "desk",
+	source_row: str | None = None,
+	folio: str | None = None,
+):
+	"""Request a governed native security-deposit refund on the deposit refund lane."""
+	from kamra.refunds import request_deposit_refund
+
+	return request_deposit_refund(
+		reservation,
+		amount,
+		destination_mode=destination_mode,
+		reason_code=reason_code,
+		note=note,
+		pin=pin,
+		idempotency_key=idempotency_key,
+		lane=lane,
+		source_row=source_row,
+		folio=folio,
+	)
 
 
 @frappe.whitelist(methods=["POST"])

@@ -8257,5 +8257,22 @@
   "{expected} was closed manually by {who} at {when}. The property's current open business date is now {current}. No changes were made to {current}.": "تم إغلاق {expected} يدويًا بواسطة {who} في {when}. تاريخ العمل المفتوح حاليًا للمنشأة هو {current}. لم تُجرَ أي تغييرات على {current}.",
   "{h}h {m}m before normal window": "قبل النافذة العادية بـ {h} س و{m} د",
   "{m}m before normal window": "قبل النافذة العادية بـ {m} د",
-  "{n} / 15 min characters": "{n} / 15 حرفًا كحد أدنى"
+  "{n} / 15 min characters": "{n} / 15 حرفًا كحد أدنى",
+  "Amount (available {amt})": "المبلغ (المتاح {amt})",
+  "Deposit refund request {pe} created — awaiting approval.": "تم إنشاء طلب استرداد التأمين {pe} — بانتظار الموافقة.",
+  "Deposit refund request {pe} ready for desk payout.": "طلب استرداد التأمين {pe} جاهز للصرف من الاستقبال.",
+  "Deposit refund request {pe} sent for treasury release.": "تم إرسال طلب استرداد التأمين {pe} لإصداره عبر الخزينة.",
+  "Desk payout": "صرف من الاستقبال",
+  "Governed refund workflow": "مسار استرداد خاضع للحوكمة",
+  "Pending deposit refund requests": "طلبات استرداد التأمين المعلقة",
+  "Refund lane": "مسار الاسترداد",
+  "Request deposit refund": "طلب استرداد التأمين",
+  "Request refund {amt}": "طلب استرداد {amt}",
+  "Security deposit refund at check-out": "استرداد التأمين عند المغادرة",
+  "Security deposit refund due: {amount}": "استرداد التأمين المستحق: {amount}",
+  "Security deposit refund pending: {currency} {amount} (awaiting {role})": "استرداد التأمين معلق: {currency} {amount} (بانتظار {role})",
+  "Security deposit refund requests": "طلبات استرداد التأمين",
+  "Treasury": "الخزينة",
+  "Treasury / Approvals": "الخزينة / الموافقات",
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "يمكن صرف ما يصل إلى {amt} من الاستقبال؛ وتتطلب المبالغ الأعلى أو وسائل الدفع الأخرى موافقة {role}."
 }

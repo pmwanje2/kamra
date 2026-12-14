@@ -8293,5 +8293,22 @@
   "{expected} was closed manually by {who} at {when}. The property's current open business date is now {current}. No changes were made to {current}.": "{expected} fue cerrada manualmente por {who} el {when}. La fecha comercial abierta actual del establecimiento es {current}. No se realizaron cambios en {current}.",
   "{h}h {m}m before normal window": "{h} h {m} min antes de la ventana normal",
   "{m}m before normal window": "{m} min antes de la ventana normal",
-  "{n} / 15 min characters": "{n} / 15 caracteres mínimo"
+  "{n} / 15 min characters": "{n} / 15 caracteres mínimo",
+  "Amount (available {amt})": "Importe (disponible: {amt})",
+  "Deposit refund request {pe} created — awaiting approval.": "Solicitud de reembolso de depósito {pe} creada: pendiente de aprobación.",
+  "Deposit refund request {pe} ready for desk payout.": "Solicitud de reembolso de depósito {pe} lista para pago en recepción.",
+  "Deposit refund request {pe} sent for treasury release.": "Solicitud de reembolso de depósito {pe} enviada para liberación por tesorería.",
+  "Desk payout": "Pago en recepción",
+  "Governed refund workflow": "Flujo de reembolso regulado",
+  "Pending deposit refund requests": "Solicitudes pendientes de reembolso de depósito",
+  "Refund lane": "Vía de reembolso",
+  "Request deposit refund": "Solicitar reembolso de depósito",
+  "Request refund {amt}": "Solicitar reembolso de {amt}",
+  "Security deposit refund at check-out": "Reembolso de depósito de garantía a la salida",
+  "Security deposit refund due: {amount}": "Reembolso de depósito pendiente: {amount}",
+  "Security deposit refund pending: {currency} {amount} (awaiting {role})": "Reembolso de depósito pendiente: {currency} {amount} (en espera de {role})",
+  "Security deposit refund requests": "Solicitudes de reembolso de depósito",
+  "Treasury": "Tesorería",
+  "Treasury / Approvals": "Tesorería / Aprobaciones",
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Se puede pagar hasta {amt} en recepción; los importes superiores u otro método de pago requieren la aprobación de {role}."
 }

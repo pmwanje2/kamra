@@ -169,6 +169,8 @@ interface RefundAction {
   amount: number
   source: "security_deposit" | "overpayment"
   mode: string | null
+  native?: boolean
+  lane?: string
 }
 
 interface CheckoutPermissions {
@@ -407,7 +409,7 @@ export default function CheckOutDialog(props: {
       const clearing = new Set(settlements.filter(row => row.clearable).map(row => row.folio))
       const context = {
         ...c, settlements,
-        refund: Object.fromEntries(Object.entries(c.refund ?? {}).filter(([folio]) => !clearing.has(folio))),
+        refund: Object.fromEntries(Object.entries(c.refund ?? {}).filter(([key, opt]) => opt.kind === "deposit_refund" || !clearing.has(opt.folio ?? key))),
         collect: c.collect.filter(row => !clearing.has(row.folio)),
         refunds: c.refunds.filter(row => !clearing.has(row.folio) || row.kind === "deposit"),
       }
@@ -469,7 +471,7 @@ export default function CheckOutDialog(props: {
   })
   const folioLink = (f: string) => toFullPath(`/billing/${encodeURIComponent(f)}`)
   const blockersFor = (step: StepKey) => (ctx?.blockers ?? []).filter((b) => b.step === step &&
-    !["owed", "refund"].includes(b.code))
+    !["owed", "refund", "deposit_refund"].includes(b.code))
 
   const settleProblems = blockersFor("settle")
   const reviewProblems = blockersFor("review")
@@ -622,7 +624,15 @@ export default function CheckOutDialog(props: {
 
   const clearableDifferences = (ctx?.settlements ?? []).filter(row => row.clearable)
   const collectTotal = (ctx?.collect ?? []).reduce((s, c) => s + c.amount, 0)
-  const depositRefunds = (ctx?.refunds ?? []).filter(r => r.kind === "deposit")
+  const nativeDepositFolios = new Set(
+    Object.values(ctx?.refund ?? {})
+      .filter((b) => b.kind === "deposit_refund")
+      .map((b) => b.folio)
+      .filter((f): f is string => Boolean(f)),
+  )
+  const depositRefunds = (ctx?.refunds ?? []).filter(
+    (r) => r.kind === "deposit" && !r.native && !nativeDepositFolios.has(r.folio),
+  )
   const refundTotal = depositRefunds.reduce((s, r) => s + r.amount, 0)
 
   const splitTotal = splitTotals(payLines, collectTotal, ctx?.currency, ctx?.currency_decimals)
@@ -866,7 +876,7 @@ export default function CheckOutDialog(props: {
   const blockersHere: Blocker[] = !ctx ? [] : current === "review" ? reviewProblems
     : current === "company" ? blockersFor("company")
     : current === "settle" ? settleProblems
-    : current === "confirm" ? ctx.blockers.filter((b) => !["owed", "refund", "credit_blocked"].includes(b.code))
+    : current === "confirm" ? ctx.blockers.filter((b) => !["owed", "refund", "deposit_refund", "credit_blocked"].includes(b.code))
     : []
 
   // ---- footer: what Continue means on each step ----------------------
@@ -1700,9 +1710,12 @@ export default function CheckOutDialog(props: {
                 <summary>{t("Refund requests")}</summary>
                 <Button type="button" onClick={flow.next}>{t("Refund later")}</Button>
               </details>}
-              {Object.entries(ctx.refund ?? {}).map(([folio, options]) => <CheckoutRefund key={folio}
-                folio={folio} homeCurrency={ctx.currency} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmtRefund}
-                busy={busy} run={(fn, money) => run(fn, money, true)} receipt={payment => addReceiptRows([{folio, payment, kind:"Refund"}])} />)}
+              {Object.entries(ctx.refund ?? {}).map(([key, options]) => {
+                const targetFolio = options.folio ?? key
+                return <CheckoutRefund key={key}
+                  folio={targetFolio} reservation={ctx.reservation.name} homeCurrency={ctx.currency} options={options} actions={Array.isArray(ctx.actions) ? ctx.actions : []} fmt={fmtRefund}
+                  busy={busy} run={(fn, money) => run(fn, money, true)} receipt={payment => addReceiptRows([{folio: targetFolio, payment, kind:"Refund"}])} />
+              })}
               {depositRefunds.length > 0 && (
                 <Section title={t("The guest is owed {amount}", { amount: fmt(refundTotal) })}>
                   <ul className="mb-3 space-y-2 text-sm text-secondary-ink">
@@ -1832,7 +1845,7 @@ export default function CheckOutDialog(props: {
 
           {current === "confirm" && (
             <div className="space-y-4">
-              <Problems items={ctx.blockers.filter((b) => !["owed", "refund", "credit_blocked"].includes(b.code))}
+              <Problems items={ctx.blockers.filter((b) => !["owed", "refund", "deposit_refund", "credit_blocked"].includes(b.code))}
                 folioLink={folioLink} />
               <Section title={t("Ready to check out")}>
                 <ul className="space-y-1 text-sm text-secondary-ink">

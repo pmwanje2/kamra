@@ -65,10 +65,15 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	refund_due      what the guest is owed back
 	to_city_ledger  [(folio, company, balance)] check-out will move
 	"""
+	from kamra import refunds as refunds_mod
 	from kamra.folio import project_settlement_balances, settlement_balance
 	from kamra.ledger import _money, company_payer_of, home_currency
-	from kamra.refunds import checkout_credit, native_ready
 	from kamra.settings import get_setting
+
+	checkout_credit = refunds_mod.checkout_credit
+	native_ready = refunds_mod.native_ready
+	native_ready_deposit = getattr(refunds_mod, "native_ready_deposit", None)
+	checkout_deposit_credit = getattr(refunds_mod, "checkout_deposit_credit", None)
 
 	res_prop = frappe.db.get_value("Reservation", reservation, "property")
 	folio_rows = frappe.get_all(
@@ -84,12 +89,16 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 	res_places = _places(res_prop)
 	res_eps = _eps(res_places)
 	owed = Decimal(0)
-	refund = Decimal(0)
-	pending_refund = Decimal(0)
-	defer_refunds = get_setting(res_prop, "checkout_with_pending_refund") and native_ready()
+	folio_refund = Decimal(0)
+	folio_pending = Decimal(0)
+	defer_setting = bool(get_setting(res_prop, "checkout_with_pending_refund"))
+	defer_refunds = defer_setting and native_ready()
 	refund_currency = home_currency(res_prop) if defer_refunds else None
+	dep_native = bool(callable(native_ready_deposit) and native_ready_deposit())
+	defer_deposit = bool(defer_setting and dep_native and callable(checkout_deposit_credit))
 	to_city_ledger: list[tuple[str, str, float]] = []
 	folios = []
+	guest_docs = []
 	for f in folio_rows:
 		if f.folio_type == "Group" and f.group_booking:
 			# the group's bill stays open past the departure of the room it is
@@ -99,29 +108,60 @@ def settlement_position(reservation: str, *, lock_refunds=False) -> dict:
 		# carry real fractional debt even in a whole-unit property currency.
 		refund_doc = f
 		balance = float(f.balance or 0)
-		if refund_currency and lock_refunds:
+		lock_folio = bool(lock_refunds and (refund_currency or (defer_deposit and f.folio_type == "Guest")))
+		if lock_folio:
 			refund_doc = frappe.get_doc("Folio", f.name, for_update=True)
 			balance = float(settlement_balance(refund_doc, for_update=True) or 0)
+		if defer_deposit and f.folio_type == "Guest":
+			guest_docs.append(refund_doc)
 		payer = company_payer_of(f) if balance > 0 else None
 		if payer:
 			to_city_ledger.append((f.name, payer, balance))
 		elif balance > 0:
 			owed += _money(balance)
 		elif balance < 0:
-			refund -= _money(balance)
+			folio_refund -= _money(balance)
 		if refund_currency and (balance < 0 or f.folio_type not in ("Group", "Company")):
-			pending_refund += checkout_credit(refund_doc, max(0, _money(-balance)), refund_currency, lock=lock_refunds)
+			folio_pending += checkout_credit(refund_doc, max(0, _money(-balance)), refund_currency, lock=lock_refunds)
 
 		folios.append({**f, "balance": balance, "city_ledger_company": payer})
+	deposit_refund = Decimal(0)
+	deposit_pending = Decimal(0)
 	if frappe.db.exists("DocType", "Security Deposit"):
 		dep_held = _r(
-			flt(frappe.db.get_value("Security Deposit", {"reservation": reservation}, "balance")),
+			flt(
+				frappe.db.get_value(
+					"Security Deposit",
+					{"reservation": reservation},
+					"balance",
+					for_update=bool(lock_refunds and defer_deposit),
+				)
+			),
 			res_places,
 		)
 		if dep_held > res_eps:
-			refund += _money(dep_held)
-	return {"owed": float(owed), "refund_due": float(refund), "unreserved_refund": float(refund - pending_refund),
-	        "to_city_ledger": to_city_ledger, "folios": folios}
+			deposit_refund = _money(dep_held)
+			if defer_deposit:
+				deposit_pending = checkout_deposit_credit(
+					reservation,
+					deposit_refund,
+					res_prop,
+					lock=lock_refunds,
+					folios=guest_docs or None,
+				)
+	refund = folio_refund + deposit_refund
+	pending_refund = folio_pending + deposit_pending
+	return {
+		"owed": float(owed),
+		"refund_due": float(refund),
+		"unreserved_refund": float(refund - pending_refund),
+		"folio_refund_due": float(folio_refund),
+		"unreserved_folio_refund": float(folio_refund - folio_pending),
+		"deposit_refund_due": float(deposit_refund),
+		"unreserved_deposit_refund": float(deposit_refund - deposit_pending),
+		"to_city_ledger": to_city_ledger,
+		"folios": folios,
+	}
 
 
 def outstanding_amounts(position: dict) -> tuple[float, float]:
@@ -624,8 +664,13 @@ def _checkout_context(reservation: str) -> dict:
 				"main_mode": _main_mode(doc.payments, modes),
 				"charges": lines,
 			})
+		import inspect
+
 		from kamra.deposit import deposit_state
-		deposit = deposit_state(res)
+		if "include_refund_options" in inspect.signature(deposit_state).parameters:
+			deposit = deposit_state(res, include_refund_options=False)
+		else:
+			deposit = deposit_state(res)
 		credit = None
 		if in_house and not nights_error and pos["to_city_ledger"]:
 			from kamra.credit import (_for_ui, can_override,
@@ -662,20 +707,28 @@ def _checkout_context(reservation: str) -> dict:
 		                 "message": msg})
 
 	# --- the money plan: guest side only, through the existing writers ------
+	from kamra.refunds import checkout_blocks
+
 	collect: list[dict] = []
 	refunds: list[dict] = []
 	held = _r(deposit.get("held"), places)
 	dep_folio = deposit.get("folio")
+	dep_native = deposit.get("refund_lane") == "native"
+	dep_plan_item = None
 	if held > eps and dep_folio:
 		dep_row = next((f for f in own if f["folio"] == dep_folio), None)
-		refunds.append({
+		dep_plan_item = {
 			"kind": "deposit", "folio": dep_folio,
 			"folio_type": dep_row["folio_type"] if dep_row else "Guest",
 			"amount": held,
 			"source": "security_deposit",
 			"mode": _deposit_mode(dep_folio, modes)
 			or (dep_row["main_mode"] if dep_row else None)
-			or _fallback_mode(modes)})
+			or _fallback_mode(modes),
+		}
+		if dep_native:
+			dep_plan_item["native"] = True
+		refunds.append(dep_plan_item)
 	for f in own:
 		if f["side"] != "guest":
 			continue
@@ -720,14 +773,23 @@ def _checkout_context(reservation: str) -> dict:
 			             "other room(s) of the group are still in house.")
 			.format(len(companions))})
 
-	from kamra.refunds import checkout_blocks
 	refund = checkout_blocks(refunds, [f["folio"] for f in own if f["side"] == "guest"])
+	dep_block = refund.get(f"deposit:{dep_folio}") if (dep_native and dep_folio) else None
+	if dep_plan_item is not None and dep_block:
+		dep_plan_item["lane"] = "native"
+		dep_plan_item["actions"] = dep_block.get("actions", [])
 	refund_actions = [a for block in refund.values() for a in block["actions"]]
 	needs_pin = bool(prop.get("require_cashier_pin"))
 	till = _till(res.property)
 	till_open = till["open"]
-	money_due = bool(collect or any(r["kind"] == "deposit" for r in refunds) or any(
-		a["id"] == "refund_local" and (a["enabled"] or a.get("why") == "no_open_till") for a in refund_actions))
+	money_due = bool(
+		collect
+		or any(r["kind"] == "deposit" and not r.get("native") for r in refunds)
+		or any(
+			a["id"] == "refund_local" and (a["enabled"] or a.get("why") == "no_open_till")
+			for a in refund_actions
+		)
+	)
 	if money_due and not till_open:
 		blockers.append({
 			"code": "till_closed", "step": "settle",
@@ -782,11 +844,24 @@ def _checkout_context(reservation: str) -> dict:
 		blockers.append({"code": "owed", "step": "settle", "amount": owed,
 		                 "message": _("Collect {0} before departure.")
 		                 .format(f"{symbol}{_fmt_money(owed, display_places)}")})
-	if refund_to_settle:
-		refund_places = _settlement_places(display_places, refund_to_settle)
-		blockers.append({"code": "refund", "step": "settle", "amount": refund_to_settle,
+	unreserved_dep = pos.get("unreserved_deposit_refund", 0.0)
+	unreserved_folio = pos.get("unreserved_folio_refund", max(0.0, refund_to_settle - unreserved_dep))
+	if unreserved_dep > 0 and dep_native:
+		dep_places = _settlement_places(display_places, unreserved_dep)
+		blockers.append({
+			"code": "deposit_refund",
+			"step": "settle",
+			"amount": unreserved_dep,
+			"folio": dep_folio,
+			"message": _("Request the deposit refund ({0}) before departure.")
+			.format(f"{symbol}{_fmt_money(unreserved_dep, dep_places)}"),
+		})
+	folio_refund_to_settle = unreserved_folio if dep_native else refund_to_settle
+	if folio_refund_to_settle > 0:
+		refund_places = _settlement_places(display_places, folio_refund_to_settle)
+		blockers.append({"code": "refund", "step": "settle", "amount": folio_refund_to_settle,
 		                 "message": _("Refund {0} before departure.")
-		                 .format(f"{symbol}{_fmt_money(refund_to_settle, refund_places)}")})
+		                 .format(f"{symbol}{_fmt_money(folio_refund_to_settle, refund_places)}")})
 
 	checkout_charges = _r(sum(f["grand_total"] for f in own), places)
 	will_post = _r(sum(
@@ -874,6 +949,7 @@ def _checkout_context(reservation: str) -> dict:
 		"deposit": {
 			"name": deposit.get("name"), "status": deposit.get("status"),
 			"held": held, "folio": dep_folio,
+			"refund_lane": deposit.get("refund_lane", "legacy"),
 			"collected_amount": flt(deposit.get("collected")),
 			"withheld_amount": flt(deposit.get("withheld")),
 			"refunded_amount": flt(deposit.get("refunded")),
@@ -898,7 +974,11 @@ def _checkout_context(reservation: str) -> dict:
 			"can_collect": bool(collect),
 			"can_refund": bool(refunds),
 			"can_city_ledger": bool(pos["to_city_ledger"]),
-			"can_refund_deposit": held > eps and bool(dep_folio),
+			"can_refund_deposit": (
+				bool(dep_block and any(a["id"] == "request_deposit_refund" and a["enabled"] for a in dep_block.get("actions", ())))
+				if dep_native
+				else (held > eps and bool(dep_folio))
+			),
 			"can_withhold_deposit": held > eps and in_house,
 		},
 	}

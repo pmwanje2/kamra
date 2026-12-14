@@ -8151,5 +8151,22 @@
   "{expected} was closed manually by {who} at {when}. The property's current open business date is now {current}. No changes were made to {current}.": "{expected} foi fechada manualmente por {who} em {when}. A data comercial aberta atual da propriedade é {current}. Nenhuma alteração foi feita em {current}.",
   "{h}h {m}m before normal window": "{h}h {m}min antes da janela normal",
   "{m}m before normal window": "{m}min antes da janela normal",
-  "{n} / 15 min characters": "{n} / mínimo de 15 caracteres"
+  "{n} / 15 min characters": "{n} / mínimo de 15 caracteres",
+  "Amount (available {amt})": "Montante (disponível {amt})",
+  "Deposit refund request {pe} created — awaiting approval.": "Solicitação de reembolso de caução {pe} criada — aguardando aprovação.",
+  "Deposit refund request {pe} ready for desk payout.": "Solicitação de reembolso de caução {pe} pronta para pagamento na recepção.",
+  "Deposit refund request {pe} sent for treasury release.": "Solicitação de reembolso de caução {pe} enviada para liberação pela tesouraria.",
+  "Desk payout": "Pagamento na recepção",
+  "Governed refund workflow": "Fluxo de reembolso governado",
+  "Pending deposit refund requests": "Solicitações pendentes de reembolso de caução",
+  "Refund lane": "Via de reembolso",
+  "Request deposit refund": "Solicitar reembolso de caução",
+  "Request refund {amt}": "Solicitar reembolso de {amt}",
+  "Security deposit refund at check-out": "Reembolso de caução na saída",
+  "Security deposit refund due: {amount}": "Reembolso de caução devido: {amount}",
+  "Security deposit refund pending: {currency} {amount} (awaiting {role})": "Reembolso de caução pendente: {currency} {amount} (aguardando {role})",
+  "Security deposit refund requests": "Solicitações de reembolso de caução",
+  "Treasury": "Tesouraria",
+  "Treasury / Approvals": "Tesouraria / Aprovações",
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Até {amt} pode ser pago na recepção; valores maiores ou outro método de pagamento exigem aprovação de {role}."
 }
