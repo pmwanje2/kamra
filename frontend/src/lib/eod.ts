@@ -91,6 +91,7 @@ export function unmatchedVouchers(summary?: ControlTieOutSummary | null): Unmatc
 const voucherRoutes = new Map([
   ["Payment Entry", "payment-entry"], ["Journal Entry", "journal-entry"],
   ["Sales Invoice", "sales-invoice"], ["POS Invoice", "pos-invoice"],
+  ["Purchase Invoice", "purchase-invoice"],
 ])
 
 export function erpVoucherUrl(voucherType?: string, voucherNo?: string): string | null {
