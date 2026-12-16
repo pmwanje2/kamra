@@ -30,6 +30,7 @@ import {
   rateProblem,
   rateVarianceInfo,
   resolveDayUsePlan,
+  resolveMealPlanForRatePlan,
   validateStay,
   type FixedRate,
   type Options,
@@ -929,4 +930,20 @@ describe("K-UX-1 Opus 5.5 R1: P1-1 keystroke-safe OPERA dates, P2-2 defaultRoomT
     expect(validateStay(multiRoom, DAY_USE_IN_CATALOG_ONLY_OPTIONS)).toEqual([])
     expect((bookingRequest("PROP-1", multiRoom).args as Record<string, unknown>).email).toBeUndefined()
   })
+})
+
+it("restores guest board after a day-use plan locks the meal", () => {
+  const options = {rate_plans: [
+    {name: "overnight", stay_type: "Overnight"},
+    {name: "day", stay_type: "Day Use", meal_plan_policy: "Room Only"},
+    {name: "bundle", stay_type: "Overnight", meal_plan_policy: "Fixed Meal Plan", default_meal_plan: "included"},
+  ]} as unknown as Options
+  expect(resolveMealPlanForRatePlan(options, "bundle", "choice")).toMatchObject({mealPlan: "included", locked: true})
+  const stay = newStay({date: "2026-12-10", nights: 1})
+  Object.assign(stay.rooms[0], {rate_plan: "overnight", meal_plan: "choice"})
+  const plans = {}, meals = {}
+  const day = {...stay, ...applyStayDates(stay, {check_out_date: stay.check_in_date}, options, plans, meals)}
+  expect(day.rooms[0]).toMatchObject({rate_plan: "day", meal_plan: ""})
+  const night = applyStayDates(day, {check_out_date: stay.check_out_date}, options, plans, meals)
+  expect(night.rooms?.[0]).toMatchObject({rate_plan: "overnight", meal_plan: "choice"})
 })

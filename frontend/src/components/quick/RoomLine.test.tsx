@@ -1089,3 +1089,41 @@ describe("K-RATE-ENTRY: RoomLine & BookingDialog pre-Pencil preview, tax basis &
     expect(rateProblem(latestLine, shiftedPublishedPreview, reasons, true, 100)).toBeTruthy()
   })
 })
+
+describe("meal plan policy", () => {
+  const options = makeOptions({
+    default_rate_plan: "bundle",
+    rate_plans: [
+      {name: "bundle", code: "bundle", rate_plan_name: "Bundle", meal_plan_policy: "Fixed Meal Plan", default_meal_plan: "included"},
+      {name: "bare", code: "bare", rate_plan_name: "Bare", meal_plan_policy: "Room Only"},
+    ],
+  })
+
+  it("RoomLine locks fixed meals and clears them atomically for room only", () => {
+    callMock.mockResolvedValue([])
+    const stay = newStay({date: "2026-12-10", nights: 1, room_type: "STD"})
+    const line = {...stay.rooms[0], rate_plan: "bundle", meal_plan: "included"}
+    const change = vi.fn()
+    render(<RoomLine line={line} stay={stay} options={options} currencies={[]} home="UGX"
+      change={change} remove={() => {}} changeStay={() => {}} quoted={false} />)
+    const meal = host.querySelector<HTMLSelectElement>('select[aria-label="Meal plan"]')!
+    expect(meal.disabled).toBe(true)
+    expect(meal.value).toBe("included")
+    const rate = host.querySelector<HTMLSelectElement>('select[aria-label="Rate plan"]')!
+    act(() => {
+      rate.value = "bare"
+      rate.dispatchEvent(new Event("change", {bubbles: true}))
+    })
+    expect(change).toHaveBeenCalledWith({rate_plan: "bare", meal_plan: ""})
+  })
+
+  it("BookingDialog initializes the fixed meal even when absent from the active list", async () => {
+    callMock.mockImplementation(async method => method === "kamra.api.booking_options" ? options :
+      method === "kamra.api.available_rooms" ? [] : {})
+    render(<MemoryRouter><BookingDialog initial={{room_type: "STD", rate_plan: "bundle"}}
+      onClose={() => {}} onBooked={() => {}} /></MemoryRouter>)
+    await flush()
+    expect(host.textContent).toContain("Included in rate plan")
+    expect(Array.from(host.querySelectorAll("select")).some(s => s.disabled && s.value === "included")).toBe(true)
+  })
+})

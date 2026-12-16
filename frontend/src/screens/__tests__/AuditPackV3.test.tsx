@@ -463,3 +463,12 @@ describe("printing the saved K-F1 pack", () => {
     expect(structured(version, extra)).toBe(structured(version))
   })
 })
+
+it.each(["occupancy", "structured"])("shows included package only for nonzero splits in %s", view => {
+  const html = (included_package: number) => {
+    const data = {room_charges: [{...charges[0], posted_rate: 80, included_package}]}
+    return view === "structured" ? structured(3, data) : report(view, 3, data)
+  }
+  expect(html(0)).not.toContain("Included package")
+  expect(html(20)).toMatch(/Posted<\/th>\s*<th[^>]*>Included package/)
+})

@@ -1,0 +1,262 @@
+"""Wave K1. Exercise the production queries sitelessly and the booking lifecycle on Bench."""
+import ast
+import re
+import sqlite3
+import sys
+import unittest
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import kamra
+from kamra import net_basis
+
+ROOT = Path(__file__).parents[1]
+DAY = "2026-12-10"
+
+
+class Row(dict):
+	__getattr__ = dict.get
+
+
+def load(module, names, **context):
+	"""Load selected definitions without importing the Frappe application."""
+	path = ROOT / (module + ".py")
+	tree = ast.parse(path.read_text())
+	tree.body = [node for node in tree.body if getattr(node, "name", "") in names or (
+		isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in names)]
+	exec(compile(tree, str(path), "exec"), context)
+	return SimpleNamespace(**{key: context[key] for key in names if key in context})
+
+
+class PackageAudit(unittest.TestCase):
+	def test_shared_helper_and_parameterized_sql(self):
+		self.assertTrue(hasattr(load("packages", ["included_package_amounts"]), "included_package_amounts"))
+		for module, function in (("packages", "included_package_amounts"), ("night_audit", "check_rate_variance"),
+		                         ("audit_pack_details", "room_charges")):
+			tree = ast.parse((ROOT / (module + ".py")).read_text())
+			body = next(node for node in tree.body if getattr(node, "name", "") == function)
+			self.assertIn("included_package_amounts", ast.unparse(body))
+			for call in ast.walk(body):
+				if isinstance(call, ast.Call) and ast.unparse(call.func) == "frappe.db.sql":
+					self.assertNotIsInstance(call.args[0], ast.JoinedStr)
+
+	def sql(self, query, params, as_dict=False):
+		# Translate MariaDB parameter markers and ordered result syntax to SQLite.
+		query = re.sub(r"%\((\w+)\)s", r":\1", query.replace("%%", "%"))
+		values = dict(params)
+		for key, value in params.items():
+			if isinstance(value, (list, tuple, set)):
+				markers = []
+				for index, item in enumerate(value):
+					name = key + str(index)
+					values[name] = item
+					markers.append(":" + name)
+				query = query.replace(":" + key, "(" + ",".join(markers) + ")")
+				del values[key]
+		rows = self.db.execute(query, values)
+		return [Row(r) if as_dict else tuple(r) for r in rows]
+
+	def setUp(self):
+		self.db = sqlite3.connect(":memory:")
+		self.addCleanup(self.db.close)
+		self.db.row_factory = sqlite3.Row
+		self.db.create_function("IF", 3, lambda cond, a, b: a if cond else b)
+		self.db.create_function("SUBSTRING_INDEX", 3, lambda s, sep, n: sep.join(
+			s.split(sep)[:n] if n > 0 else s.split(sep)[n:]) if s else None)
+		self.db.executescript("""
+			CREATE TABLE tabFolio(name, property, reservation);
+			INSERT INTO tabFolio VALUES ('company','p','r'), ('guest','p','r');
+			CREATE TABLE `tabFolio Charge`(name,parent,reservation,posting_date,stay_date,charge_type,
+				amount,gst_amount,total,idempotency_key,transaction_code,reversal_of,share_room,auto_posted);
+			CREATE TABLE `tabTransaction Code`(name,txn_type);
+			CREATE TABLE `tabReservation Package Allowance`(idempotency_key,package_element,included_in_rate);
+			CREATE TABLE `tabPackage Element`(name,included_in_rate);
+			INSERT INTO `tabPackage Element` VALUES ('board',1), ('extra',0), ('other',1);
+			CREATE TABLE tabReservation(name,property,room,guest_name,checked_in_by,source,company,rate_plan,rate_category);
+			INSERT INTO tabReservation(name,property) VALUES ('r','p');
+			CREATE TABLE `tabReservation Night Rate`(parent,stay_date,rate,base_rate);
+			CREATE TABLE tabRoom(name,room_number);
+			CREATE TABLE `tabRate Plan`(name,rate_plan_name);
+			CREATE TABLE tabUser(name,full_name);
+		""")
+		self.places = 2
+		self.mode = net_basis.STANDALONE
+		self.date = DAY
+		frappe = SimpleNamespace(db=SimpleNamespace(sql=self.sql, exists=lambda *_: True),
+		                         get_doc=lambda *_: Row(name="r"))
+		context = dict(frappe=frappe, Decimal=Decimal, flt=float, cint=int)
+		packages = load("packages", ["included_package_amounts"], **context)
+		self.packages = packages
+		self.details = load("audit_pack_details", ["room_charges"], **context)
+		self.audit = load("night_audit", ["check_rate_variance"], **context,
+		                   _places=lambda _: self.places, _setting=lambda *_: 0,
+		                   _expected_night=lambda *_: (self.booked, "locked"),
+		                   _r=round, _room_no=str, _check=lambda a, b, c, items, *args, **kw: items)
+		ledger = load("ledger", ["_round_currency", "_money"], Decimal=Decimal, ROUND_HALF_UP=ROUND_HALF_UP)
+		ledger._currency_places = lambda _: self.places
+		modules = dict(packages=packages, ledger=ledger, folio=load("folio", ["STANDS_ON_ITS_DATE"]),
+		               revenue_basis=load("revenue_basis", ["REVENUE_KIND", "ROOM_REVENUE_TYPES"]))
+		for mock in (patch.dict(sys.modules, {"kamra." + k: v for k, v in modules.items()}),
+		             patch.multiple(kamra, create=True, **modules),
+		             patch.object(net_basis, "_si_join_capabilities", return_value=(False, False)),
+		             patch.object(net_basis, "for_property", lambda _: net_basis._build_basis(self.mode, 18, self.places))):
+			mock.start()
+			self.addCleanup(mock.stop)
+
+	def charge(self, key, amount, kind="Meal Plan", tax=0, reversal=None, posted=DAY):
+		parent = "company" if kind == "Room" else "guest"
+		self.db.execute("INSERT INTO `tabFolio Charge` VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?,NULL,1)",
+		                (key, parent, "", posted, self.date, kind, amount, tax, amount+tax,
+		                 "pkg:r:" + key + ":" + self.date if key else None, reversal))
+
+	def pack(self, booked, ahead=False):
+		self.booked = booked
+		self.db.execute("INSERT INTO `tabReservation Night Rate` VALUES ('r',?,?,?)", (self.date, booked, booked))
+		row, = self.details.room_charges("p", DAY, billed_ahead=ahead)
+		self.assertNotIn("_has_pkg", row)
+		self.assertNotIn("_room_amount", row)
+		return row
+
+	def parity(self, booked, diff=0):
+		row = self.pack(booked)
+		self.assertEqual(row.posting_variance, diff)
+		items = self.audit.check_rate_variance("p", DAY)
+		self.assertEqual([i["difference"] for i in items], [diff] if diff else [])
+		return row
+
+	def test_exclusive_cross_folio_add_on_and_later_void(self):
+		self.charge("room", 100, "Room", 18)
+		self.charge("board", 20)
+		self.charge("extra", 30)
+		self.charge("void", -20, reversal="board", posted="2026-12-11")
+		r = self.parity(120)
+		self.assertEqual((r.included_package, r.net, r.tax, r.total, r.billed_today), (20, 100, 18, 118, 118))
+		self.assertEqual(self.packages.included_package_amounts("p", DAY, reservations=[]), {})
+
+	def test_standalone_inclusive_adjustment(self):
+		self.charge("room", 90, "Room", 16.2)
+		self.charge("board", 10)
+		self.charge("correction", -5, "Rate Adjustment")
+		r = self.pack(100)
+		self.assertEqual((r.posted_rate, r.adjustment, r.posting_variance, r.variance_pct), (90, -5, -5, -5))
+
+	def test_kmr_tax_001_ugx_bridge_inclusive(self):
+		self.places, self.mode = 0, net_basis.BRIDGE_INCLUSIVE
+		self.charge("room", 118000, "Room")
+		self.charge("board", 22000)
+		r = self.parity(140000)
+		self.assertEqual((r.net, r.tax, r.total), (100000, 18000, 118000))
+
+	def test_kwd_three_places_multi_element(self):
+		self.places = 3
+		self.charge("room", 80, "Room")
+		self.charge("board", 10.001)
+		self.charge("other", 10.002)
+		self.assertEqual(self.parity(100, 0.003).included_package, 20.003)
+
+	def test_orphan_element_is_ignored(self):
+		self.charge("", 100, "Room")
+		self.charge("board", 20)
+		self.assertEqual(self.parity(100).included_package, 0.0)
+
+	def test_billed_ahead_allowance_snapshot(self):
+		self.date = "2026-12-11"
+		self.charge("room", 100, "Room")
+		self.charge("extra", 20)
+		self.db.execute("INSERT INTO `tabReservation Package Allowance` VALUES ('pkg:r:extra:2026-12-11','extra',1)")
+		self.assertEqual(self.pack(120, True).posting_variance, 0)
+
+
+class Policy(unittest.TestCase):
+	def test_resolution(self):
+		names = ["MEAL_PLAN_GUEST_CHOICE", "MEAL_PLAN_FIXED", "MEAL_PLAN_ROOM_ONLY", "MEAL_PLAN_POLICIES",
+		         "RatePlanMealPlanError", "plan_meal_policy", "resolve_plan_meal_plan"]
+		def throw(msg, exc=ValueError):
+			raise exc(msg)
+		plan = Row(name="plan", property="p")
+		frappe = SimpleNamespace(ValidationError=ValueError, throw=throw, get_doc=lambda *_: plan,
+		                         get_meta=lambda *_: Row(has_field=lambda _: True))
+		policy = load("rate_plan_eligibility", names, frappe=frappe, _=str)
+		resolve = policy.resolve_plan_meal_plan
+		self.assertEqual(resolve("p", "plan", "selected"), "selected")
+		with self.assertRaises(ValueError):
+			resolve("other", "plan", None)
+		for rule, expected in (("Room Only", None), ("Fixed Meal Plan", "included")):
+			plan.update(meal_plan_policy=rule, default_meal_plan=expected)
+			self.assertEqual(resolve("p", plan, None), expected)
+			self.assertEqual(resolve("p", plan, expected), expected)
+			self.assertEqual(resolve("p", plan, "selected", strict=False), expected)
+			with self.assertRaises(policy.RatePlanMealPlanError):
+				resolve("p", plan, "selected")
+		plan["default_meal_plan"] = None
+		with self.assertRaises(policy.RatePlanMealPlanError):
+			resolve("p", plan, None)
+
+
+try:
+	import frappe
+except ImportError:
+	frappe = None
+
+if frappe:
+	from kamra import api, rates
+	from kamra.rate_plan_eligibility import RatePlanMealPlanError
+	from kamra.tests.audit_fixtures import TODAY, AuditTestCase, d, make_property, make_reservation, make_room, make_room_type
+else:
+	AuditTestCase = unittest.TestCase
+
+
+@unittest.skipUnless(frappe, "Requires a Bench site")
+class BookingPolicy(AuditTestCase):
+	properties = ("UT K1",)
+
+	def setUp(self):
+		super().setUp()
+		self.at(TODAY)
+		self.prop = make_property(self.properties[0], business_date=d(0))
+		self.rt = make_room_type(self.prop, "STD", base_price=100)
+		self.room = make_room(self.prop, self.rt, "101")
+		self.meal = frappe.get_doc(dict(doctype="Meal Plan", property=self.prop,
+			code=frappe.get_all("Meal Plan Code", pluck="name", limit=1)[0], price_per_adult=10)).insert()
+		self.plan = frappe.get_doc(dict(doctype="Rate Plan", property=self.prop, rate_plan_name="Flexible", code="K1A",
+			stay_type="Overnight and Day Use", meal_plan_policy="Room Only")).insert()
+		self.args = dict(property=self.prop, room_type=self.rt, check_in_date=d(0), check_out_date=d(1),
+		                 rate_plan=self.plan.name)
+
+	def test_validation_and_cross_midnight_grandfathering(self):
+		with self.assertRaises(RatePlanMealPlanError):
+			make_reservation(self.prop, self.rt, d(0), d(1), rate_plan=self.plan.name,
+			                 meal_plan=self.meal.name, is_day_use=0, check_in_time="23:30", check_out_time="02:00")
+		doc = make_reservation(self.prop, self.rt, d(0), d(1), rate_plan=self.plan.name)
+		self.plan.meal_plan_policy = "Fixed Meal Plan"
+		with self.assertRaises(RatePlanMealPlanError):
+			self.plan.validate()
+		self.plan.default_meal_plan = self.meal.name
+		self.plan.save()
+		doc.save()
+		self.assertFalse(doc.reload().meal_plan)
+
+	def test_strict_booking_paths(self):
+		args = dict(self.args, meal_plan=self.meal.name)
+		with self.assertRaises(RatePlanMealPlanError):
+			api.get_quote(**args)
+		with self.assertRaises(RatePlanMealPlanError):
+			api.create_booking(**args, guest_name="Test Guest")
+		with self.assertRaises(RatePlanMealPlanError):
+			api.walk_in(self.prop, self.rt, self.room, d(1), "Test Guest",
+			            meal_plan=self.meal.name, rate_plan=self.plan.name)
+
+	def test_fixed_group_options_and_amendment(self):
+		fixed = frappe.copy_doc(self.plan)
+		fixed.update(dict(rate_plan_name="Inclusive", code="K1B", meal_plan_policy="Fixed Meal Plan", default_meal_plan=self.meal.name))
+		fixed.insert()
+		rows = rates.rate_options(self.prop, self.rt, d(0), d(1))["plans"]
+		self.assertEqual(next(p for p in rows if p["name"] == fixed.name)["default_meal_plan"], self.meal.name)
+		api.create_group_booking(self.prop, "Test group", d(0), d(1), [{"room_type": self.rt}],
+		                         "Test Guest", rate_plan=fixed.name)
+		res = frappe.db.get_value("Reservation", {"property": self.prop, "rate_plan": fixed.name})
+		self.assertEqual(frappe.db.get_value("Reservation", res, "meal_plan"), self.meal.name)
+		api.amend_stay(res, d(0), d(1), rate_plan=self.plan.name, confirm_price=1)
+		self.assertFalse(frappe.db.get_value("Reservation", res, "meal_plan"))
