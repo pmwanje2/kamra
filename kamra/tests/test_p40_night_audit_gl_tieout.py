@@ -219,11 +219,15 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def test_unmatched_vouchers_fail_closed(self):
 		voucher = self.unmatched_receipt()
-		invalid = [None, {}, "bad", [None], [[]], [{}]]
+		invalid = [None, {}, "bad", [None], [[]], [{}], [dict(voucher, voucher_no=f"PE-{i}") for i in range(26)]]
 		for field in ("voucher_type", "voucher_no", "reason"):
 			invalid.extend([dict(voucher, **{field: value})] for value in (None, " ", 42))
+		invalid.append([dict(voucher, reason="unexpected_reason")])
+		for bad_date in ("2026-02-31", "2026-2-1", "not-a-date"):
+			invalid.append([dict(voucher, posting_date=bad_date)])
 		for field in ("bucket_key", "bucket_label", "account", "posting_date", "party_type", "party"):
 			invalid.append([dict(voucher, **{field: 42})])
+			invalid.append([dict(voucher, **{field: None})])
 		for value in (None, True, "300000", float("inf"), float("nan"), 2**53-1, -(2**53-1)):
 			invalid.append([dict(voucher, amount=value)])
 		cases = [dict(unmatched_vouchers=value) for value in invalid]
@@ -240,7 +244,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 
 	def test_unmatched_vouchers_minor_units_and_optional_fields(self):
 		payload = _sample_tieout(precision=2)
-		item = dict(voucher_no="JV-1", voucher_type="Journal Entry", reason="manual_journal_entry", party=None)
+		item = dict(voucher_no="JV-1", voucher_type="Journal Entry", reason="manual_journal_entry", posting_date="")
 		for amount, valid in ((0, True), (-90071992547409.9, True), (90071992547410, False)):
 			payload["unmatched_vouchers"] = [dict(item, amount=amount)]
 			self.assertEqual(self.night_audit._verified_gl_controls(payload), valid)
