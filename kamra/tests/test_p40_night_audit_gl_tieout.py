@@ -221,7 +221,7 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 		voucher = self.unmatched_receipt()
 		invalid = [None, {}, "bad", [None], [[]], [{}], [dict(voucher, voucher_no=f"PE-{i}") for i in range(26)]]
 		for field in ("voucher_type", "voucher_no", "reason"):
-			invalid.extend([dict(voucher, **{field: value})] for value in (None, " ", 42))
+			invalid.extend([dict(voucher, **{field: value})] for value in (None, " ", 42, [], {}))
 		invalid.append([dict(voucher, reason="unexpected_reason")])
 		for bad_date in ("2026-02-31", "2026-2-1", "not-a-date"):
 			invalid.append([dict(voucher, posting_date=bad_date)])

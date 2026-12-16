@@ -222,7 +222,12 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
       const other = {...receipt, bucket_key: "deposit"}
       const list = [other, {...other, reason: "voucher_amount_mismatch"}, {...other, bucket_key: "advance"},
         {...other, voucher_type: "Journal Entry"}, {...other, voucher_no: "PAY-2"}]
-      expect(unmatchedVouchers({...summary, unmatched_vouchers: [...list, other, {...other, reason: "unexpected_reason"}]})).toEqual(list)
+      expect(unmatchedVouchers({...summary, unmatched_vouchers: [
+        ...list, other,
+        {...other, voucher_no: "PAY-BAD-REASON", reason: "unexpected_reason"},
+        {...other, voucher_no: "PAY-BAD-PARTY", party: {} as unknown as string},
+        {...other, voucher_no: "PAY-BAD-ACCT", account: [] as unknown as string},
+      ]})).toEqual(list)
     })
 
     it("allows only known voucher routes and encodes the identifier", () => {
