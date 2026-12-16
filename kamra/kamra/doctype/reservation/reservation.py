@@ -794,6 +794,7 @@ class Reservation(Document):
 		self.validate_type_capacity()
 		self.validate_cancellation_path()
 		self.validate_rate_plan()
+		self.validate_meal_plan_policy()
 		from kamra.restrictions import assert_stay_allowed
 		assert_stay_allowed(self)
 		self.capture_contract_tariff()
@@ -933,6 +934,19 @@ class Reservation(Document):
 		if self.room and self.room != (old.room if old else None):
 			self.room_assigned_by = frappe.session.user
 			self.room_assigned_at = now_datetime()
+
+	def validate_meal_plan_policy(self):
+		"""Preserve booked terms when a later policy change is unrelated to this save."""
+		if not self.property or not self.rate_plan or self.status in ("Cancelled", "No Show", "Checked Out"):
+			return
+		if self.is_new():
+			if self.flags.get("kamra_migration_import"):
+				return
+		elif not (self.has_value_changed("rate_plan") or self.has_value_changed("meal_plan")):
+			return
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+
+		self.meal_plan = resolve_plan_meal_plan(self.property, self.rate_plan, self.meal_plan, strict=True)
 
 	def validate_rate_plan(self):
 		"""Enforce property-level rate_plan_required and rate-plan ownership/status

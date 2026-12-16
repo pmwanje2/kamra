@@ -14,20 +14,23 @@ export default function StayBar({
   options,
   change,
   resize,
+  rememberedMeal,
 }: {
   stay: Stay
   options: Options | null
   change: (patch: Partial<Stay>) => void
   resize: (delta: number) => void
+  rememberedMeal?: Record<number, string>
 }) {
   const { t, tn } = useT()
+  const localMeals = useRef<Record<number, string>>({})
   const prevOvernight = useRef<Record<number, string>>({})
   const dayUseSellable = canSellDayUse(options)
   const minNights = dayUseSellable ? 0 : 1
   const rawNights = stayNights(stay.check_in_date, stay.check_out_date)
   const nights = Math.max(minNights, rawNights)
   const changeDates = (patch: Partial<Stay>) =>
-    change(applyStayDates(stay, patch, options, prevOvernight.current))
+    change(applyStayDates(stay, patch, options, prevOvernight.current, rememberedMeal ?? localMeals.current))
   const stepNights = (delta: number) => {
     const nextNights = Math.max(minNights, rawNights + delta)
     const nextOut = shiftDate(stay.check_in_date, nextNights)

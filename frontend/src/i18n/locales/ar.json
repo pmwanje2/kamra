@@ -8274,5 +8274,13 @@
   "Security deposit refund requests": "طلبات استرداد التأمين",
   "Treasury": "الخزينة",
   "Treasury / Approvals": "الخزينة / الموافقات",
-  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "يمكن صرف ما يصل إلى {amt} من الاستقبال؛ وتتطلب المبالغ الأعلى أو وسائل الدفع الأخرى موافقة {role}."
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "يمكن صرف ما يصل إلى {amt} من الاستقبال؛ وتتطلب المبالغ الأعلى أو وسائل الدفع الأخرى موافقة {role}.",
+  "Included package": "الباقة المشمولة",
+  "Meal plan policy": "سياسة الوجبات",
+  "Guest Choice": "اختيار النزيل",
+  "Fixed Meal Plan": "خطة وجبات ثابتة",
+  "Default meal plan": "خطة الوجبات الافتراضية",
+  "Room only — set by rate plan": "الغرفة فقط — حسب خطة الأسعار",
+  "Included in rate plan": "مشمول في خطة الأسعار",
+  "Choose whether guests can select a meal plan.": "حدّد ما إذا كان بإمكان النزلاء اختيار خطة وجبات."
 }

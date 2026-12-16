@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { callGuest } from "../lib/api"
+import { resolveMealPlanForRatePlan, type MealPolicyPlan } from "../lib/quickReservation"
 import { useT } from "../lib/i18n"
 import { serverError } from "../lib/resource"
 import { Button } from "./ui/button"
@@ -42,15 +43,20 @@ interface CartConfirmation extends CartQuote {
   reservations: { reservation: string; status: string; precheckin_token?: string }[]
 }
 
+export interface CartRatePlan extends MealPolicyPlan {
+  label: string
+}
+
 interface CartProps {
   lines: CartLine[]
   upsells: CartUpsell[]
   quote: CartQuote | null
-  ratePlans?: { name: string; label: string }[]
+  ratePlans?: CartRatePlan[]
+  defaultRatePlan?: string
   mealPlans?: { name: string; label: string }[]
   onUpsells: (index: number, upsells: string[]) => void
   onRemove: (index: number) => void
-  onPlan?: (index: number, kind: "rate_plan" | "meal_plan" | "voucher_code", value: string) => void
+  onPlan?: (index: number, patch: Pick<CartLine, "rate_plan" | "meal_plan" | "voucher_code">) => void
   disabled?: boolean
 }
 
@@ -69,76 +75,87 @@ function useCartMoney(quote: CartQuote | null) {
 }
 
 export function DirectBookingCart({
-  lines, upsells, quote, ratePlans = [], mealPlans = [], onUpsells, onRemove, onPlan, disabled,
+  lines, upsells, quote, ratePlans = [], defaultRatePlan, mealPlans = [], onUpsells, onRemove, onPlan, disabled,
 }: CartProps) {
   const { t } = useT()
   const money = useCartMoney(quote)
   const basisLabels = { "Per stay": t("Per stay"), "Per night": t("Per night"), "Per guest": t("Per guest") }
   return (
     <div className="space-y-4">
-      {lines.map((line, index) => (
-        <fieldset key={index} disabled={disabled} className={card}>
-          <legend className="px-1 text-sm font-semibold">{t("Room {n}", { n: index + 1 })}</legend>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h3 className="break-words font-semibold">{line.room_name}</h3>
-              <p className="text-sm text-secondary-ink">
-                <bdi>{line.check_in_date}</bdi> {t("to")} <bdi>{line.check_out_date}</bdi>
-              </p>
-              <p className="text-sm text-secondary-ink">{t("Adults")} {line.adults} · {t("Children")} {line.children}</p>
-            </div>
-            <div className="flex items-center gap-2">
-              {quote?.lines?.[index] && <bdi className="font-semibold">{money(quote.lines[index].amount_after_tax)}</bdi>}
-              <Button type="button" variant="ghost" onClick={() => onRemove(index)}>{t("Remove")}</Button>
-            </div>
-          </div>
-          {onPlan && (
-            <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
-              {ratePlans.length > 0 && (
-                <label className="min-w-0 text-sm">
-                  {t("Rate plan")}
-                  <select className={field} value={line.rate_plan || ""} onChange={(e) => onPlan(index, "rate_plan", e.target.value)}>
-                    <option value="">{t("Standard rate")}</option>
-                    {ratePlans.map((plan) => <option key={plan.name} value={plan.name}>{plan.label}</option>)}
-                  </select>
-                </label>
-              )}
-              {mealPlans.length > 0 && (
-                <label className="min-w-0 text-sm">
-                  {t("Meal plan")}
-                  <select className={field} value={line.meal_plan || ""} onChange={(e) => onPlan(index, "meal_plan", e.target.value)}>
-                    <option value="">{t("Room only")}</option>
-                    {mealPlans.map((plan) => <option key={plan.name} value={plan.name}>{plan.label}</option>)}
-                  </select>
-                </label>
-              )}
-            </div>
-          )}
-          {line.voucher_code && onPlan && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-              <span>{t("Promo code")} <bdi>{line.voucher_code}</bdi></span>
-              <Button type="button" variant="ghost" onClick={() => onPlan(index, "voucher_code", "")}>
-                {t("Remove")}
-              </Button>
-            </div>
-          )}
-          {upsells.length > 0 && (
-            <div className="mt-3 border-t border-line pt-3">
-              <h4 className="mb-2 text-sm font-semibold">{t("Booking add-ons")}</h4>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {upsells.map((item) => (
-                  <label key={item.name} className="flex min-w-0 items-start gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
-                    <input type="checkbox" className="mt-1 shrink-0 accent-primary-button" checked={line.upsells.includes(item.name)}
-                      onChange={(e) => onUpsells(index, e.target.checked
-                        ? [...line.upsells, item.name] : line.upsells.filter((id) => id !== item.name))} />
-                    <span className="break-words">{item.label} <span className="block text-secondary-ink">{quote && item.price !== undefined ? `${money(item.price)} · ` : ""}{basisLabels[item.basis]}</span></span>
-                  </label>
-                ))}
+      {lines.map((line, index) => {
+        const ruleFor = (rate?: string) =>
+          resolveMealPlanForRatePlan({ rate_plans: ratePlans }, rate || defaultRatePlan, line.meal_plan || "")
+        const meal = ruleFor(line.rate_plan)
+        return (
+          <fieldset key={index} disabled={disabled} className={card}>
+            <legend className="px-1 text-sm font-semibold">{t("Room {n}", { n: index + 1 })}</legend>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="break-words font-semibold">{line.room_name}</h3>
+                <p className="text-sm text-secondary-ink">
+                  <bdi>{line.check_in_date}</bdi> {t("to")} <bdi>{line.check_out_date}</bdi>
+                </p>
+                <p className="text-sm text-secondary-ink">{t("Adults")} {line.adults} · {t("Children")} {line.children}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {quote?.lines?.[index] && <bdi className="font-semibold">{money(quote.lines[index].amount_after_tax)}</bdi>}
+                <Button type="button" variant="ghost" onClick={() => onRemove(index)}>{t("Remove")}</Button>
               </div>
             </div>
-          )}
-        </fieldset>
-      ))}
+            {onPlan && (
+              <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
+                {ratePlans.length > 0 && (
+                  <label className="min-w-0 text-sm">
+                    {t("Rate plan")}
+                    <select className={field} value={line.rate_plan || ""} onChange={(e) => {
+                      const rate_plan = e.target.value
+                      onPlan(index, { rate_plan, meal_plan: ruleFor(rate_plan).mealPlan })
+                    }}>
+                      <option value="">{t("Standard rate")}</option>
+                      {ratePlans.map((plan) => <option key={plan.name} value={plan.name}>{plan.label}</option>)}
+                    </select>
+                  </label>
+                )}
+                {(mealPlans.length > 0 || meal.locked) && (
+                  <label className="min-w-0 text-sm">
+                    {t("Meal plan")}
+                    <select className={field} disabled={meal.locked} value={meal.mealPlan} onChange={(e) => onPlan(index, { meal_plan: e.target.value })}>
+                      <option value="">{t("Room only")}</option>
+                      {meal.mealPlan && !mealPlans.some(p => p.name === meal.mealPlan) &&
+                        <option value={meal.mealPlan}>{meal.mealPlan}</option>}
+                      {mealPlans.map((plan) => <option key={plan.name} value={plan.name}>{plan.label}</option>)}
+                    </select>
+                    {meal.locked && <small className="text-muted-ink">{t(meal.hint)}</small>}
+                  </label>
+                )}
+              </div>
+            )}
+            {line.voucher_code && onPlan && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                <span>{t("Promo code")} <bdi>{line.voucher_code}</bdi></span>
+                <Button type="button" variant="ghost" onClick={() => onPlan(index, { voucher_code: "" })}>
+                  {t("Remove")}
+                </Button>
+              </div>
+            )}
+            {upsells.length > 0 && (
+              <div className="mt-3 border-t border-line pt-3">
+                <h4 className="mb-2 text-sm font-semibold">{t("Booking add-ons")}</h4>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {upsells.map((item) => (
+                    <label key={item.name} className="flex min-w-0 items-start gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
+                      <input type="checkbox" className="mt-1 shrink-0 accent-primary-button" checked={line.upsells.includes(item.name)}
+                        onChange={(e) => onUpsells(index, e.target.checked
+                          ? [...line.upsells, item.name] : line.upsells.filter((id) => id !== item.name))} />
+                      <span className="break-words">{item.label} <span className="block text-secondary-ink">{quote && item.price !== undefined ? `${money(item.price)} · ` : ""}{basisLabels[item.basis]}</span></span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+          </fieldset>
+        )
+      })}
       {quote && (
         <dl className={card} aria-live="polite">
           <div className="flex justify-between gap-4 text-sm"><dt>{t("Taxes included")}</dt><dd><bdi>{money(quote.tax)}</bdi></dd></div>
@@ -171,13 +188,14 @@ export type CheckoutAttempt = {
 }
 
 export function DirectBookingCheckout({
-  property, lines, upsells, ratePlans, mealPlans, onChange, onClose, onBooked, privacy, checkoutAttempt,
+  property, lines, upsells, ratePlans, defaultRatePlan, mealPlans, onChange, onClose, onBooked, privacy, checkoutAttempt,
 }: {
   checkoutAttempt?: React.RefObject<CheckoutAttempt | null>
   property: string
   lines: CartLine[]
   upsells: CartUpsell[]
   ratePlans?: CartProps["ratePlans"]
+  defaultRatePlan?: string
   mealPlans?: CartProps["mealPlans"]
   onChange: (lines: CartLine[]) => void
   onClose: () => void
@@ -282,10 +300,10 @@ export function DirectBookingCheckout({
         <p>{t("Your booking cart is empty.")}</p>
       ) : (
         <form className="space-y-5" onSubmit={submit} onChange={(event) => setGuest(checkoutGuest(event.currentTarget))}>
-          <DirectBookingCart lines={lines} upsells={upsells} quote={quote} ratePlans={ratePlans} mealPlans={mealPlans}
+          <DirectBookingCart lines={lines} upsells={upsells} quote={quote} ratePlans={ratePlans} defaultRatePlan={defaultRatePlan} mealPlans={mealPlans}
             disabled={busy} onRemove={(index) => change(lines.filter((_, i) => i !== index))}
             onUpsells={(index, upsells) => change(lines.map((line, i) => i === index ? { ...line, upsells } : line))}
-            onPlan={(index, key, value) => change(lines.map((line, i) => i === index ? { ...line, [key]: value } : line))} />
+            onPlan={(index, patch) => change(lines.map((line, i) => i === index ? { ...line, ...patch } : line))} />
           {!quote && pricing?.cart !== cart && <p role="status">{t("Checking prices and availability…")}</p>}
           {pricing?.cart === cart && pricing.error && <p role="alert" className="text-danger-text">{t(pricing.error)}</p>}
           <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">

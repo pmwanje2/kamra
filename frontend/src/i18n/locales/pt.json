@@ -8168,5 +8168,13 @@
   "Security deposit refund requests": "Solicitações de reembolso de caução",
   "Treasury": "Tesouraria",
   "Treasury / Approvals": "Tesouraria / Aprovações",
-  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Até {amt} pode ser pago na recepção; valores maiores ou outro método de pagamento exigem aprovação de {role}."
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Até {amt} pode ser pago na recepção; valores maiores ou outro método de pagamento exigem aprovação de {role}.",
+  "Included package": "Pacote incluído",
+  "Meal plan policy": "Política de refeições",
+  "Guest Choice": "Escolha do hóspede",
+  "Fixed Meal Plan": "Plano de refeições fixo",
+  "Default meal plan": "Plano de refeições padrão",
+  "Room only — set by rate plan": "Somente quarto — definido pela tarifa",
+  "Included in rate plan": "Incluído na tarifa",
+  "Choose whether guests can select a meal plan.": "Defina se os hóspedes podem escolher um plano de refeições."
 }

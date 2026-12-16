@@ -106,6 +106,7 @@ interface Showcase {
 
 interface StayResult extends StayFit {
   room_type: string
+  plans?: { meal_plan: string }[]
   rooms_left: number
   quote: {
     nights: number
@@ -229,7 +230,6 @@ export default function PublicListing() {
     guest_name: "",
     phone: "",
     email: "",
-    meal_plan: "",
     special_requests: "",
     marketing_consent: 0,
   })
@@ -314,7 +314,6 @@ export default function PublicListing() {
             .ui_locale,
         )
         setData(d)
-        setForm((f) => ({ ...f, meal_plan: d.meal_plans[0]?.name ?? "" }))
       })
       .catch((e) => setError(serverError(e)))
   }, [slug])
@@ -377,6 +376,8 @@ export default function PublicListing() {
           child_ages: agesToSend(childAges),
           pets: search.pets,
           ...form,
+          // search_stay displays the first quoted plan, including an explicit room-only blank.
+          meal_plan: results[booking]?.plans?.[0]?.meal_plan ?? "",
         },
       )
       setDone({ reservation: res.reservation, amount: res.amount_after_tax, status: res.status })

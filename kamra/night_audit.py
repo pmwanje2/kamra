@@ -514,46 +514,31 @@ def _expected_night(res, bd: str) -> tuple[float | None, str]:
 
 
 def check_rate_variance(property: str, bd: str) -> dict:
-	from kamra.folio import STANDS_ON_ITS_DATE
+	from kamra import revenue_basis as revenue
+	from decimal import Decimal
+	from kamra.ledger import _currency_places
 	tol = flt(_setting(property, "na_rate_variance_tolerance"))
 	rows = frappe.db.sql(
 		"""
 		SELECT COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
 		       MIN(fc.parent) AS folio, SUM(fc.amount) AS posted,
 		       COUNT(*) AS n_lines, MIN(IFNULL(fc.auto_posted, 0)) AS all_auto,
-		       MAX(CASE WHEN fc.idempotency_key LIKE 'pkg:%%' THEN 1 ELSE 0 END) AS has_pkg
+		       MAX(CASE WHEN fc.charge_type = 'Room' AND fc.idempotency_key LIKE 'pkg:%%' THEN 1 ELSE 0 END) AS has_pkg
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
+		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
+		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
-		  AND fc.charge_type = 'Room'
-		  AND """ + STANDS_ON_ITS_DATE + """
+		  AND """ + revenue.REVENUE_KIND + """ IN %(room_kinds)s
+		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
+		  AND IFNULL(fc.transaction_code, '') != '8900'
+		  AND """ + revenue.AS_OF_DATE + """
 		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation)
-		""", {"p": property, "d": bd}, as_dict=True)
-	pkg_included_by_res: dict[str, float] = {}
-	if any(cint(r.get("has_pkg")) for r in rows):
-		pkg_rows = frappe.db.sql(
-			"""
-			SELECT COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
-			       SUM(fc.amount) AS pkg_included
-			FROM `tabFolio Charge` fc
-			JOIN `tabFolio` f ON fc.parent = f.name
-			LEFT JOIN `tabReservation Package Allowance` rpa
-			  ON rpa.idempotency_key = fc.idempotency_key
-			LEFT JOIN `tabPackage Element` pe
-			  ON pe.name = COALESCE(
-			      NULLIF(rpa.package_element, ''),
-			      SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', 3), ':', -1)
-			  )
-			WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
-			  AND fc.charge_type != 'Room'
-			  AND fc.idempotency_key LIKE 'pkg:%%'
-			  AND fc.idempotency_key NOT LIKE 'pkg:%%:room:%%'
-			  AND COALESCE(rpa.included_in_rate, pe.included_in_rate, 0) = 1
-			  AND """ + STANDS_ON_ITS_DATE + """
-			GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation)
-			""", {"p": property, "d": bd}, as_dict=True)
-		pkg_included_by_res = {pr.reservation: flt(pr.pkg_included) for pr in pkg_rows if pr.reservation}
-	places = _places(property)
+		""", {"p": property, "d": bd, "room_kinds": revenue.ROOM_REVENUE_TYPES}, as_dict=True)
+	from kamra.packages import included_package_amounts
+	pkg_res = [r.reservation for r in rows if r.reservation and cint(r.get("has_pkg"))]
+	pkg_map = included_package_amounts(property, bd, reservations=pkg_res)
+	places = _currency_places(property)
 	items = []
 	for r in rows:
 		if not r.reservation or not frappe.db.exists("Reservation", r.reservation):
@@ -562,15 +547,15 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		expected, basis = _expected_night(res, bd)
 		if expected is None:
 			continue
-		extra_pkg = pkg_included_by_res.get(r.reservation, 0.0) if cint(r.get("has_pkg")) else 0.0
-		posted = _r(flt(r.posted) + extra_pkg, places)
-		diff = _r(posted - expected, places)
+		extra_pkg = pkg_map.get((r.reservation, str(bd)), 0.0) if cint(r.get("has_pkg")) else 0.0
+		posted = Decimal(str(r.posted or 0)) + Decimal(str(extra_pkg))
+		diff = _r(posted - Decimal(str(expected)), places)
 		if abs(diff) <= tol:
 			continue
 		items.append({
 			"reservation": res.name, "guest_name": res.guest_name,
 			"room": _room_no(res.room), "folio": r.folio,
-			"posted": posted, "expected": _r(expected, places),
+			"posted": _r(posted, places), "expected": _r(expected, places),
 			"difference": diff, "basis": basis, "lines": cint(r.n_lines),
 			"manual": not cint(r.all_auto),
 		})

@@ -27,6 +27,8 @@ export interface NightRate {
 }
 
 interface PlanRow extends TariffReference {
+  meal_plan_policy?: "Guest Choice" | "Fixed Meal Plan" | "Room Only" | null
+  default_meal_plan?: string | null
   is_default?: boolean
   is_negotiated?: boolean
   rate_category?: string | null

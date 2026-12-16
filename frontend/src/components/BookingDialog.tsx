@@ -1,7 +1,7 @@
 import { RoomDiscountOverride } from "./quick/RoomLine"
 import CurrencyRateField, { FixedRateSignOff, FixedRateVarianceConfirm, type RateLine } from "./quick/CurrencyRateField"
 import {
-  fixedArgs, fixedQuoteArgs, formatHoldExpiryForServer, publishedHomeRate, rateProblem as fixedRateProblem, resolveDayUsePlan, sharedRateReason, usePriceCurrencies, walkInArrival,
+  fixedArgs, fixedQuoteArgs, formatHoldExpiryForServer, publishedHomeRate, rateProblem as fixedRateProblem, resolveDayUsePlan, resolveMealPlanForRatePlan, sharedRateReason, usePriceCurrencies, walkInArrival,
   type FixedRate, type Options, type QuickQuote,
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
@@ -299,9 +299,12 @@ export function BookingDialog(props: {
   }))
   const badSlot = dayUse && (!slot.from || !slot.to || slot.to <= slot.from)
   const [moreOpen, setMoreOpen] = useState(false)
-  const [moreRooms, setMoreRooms] = useState<ExtraRoom[]>(
+  const [roomChoices, setMoreRooms] = useState<ExtraRoom[]>(
     initialDayUse ? [] : (props.initial.extra_rooms ?? []),
   )
+  const moreRooms = roomChoices.map(r => ({
+    ...r, meal_plan: resolveMealPlanForRatePlan(options, r.rate_plan || form.rate_plan, r.meal_plan).mealPlan,
+  }))
   const [groupName, setGroupName] = useState(props.initial.group_name || "")
   const [extraQuoted, setExtraQuoted] = useState<{ key: string; rows: (QuickQuote | null)[] }>()
   const [addonQty, setAddonQty] = useState<Record<string, number>>({})
@@ -489,6 +492,15 @@ export function BookingDialog(props: {
   // type that has rooms for the selected dates until they change it (#549).
   const autoRoomType = useRef(!props.initial.room_type)
   const optionsLoaded = useRef(false)
+  const rememberedMeal = useRef<string | undefined>(undefined)
+  const mealRule = resolveMealPlanForRatePlan(options, form.rate_plan, form.meal_plan)
+  function withRate(f: typeof form, rate_plan: string) {
+    const rule = resolveMealPlanForRatePlan(options, rate_plan, f.meal_plan, {
+      previousRatePlan: f.rate_plan, rememberedMeal: rememberedMeal.current,
+    })
+    rememberedMeal.current = rule.rememberedMeal
+    return { ...f, rate_plan, meal_plan: rule.mealPlan }
+  }
   const mealPlanTouched = useRef(false)
   const ratePlanTouched = useRef(initialDayUse && Boolean(props.initial.rate_plan))
 
@@ -508,14 +520,6 @@ export function BookingDialog(props: {
       const isInitial = !optionsLoaded.current
       optionsLoaded.current = true
       setForm((f) => {
-        const defaultMeal = o.meal_plans.find((m) => m.is_default)?.name ?? ""
-        const mealValid = !f.meal_plan || o.meal_plans.some((m) => m.name === f.meal_plan)
-        const nextMeal = isInitial && !mealPlanTouched.current
-          ? (f.meal_plan && mealValid ? f.meal_plan : defaultMeal)
-          : mealValid
-            ? (f.meal_plan || (mealPlanTouched.current ? "" : defaultMeal))
-            : defaultMeal
-
         const governed = o.all_active_plans_tariff && o.rate_plans.length > 0
         const negotiated = o.companies?.find(c => c.name === f.company)?.negotiated_rate_plan
           || o.travel_agents?.find(a => a.name === f.travel_agent)?.negotiated_rate_plan
@@ -534,7 +538,17 @@ export function BookingDialog(props: {
             ? (f.rate_plan || (ratePlanTouched.current && canKeepBlankRate ? "" : defaultRate))
             : defaultRate
 
-        return { ...f, meal_plan: nextMeal, rate_plan: nextRate }
+        const defaultMeal = o.meal_plans.find((m) => m.is_default)?.name ?? ""
+        const mealValid = !f.meal_plan || o.meal_plans.some((m) => m.name === f.meal_plan)
+        const choice = isInitial && !mealPlanTouched.current
+          ? (f.meal_plan && mealValid ? f.meal_plan : defaultMeal)
+          : mealValid
+            ? (f.meal_plan || (mealPlanTouched.current ? "" : defaultMeal))
+            : defaultMeal
+
+        const rule = resolveMealPlanForRatePlan(o, nextRate, choice)
+        if (isInitial || !rule.locked) rememberedMeal.current = choice
+        return { ...f, meal_plan: rule.mealPlan, rate_plan: nextRate }
       })
     })
     return () => { live = false }
@@ -598,18 +612,21 @@ export function BookingDialog(props: {
     : !checkOut || !form.room_type ? options?.rate_plans ?? [] : []
   useEffect(() => {
     if (negotiatedPlan && !ratePlanTouched.current && dated.data?.default_plan === negotiatedPlan && !form.rate_plan)
-      setForm(f => ({ ...f, rate_plan: negotiatedPlan }))
+      setForm(f => withRate(f, negotiatedPlan))
   }, [negotiatedPlan, dated.data, form.rate_plan])
+  const explicitInitialPlan = Boolean(props.initial.rate_plan)
   const initializedDatedPlan = useRef(false)
   useEffect(() => {
     if (!rows || !options || initializedDatedPlan.current) return
     initializedDatedPlan.current = true
-    if (!ratePlanTouched.current && dated.data?.default_plan &&
+    const keepExplicitInitial = explicitInitialPlan && form.rate_plan === props.initial.rate_plan
+      && Boolean(selectedRow) && !selectedRow?.restricted && selectedRow?.available !== false
+    if (!ratePlanTouched.current && !keepExplicitInitial && dated.data?.default_plan &&
       (planRequired || selectedRow?.restricted || selectedRow?.available === false)) {
       const name = dated.data.default_plan
-      setForm(f => ({ ...f, rate_plan: name }))
+      setForm(f => withRate(f, name))
     }
-  }, [rows, options, dated.data, planRequired, selectedRow])
+  }, [rows, options, dated.data, planRequired, selectedRow, explicitInitialPlan, props.initial.rate_plan, form.rate_plan])
   useEffect(() => {
     if (!rows || !form.rate_plan || !options) return
     const old = options.rate_plans.find(p => p.name === form.rate_plan)
@@ -617,7 +634,7 @@ export function BookingDialog(props: {
     const name = negotiatedPlan ? undefined : dated.data?.default_plan
     const next = rows.find(p => p.name === name && !p.restricted && p.available !== false)
     ratePlanTouched.current = false
-    setForm(f => ({ ...f, rate_plan: next?.name ?? "" }))
+    setForm(f => withRate(f, next?.name ?? ""))
     setAnnouncement(next ? t("Rate plan changed to {label}: {old} is sold only on {stay} stays.",
       { label: next.label, old: old.rate_plan_name, stay: t(old.stay_type) }) : t("Choose other stay dates or configure a fitting rate plan."))
   }, [rows, dayUse, options, form.rate_plan, negotiatedPlan, dated.data, t])
@@ -955,7 +972,7 @@ export function BookingDialog(props: {
 
   function handleRateError(e: unknown) {
     const err = e as { name?: string; body?: string; message?: string }
-    if (!/StayRestrictionError|RatePlanStayTypeError/.test([err.name, err.body, err.message].join(" "))) return false
+    if (!/StayRestrictionError|RatePlanStayTypeError|RatePlanMealPlanError/.test([err.name, err.body, err.message].join(" "))) return false
     setServerRateError(shortErr(e))
     document.getElementById("booking-rate-plan")?.focus()
     return true
@@ -1273,7 +1290,7 @@ export function BookingDialog(props: {
   }
 
   const set = (k: string, v: string | number) =>
-    setForm((f) => ({ ...f, [k]: v }))
+    setForm((f) => k === "rate_plan" ? withRate(f, String(v)) : { ...f, [k]: v })
 
   function changePartner(field: "company" | "travel_agent", value: string) {
     setForm(f => {
@@ -1281,8 +1298,7 @@ export function BookingDialog(props: {
       if (ratePlanTouched.current) return next
       const negotiated = options?.companies?.find(c => c.name === next.company)?.negotiated_rate_plan
         || options?.travel_agents?.find(a => a.name === next.travel_agent)?.negotiated_rate_plan
-      next.rate_plan = negotiated ? "" : options?.default_rate_plan || options?.default_plan || ""
-      return next
+      return withRate(next, negotiated ? "" : options?.default_rate_plan || options?.default_plan || "")
     })
   }
 
@@ -2340,6 +2356,7 @@ export function BookingDialog(props: {
                   <Field label={t("Meal plan")}>
                     <select
                       className={inputCls}
+                      disabled={mealRule.locked}
                       value={form.meal_plan}
                       onChange={(e) => {
                         mealPlanTouched.current = true
@@ -2347,11 +2364,14 @@ export function BookingDialog(props: {
                       }}
                     >
                       <option value="">{t("Room only")}</option>
+                      {mealRule.locked && form.meal_plan && !options?.meal_plans.some(m => m.name === form.meal_plan) &&
+                        <option value={form.meal_plan}>{form.meal_plan}</option>}
                       {options?.meal_plans.map((mp) => (
                         <option key={mp.name} value={mp.name}>
                           {translate(mp.label)} (+{homeText(mp.price_per_adult)}{translate("/adult)")}</option>
                       ))}
                     </select>
+                    {mealRule.locked && <small className="text-muted-ink">{t(mealRule.hint)}</small>}
                   </Field>
                   {(noPlan || planRequired || (options?.rate_plans.length ?? 0) > 0) && (
                     <Field label={t("Rate plan")}>
@@ -2533,6 +2553,7 @@ export function BookingDialog(props: {
                   </Field>
                 )}
                 {moreRooms.map((r, i) => {
+                  const extraMeal = resolveMealPlanForRatePlan(options, r.rate_plan || form.rate_plan, r.meal_plan)
                   const rt = options?.room_types.find(
                     (o) => o.name === r.room_type,
                   )
@@ -2658,6 +2679,8 @@ export function BookingDialog(props: {
                     <select
                       className={`${inputCls} !w-auto`}
                       aria-label={translate("Room {v0} meal plan", { v0: String(i + 2) })}
+                      disabled={extraMeal.locked}
+                      title={extraMeal.locked ? t(extraMeal.hint) : undefined}
                       value={r.meal_plan}
                       onChange={(e) =>
                         setMoreRooms((rs) =>
@@ -2668,6 +2691,8 @@ export function BookingDialog(props: {
                       }
                     >
                       <option value="">{translate("Room only")}</option>
+                      {extraMeal.locked && r.meal_plan && !options?.meal_plans.some(m => m.name === r.meal_plan) &&
+                        <option value={r.meal_plan}>{r.meal_plan}</option>}
                       {options?.meal_plans.map((mp) => (
                         <option key={mp.name} value={mp.name}>
                           {translate(mp.label)}
@@ -2697,7 +2722,7 @@ export function BookingDialog(props: {
                         room_type: form.room_type,
                         adults: 2,
                         children: 0,
-                        meal_plan: form.meal_plan,
+                        meal_plan: mealRule.locked ? rememberedMeal.current ?? "" : form.meal_plan,
                         guest_name: "",
                         count: 1,
                       },

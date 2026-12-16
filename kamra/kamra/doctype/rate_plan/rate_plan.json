@@ -37,7 +37,10 @@
   "hourly_rate",
   "min_hours",
   "block_hours",
-  "block_rate"
+  "block_rate",
+  "sb_meal_plan",
+  "meal_plan_policy",
+  "default_meal_plan"
  ],
  "fields": [
   {
@@ -244,12 +247,33 @@
    "fieldname": "block_rate",
    "fieldtype": "Currency",
    "label": "Block Rate"
+  },
+  {
+   "fieldname": "sb_meal_plan",
+   "fieldtype": "Section Break",
+   "label": "Meal plan policy"
+  },
+  {
+   "fieldname": "meal_plan_policy",
+   "fieldtype": "Select",
+   "label": "Meal plan policy",
+   "options": "Guest Choice\nFixed Meal Plan\nRoom Only",
+   "default": "Guest Choice",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "default_meal_plan",
+   "fieldtype": "Link",
+   "label": "Default meal plan",
+   "options": "Meal Plan",
+   "depends_on": "eval:doc.meal_plan_policy==\"Fixed Meal Plan\"",
+   "mandatory_depends_on": "eval:doc.meal_plan_policy==\"Fixed Meal Plan\""
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-24 12:30:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Kamra",
  "name": "Rate Plan",

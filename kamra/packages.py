@@ -202,6 +202,39 @@ def _resolve_element_charge_type(el) -> str:
 	return _ELEMENT_TYPE_CHARGE_TYPE.get(el.get("element_type") or "", "Misc")
 
 
+def included_package_amounts(property, bd, *, billed_ahead=False, reservations=None) -> dict[tuple[str, str], float]:
+	"""Included non-room revenue by reservation and service day, across routed folios."""
+	from kamra import revenue_basis as basis
+
+	if reservations is not None and not reservations:
+		return {}
+	service_date = "COALESCE(fc.stay_date, fc.posting_date)"
+	date_filter = ("fc.posting_date=%(d)s AND " + service_date + ">%(d)s"
+	               if billed_ahead else service_date + "=%(d)s")
+	params = {"p": property, "d": bd}
+	scope = ""
+	if reservations is not None:
+		params["reservations"] = tuple(reservations)
+		scope = " AND COALESCE(NULLIF(fc.reservation, ''), f.reservation) IN %(reservations)s"
+	rows = frappe.db.sql("""
+		SELECT COALESCE(NULLIF(fc.reservation, ''), f.reservation),
+		       COALESCE(fc.stay_date, fc.posting_date), SUM(fc.amount)
+		FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name = fc.parent
+		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
+		LEFT JOIN `tabReservation Package Allowance` rpa ON rpa.idempotency_key = fc.idempotency_key
+		LEFT JOIN `tabPackage Element` pe ON pe.name = COALESCE(NULLIF(rpa.package_element, ''),
+			SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', 3), ':', -1))
+		WHERE f.property = %(p)s AND """ + date_filter + """
+		  AND """ + basis.PACKAGE_ELEMENT + """
+		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
+		  AND IFNULL(fc.transaction_code, '') != '8900'
+		  AND COALESCE(rpa.included_in_rate, pe.included_in_rate, 0) = 1
+		  AND """ + basis.AS_OF_DATE + scope + """
+		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation), COALESCE(fc.stay_date, fc.posting_date)
+		""", params)
+	return {(res, str(day)): float(amount or 0) for res, day, amount in rows if res}
+
+
 def fixed_package_postings(reservation, *, lock=False):
 	"""Standing entitlements, including dated keys issued by older versions."""
 	from kamra.folio import STANDS_ON_ITS_DATE

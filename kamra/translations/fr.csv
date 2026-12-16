@@ -3584,3 +3584,11 @@ KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower t
 KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003 : La demande de remboursement de caution dépasse le solde restant sur ce reçu de caution. Réduisez le montant. Aucun montant n'a été versé.
 KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003 : La demande de remboursement de caution dépasse la caution détenue restante. Réduisez le montant. Aucun montant n'a été versé.
 Your role cannot submit deposit refunds for treasury approval.,Votre rôle ne permet pas de soumettre des remboursements de caution à l'approbation de la trésorerie.
+Choose a default meal plan for rate plan '{0}'.,Choisissez une formule repas par défaut pour le plan tarifaire « {0} ».
+Choose a valid meal plan policy.,Choisissez une règle valide pour les formules repas.
+Choose an active meal plan.,Choisissez une formule repas active.
+Default meal plan,Formule repas par défaut
+Meal plan policy,Règle relative aux formules repas
+Rate plan '{0}' is Room Only and cannot include a meal plan.,Le plan tarifaire « {0} » est en chambre seule et ne peut pas inclure de formule repas.
+Rate plan '{0}' requires meal plan '{1}'.,Le plan tarifaire « {0} » impose la formule repas « {1} ».
+The default meal plan for rate plan '{0}' is unavailable at this property.,La formule repas par défaut du plan tarifaire « {0} » est indisponible dans cet établissement.

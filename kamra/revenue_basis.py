@@ -6,10 +6,33 @@ from frappe.utils import getdate
 
 ROOM_REVENUE_TYPES = ("Room", "Rate Adjustment")
 BILLED_DAY = "fc.posting_date"
-# TC 9100 always posts an allowance, even on a legacy row carrying a Room label.
-REVENUE_KIND = "CASE WHEN fc.transaction_code = '9100' THEN 'Allowance' ELSE fc.charge_type END"
+AS_OF_DATE = """fc.posting_date <= %(d)s AND IFNULL(fc.reversal_of, '') = ''
+	AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` v WHERE v.parent = fc.parent
+	                AND v.reversal_of = fc.name AND v.posting_date <= %(d)s)"""
+
+
+def _package_element(alias):
+	# A negative rate adjustment reduces the room price, even with a package key.
+	return f"""(IFNULL({alias}.idempotency_key, '') LIKE 'pkg:%%'
+	            AND {alias}.idempotency_key NOT LIKE 'pkg:%%:room:%%'
+	            AND {alias}.charge_type != 'Room'
+	            AND ({alias}.charge_type != 'Rate Adjustment' OR {alias}.amount > 0))"""
+
+
+PACKAGE_ELEMENT = _package_element("fc")
+# Voids copy the type and code but omit the key and invert the sign. Classify
+# the original posting while summing the current row's signed net and tax.
+REVENUE_KIND = """CASE WHEN fc.transaction_code = '9100' THEN 'Allowance'
+                     WHEN fc.charge_type = 'Rate Adjustment' AND IF(orig.name IS NULL,
+                       """ + PACKAGE_ELEMENT + ", " + _package_element("orig") + """) THEN
+                       CASE WHEN tc.revenue_group IN ('Meal Plan', 'Minibar') THEN tc.revenue_group
+                            WHEN tc.revenue_group IN ('F&B', 'Food & Beverage') THEN 'Food & Beverage'
+                            ELSE 'Package' END
+                     ELSE fc.charge_type END"""
 SERVICE_DAY = "COALESCE(fc.stay_date, orig.stay_date, orig.posting_date, fc.posting_date)"
-EARNED_DAY = ("CASE WHEN " + REVENUE_KIND + " = 'Room' AND IFNULL(fc.reversal_of, '') = '' THEN " + SERVICE_DAY
+# Date-only queries do not join Transaction Code.
+EARNED_DAY = ("CASE WHEN fc.charge_type = 'Room' AND IFNULL(fc.transaction_code, '') != '9100'"
+              " AND IFNULL(fc.reversal_of, '') = '' THEN " + SERVICE_DAY
               + " ELSE GREATEST(" + SERVICE_DAY + ", fc.posting_date) END")
 BILLED_IN_PERIOD = BILLED_DAY + " BETWEEN %(s)s AND %(e)s"
 EARNED_IN_PERIOD = "(" + EARNED_DAY + ") BETWEEN %(s)s AND %(e)s"

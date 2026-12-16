@@ -717,6 +717,8 @@ export interface BookingOptions {
   }[]
   default_plan_by_stay_type?: { overnight: string | null; day_use: string | null }
   rate_plans: {
+    meal_plan_policy?: "Guest Choice" | "Fixed Meal Plan" | "Room Only" | null
+    default_meal_plan?: string | null
     stay_type?: string
     billing_basis?: string
     name: string

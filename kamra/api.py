@@ -7711,7 +7711,7 @@ def _detail_rate_plans(res) -> list[dict]:
 	if _is_tariff_owned_stay(res):
 		return []
 	current = res.rate_plan
-	fields = ["name", "rate_plan_name", "code", "rate_category"]
+	fields = ["name", "rate_plan_name", "code", "rate_category", "meal_plan_policy", "default_meal_plan"]
 	plans = [
 		p for p in frappe.get_all(
 			"Rate Plan", filters={"property": res.property, "disabled": 0},
@@ -13203,7 +13203,12 @@ def _plan_change(doc, rate_plan, check_in_date=None, check_out_date=None) -> dic
 			_("A stay cannot be moved onto a contract-tariff rate plan in Amend stay. "
 			  "Rebook on the tariff plan so its contract rate and currency are resolved."),
 			title=_("Rate plan"))
-	return {"rate_plan": plan}
+	from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+	meal = resolve_plan_meal_plan(doc.property, plan, doc.get("meal_plan"), strict=False)
+	updates = {"rate_plan": plan}
+	if meal != (doc.get("meal_plan") or None):
+		updates["meal_plan"] = meal
+	return updates
 
 
 def _party(adults=None, children=None) -> dict:
@@ -13739,6 +13744,7 @@ def booking_options(property: str, date: str | None = None):
 		plan_fields.extend(("custom_tariff_price_list", "base_rate_plan"))
 	if meta.has_field("currency"):
 		plan_fields.append("currency")
+	plan_fields.extend(k for k in ("meal_plan_policy", "default_meal_plan") if meta.has_field(k))
 	plans = frappe.get_all(
 		"Rate Plan", filters={"property": property, "disabled": 0},
 		fields=plan_fields,
@@ -13757,6 +13763,7 @@ def booking_options(property: str, date: str | None = None):
 	active_names = {p.name for p in plans}
 	for plan in plans:
 		plan.currency = picker_currency(plan)
+		plan.meal_plan_policy = plan.get("meal_plan_policy") or "Guest Choice"
 	# A chain-wide company can negotiate a sister property's plan with the same code.
 	from kamra.pricing import negotiated_rate_plan
 	for company in companies:
@@ -13954,6 +13961,9 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 			adults=int(adults), children=int(children), extra_beds=extra_beds,
 			group_booking=group_booking, reservation=reservation,
 		)
+	if rate_plan:
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+		meal_plan = resolve_plan_meal_plan(property, rate_plan, meal_plan, strict=True)
 	try:
 		if fixed_rate_amount is not None:
 			from kamra.authz import supervisors_for
@@ -14567,6 +14577,9 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 		adults=int(adults), children=int(children), extra_beds=extra_beds_count,
 		check_availability=not has_block_rate,
 	)
+	if rate_plan:
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+		meal_plan = resolve_plan_meal_plan(property, rate_plan, meal_plan, strict=True)
 	# the desk's discount: resolved against the booking's effective rate currency
 	# (WAERK) before any guest or inventory write; rules run on the priced nights
 	rate_cur = effective_rate_currency(property, rate_plan=rate_plan)
@@ -15132,13 +15145,24 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 
 	ota_ref = (ota_ref or "").strip() or None
 	_refuse_taken_ota_ref(property, ota_ref)  # before the group is made
-	from kamra.booking_refs import resolve_rate_plan
+	from kamra.booking_refs import resolve_meal_plan, resolve_rate_plan
 	from kamra.pricing import resolve_group_rate_plan
 	if not rate_plan and lines and all(spec.get("rate_plan") for spec in lines):
 		rate_plan = lines[0]["rate_plan"]
 	rate_plan = resolve_rate_plan(property, rate_plan)
 	if not any(spec.get("night_prices") for spec in lines):
 		rate_plan = resolve_group_rate_plan(property, rate_plan=rate_plan, company=company, travel_agent=travel_agent)
+
+	# Use the same terms for OTA weights and reservations. An explicit blank clears the group meal.
+	def room_terms(spec):
+		plan = resolve_rate_plan(property, spec.get("rate_plan")) or rate_plan
+		meal = resolve_meal_plan(property, spec.get("meal_plan", meal_plan))
+		if plan:
+			from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+			meal = resolve_plan_meal_plan(property, plan, meal)
+		return {**spec, "rate_plan": plan, "meal_plan": meal}
+
+	lines = [room_terms(spec) for spec in lines]
 	shares = [0.0] * len(lines)
 	total = float(ota_total or 0) if booked_via else 0
 	if total > 0 and lines:
@@ -15146,8 +15170,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			property, spec["room_type"], check_in_date, check_out_date,
 			adults=int(spec.get("adults", 2)),
 			children=int(spec.get("children", 0)),
-			meal_plan=spec.get("meal_plan") or meal_plan, rate_plan=spec.get("rate_plan") or rate_plan,
-			company=company).get("amount_after_tax") or 0) for spec in lines]
+			meal_plan=spec["meal_plan"], rate_plan=spec["rate_plan"],
+			company=company, travel_agent=travel_agent).get("amount_after_tax") or 0) for spec in lines]
 		if not sum(weights):
 			weights = [1.0] * len(lines)
 		from kamra.ledger import _currency_places, _round_currency
@@ -15166,7 +15190,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			rt = resolve_room_type(property, spec["room_type"])
 			typed = _check_night_prices(
 				property, rt, check_in_date, check_out_date,
-				spec["night_prices"], rate_plan=spec.get("rate_plan") or rate_plan, company=company,
+				spec["night_prices"], rate_plan=spec["rate_plan"], company=company,
 				ota_total=total, travel_agent=travel_agent)
 			price_quote(property, rt, check_in_date, check_out_date,
 			            int(spec.get("adults", 2)), int(spec.get("children", 0)),
@@ -15205,8 +15229,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 					guest_name=row_name, phone=row_phone,
 					adults=int(spec.get("adults", 2)),
 					children=int(spec.get("children", 0)),
-					meal_plan=spec.get("meal_plan") or meal_plan,
-					rate_plan=spec.get("rate_plan") or rate_plan, status=spec.get("status", status),
+					meal_plan=spec["meal_plan"],
+					rate_plan=spec["rate_plan"], status=spec.get("status", status),
 					hold_expires_on=spec.get("hold_expires_on") or hold_expires_on,
 					booking_type=booking_type or ("Corporate" if company else "Group"),
 					company=company, travel_agent=travel_agent,

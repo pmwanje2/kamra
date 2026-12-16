@@ -1779,5 +1779,14 @@
   "Security deposit refund requests": "Permintaan pengembalian deposit",
   "Treasury": "Perbendaharaan",
   "Treasury / Approvals": "Perbendaharaan / Persetujuan",
-  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Hingga {amt} dapat dibayarkan di resepsionis; jumlah lebih besar atau metode pembayaran lain memerlukan persetujuan {role}."
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Hingga {amt} dapat dibayarkan di resepsionis; jumlah lebih besar atau metode pembayaran lain memerlukan persetujuan {role}.",
+  "Included package": "Paket termasuk",
+  "Meal plan policy": "Kebijakan paket makan",
+  "Guest Choice": "Pilihan tamu",
+  "Fixed Meal Plan": "Paket makan tetap",
+  "Room Only": "Kamar saja",
+  "Default meal plan": "Paket makan bawaan",
+  "Room only — set by rate plan": "Kamar saja — sesuai paket harga",
+  "Included in rate plan": "Termasuk dalam paket harga",
+  "Choose whether guests can select a meal plan.": "Tentukan apakah tamu dapat memilih paket makan."
 }

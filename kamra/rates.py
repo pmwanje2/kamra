@@ -41,8 +41,9 @@ TARIFF_IMPORT_BYTES = 1_048_576
 PUBLIC_TARIFFS = "__public__"
 TARIFF_CSV_COLUMNS = ["Price List", "Currency", "Customer", "Item Code", "Room Type", "Occupancy Tier", "Rate",
                       "Valid From", "Valid Upto", "Status"]
-RATE_PLAN_POLICY_FIELDS = ["name", "rate_plan_name", "code", "currency", "fx_lock_policy", "base_rate_plan",
-                           "adjust_extra_person", "rounding_step", "rounding_mode"]
+TARIFF_POLICY_FIELDS = ["name", "rate_plan_name", "code", "currency", "fx_lock_policy", "base_rate_plan",
+                        "adjust_extra_person", "rounding_step", "rounding_mode"]
+RATE_PLAN_POLICY_FIELDS = [*TARIFF_POLICY_FIELDS, "meal_plan_policy", "default_meal_plan"]
 
 
 def default_plan(plans, *, allow_sole=False):
@@ -71,8 +72,10 @@ def picker_currency(plan):
 
 
 def _rate_plan_fields(extra: tuple[str, ...] = ()) -> list[str]:
-	fields = [*RATE_PLAN_POLICY_FIELDS, *extra]
-	if frappe.get_meta("Rate Plan").has_field("custom_tariff_price_list"):
+	meta = frappe.get_meta("Rate Plan")
+	fields = [key for key in (*RATE_PLAN_POLICY_FIELDS, *extra)
+	          if key not in ("meal_plan_policy", "default_meal_plan") or meta.has_field(key)]
+	if meta.has_field("custom_tariff_price_list"):
 		fields.append("custom_tariff_price_list")
 	return fields
 
@@ -693,7 +696,7 @@ def _rate_plan_policies(property: str, directory: dict) -> dict:
 	if not named:
 		return {}
 	plans = {plan["name"]: plan for plan in frappe.get_all(
-		"Rate Plan", filters={"property": property}, fields=RATE_PLAN_POLICY_FIELDS)}
+		"Rate Plan", filters={"property": property}, fields=TARIFF_POLICY_FIELDS)}
 	wanted = []
 	for name in named:
 		while name in plans and name not in wanted:
@@ -1423,9 +1426,12 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 	company = company or None
 	company_plan = negotiated_rate_plan(property, company)
 
+	from kamra.rate_plan_eligibility import RatePlanMealPlanError, plan_meal_policy, resolve_plan_meal_plan
+
 	def total(plan=None, voucher=None):
+		effective_meal = resolve_plan_meal_plan(property, by_name.get(plan), meal_plan, strict=False)
 		return quote_with_contract(property, room_type, check_in_date, check_out_date, int(adults),
-		                           int(children), meal_plan or None, plan, voucher,
+		                           int(children), effective_meal, plan, voucher,
 		                           extra_beds=extra_beds, check_voucher_limits=False,
 		                           # the plain rate is the house's own; a plan is the company's price
 		                           **({"company": company} if plan and company else {}))
@@ -1434,6 +1440,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 	active = frappe.get_all("Rate Plan", filters={"property": property, "disabled": 0},
 	                        fields=_rate_plan_fields(("modifier_type", "modifier_value", "is_default", "discount_eligible", "rate_category", "stay_type", "billing_basis")),
 	                        order_by="rate_plan_name asc, name asc")
+	by_name = {rp.name: rp for rp in active}
 	labels = {rp.name: rp.rate_plan_name for rp in active}
 	all_tariff = all_active_plans_use_tariffs(property, active)
 	raw_required = bool(get_setting(property, "rate_plan_required"))
@@ -1466,6 +1473,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 			"modifier": f"{rp.modifier_type} {float(rp.modifier_value or 0):g}",
 			"is_default": bool(rp.is_default),
 			"stay_type": rp.stay_type, "billing_basis": rp.billing_basis,
+			"meal_plan_policy": plan_meal_policy(rp), "default_meal_plan": rp.get("default_meal_plan"),
 			"is_negotiated": bool(negotiated and rp.name == negotiated),
 			"rate_category": rp.get("rate_category") or None,
 			# OPERA Rate Code "Discount": may the desk discount this plan
@@ -1482,7 +1490,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 			row["restrictions"] = ev["violations"]
 		try:
 			q = total(rp.name)
-		except ContractRateRefused as exc:
+		except (ContractRateRefused, RatePlanMealPlanError) as exc:
 			plans.append({**row, "available": False, "sellable": False, "refusal": str(exc), "tariff": None})
 			continue
 		plans.append({**row, "available": True, "sellable": ev["allowed"], "tariff": q.get("tariff"),

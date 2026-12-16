@@ -563,7 +563,15 @@ export function rateProblem(
     return "Wait for the fixed rate quote."
   return ""
 }
-export function quoteArgs(property: string, s: Stay, r: Line) {
+
+export function quickMealRule(options: Options | null | undefined, stay: Stay, line: Line) {
+  const ratePlan = line.rate_plan ||
+    options?.companies?.find(c => c.name === stay.company)?.negotiated_rate_plan ||
+    options?.travel_agents?.find(a => a.name === stay.travel_agent)?.negotiated_rate_plan || ""
+  return { ratePlan, ...resolveMealPlanForRatePlan(options, ratePlan, line.meal_plan) }
+}
+
+export function quoteArgs(property: string, s: Stay, r: Line, options?: Options | null) {
   return {
     property,
     check_in_date: s.check_in_date,
@@ -575,7 +583,7 @@ export function quoteArgs(property: string, s: Stay, r: Line) {
     room_type: r.room_type,
     adults: r.adults,
     children: r.children,
-    meal_plan: r.meal_plan || undefined,
+    meal_plan: quickMealRule(options, s, r).mealPlan || undefined,
     rate_plan: r.rate_plan || undefined,
     ...fixedQuoteArgs(r.fixed_rate),
     ...(s.rooms.length === 1 && !r.fixed_rate && s.discount_value
@@ -588,8 +596,9 @@ export function restrictionApprovalKey(
   stay: Stay,
   line: Line,
   restriction?: QuickQuote["restriction"],
+  options?: Options | null,
 ) {
-  return JSON.stringify([quoteArgs(property, stay, line), restriction])
+  return JSON.stringify([quoteArgs(property, stay, line, options), restriction])
 }
 export function bookingRequest(
   property: string,
@@ -598,18 +607,22 @@ export function bookingRequest(
   quotes: QuickQuote[] = [],
   options?: Options | null,
 ) {
-  const rooms = s.rooms.map((r) => ({
-    room_type: r.room_type,
-    room: r.room || undefined,
-    rate_plan: r.rate_plan || undefined,
-    meal_plan: r.meal_plan || undefined,
-    count: 1,
-    adults: r.adults,
-    children: r.children,
-    ...fixedArgs(r.fixed_rate),
-    supervisor_user: r.supervisor || undefined,
-    supervisor_pin: r.pin || undefined,
-  }))
+  const rooms = s.rooms.map((r) => {
+    // A group header can carry another room's explicit plan. Keep negotiated terms per room.
+    const rule = quickMealRule(options, s, r)
+    return {
+      room_type: r.room_type,
+      room: r.room || undefined,
+      rate_plan: rule.ratePlan || undefined,
+      meal_plan: rule.mealPlan,
+      count: 1,
+      adults: r.adults,
+      children: r.children,
+      ...fixedArgs(r.fixed_rate),
+      supervisor_user: r.supervisor || undefined,
+      supervisor_pin: r.pin || undefined,
+    }
+  })
   const guest = {
     guest_name: s.guest_name.trim(),
     phone: s.phone || undefined,
@@ -644,7 +657,7 @@ export function bookingRequest(
     }
   const r = s.rooms[0]
   const args = {
-    ...quoteArgs(property, s, r),
+    ...quoteArgs(property, s, r, options),
     ...fixedArgs(r.fixed_rate),
     guest: s.guest || undefined,
     idempotency_key: idempotencyKey,
@@ -652,7 +665,7 @@ export function bookingRequest(
       ? { staff_beneficiary: s.staff_beneficiary }
       : {}),
     ...(quotes[0]?.restriction?.allowed === false &&
-    r.restrictionKey === restrictionApprovalKey(property, s, r, quotes[0].restriction)
+    r.restrictionKey === restrictionApprovalKey(property, s, r, quotes[0].restriction, options)
       ? {
           restriction_override_reason: r.restrictionReason,
           ...(quotes[0].restriction.needs_supervisor !== false && !quotes[0].restriction.approval_waived_by_policy
@@ -703,14 +716,15 @@ export function bookingRequest(
     },
   }
 }
-export function handoff(s: Stay) {
+export function handoff(s: Stay, options?: Options | null) {
   const r = s.rooms[0]
   const nights = stayNights(s.check_in_date, s.check_out_date)
+  const first = quickMealRule(options, s, r)
   return {
     room_type: r.room_type,
     room: r.room,
-    rate_plan: r.rate_plan,
-    meal_plan: r.meal_plan,
+    rate_plan: first.ratePlan,
+    meal_plan: first.mealPlan,
     adults: r.adults,
     children: r.children,
     fixed_rate: r.fixed_rate,
@@ -718,19 +732,22 @@ export function handoff(s: Stay) {
     travel_agent: s.travel_agent,
     market_segment: s.market_segment,
     group_name: s.group_name,
-    extra_rooms: s.rooms.slice(1).map((line) => ({
-      room_type: line.room_type,
-      room: line.room,
-      adults: line.adults,
-      children: line.children,
-      rate_plan: line.rate_plan,
-      meal_plan: line.meal_plan,
-      fixed_rate: line.fixed_rate,
-      supervisor_user: line.supervisor,
-      supervisor_pin: line.pin,
-      guest_name: "",
-      count: 1,
-    })),
+    extra_rooms: s.rooms.slice(1).map((line) => {
+      const rule = quickMealRule(options, s, line)
+      return {
+        room_type: line.room_type,
+        room: line.room,
+        adults: line.adults,
+        children: line.children,
+        rate_plan: rule.ratePlan,
+        meal_plan: rule.mealPlan,
+        fixed_rate: line.fixed_rate,
+        supervisor_user: line.supervisor,
+        supervisor_pin: line.pin,
+        guest_name: "",
+        count: 1,
+      }
+    }),
     supervisor_user: r.supervisor,
     supervisor_pin: r.pin,
     check_in_time: s.check_in_time,
@@ -869,11 +886,42 @@ export function defaultRoomType(
   return types[0].name
 }
 
+export type MealPolicyPlan = Pick<Options["rate_plans"][number], "name" | "meal_plan_policy" | "default_meal_plan">
+
+export function resolveMealPlanForRatePlan(
+  options: { rate_plans: MealPolicyPlan[] } | null | undefined,
+  ratePlanName: string | undefined,
+  currentMealPlan: string,
+  opts: { previousRatePlan?: string; rememberedMeal?: string } = {},
+) {
+  const plans = options?.rate_plans
+  const plan = plans?.find(p => p.name === ratePlanName)
+  const previous = plans?.find(p => p.name === opts.previousRatePlan)
+  const previousLocked = previous?.meal_plan_policy === "Room Only" || previous?.meal_plan_policy === "Fixed Meal Plan"
+  const rememberedMeal = previousLocked ? opts.rememberedMeal : currentMealPlan
+  if (plan?.meal_plan_policy === "Room Only")
+    return { mealPlan: "", locked: true, rememberedMeal, hint: "Room only — set by rate plan" }
+  if (plan?.meal_plan_policy === "Fixed Meal Plan")
+    return { mealPlan: plan.default_meal_plan || "", locked: true, rememberedMeal, hint: "Included in rate plan" }
+  return { mealPlan: rememberedMeal ?? "", locked: false, rememberedMeal, hint: "" }
+}
+
+export function lineRateChange(
+  options: Options | null | undefined, line: Line, rate_plan: string, remembered?: Record<number, string>,
+) {
+  const rule = resolveMealPlanForRatePlan(options, rate_plan, line.meal_plan, {
+    previousRatePlan: line.rate_plan, rememberedMeal: remembered?.[line.id] ?? options?.meal_plans?.find(m => m.is_default)?.name,
+  })
+  if (remembered && rule.rememberedMeal !== undefined) remembered[line.id] = rule.rememberedMeal
+  return { rate_plan, meal_plan: rule.mealPlan }
+}
+
 export function applyStayDates(
   prev: Stay,
   patch: Partial<Stay>,
   options: Options | null | undefined,
   rememberedOvernight?: Record<number, string>,
+  rememberedMeal?: Record<number, string>,
 ): Partial<Stay> {
   const nextCheckIn = patch.check_in_date ?? prev.check_in_date
   let nextCheckOut = patch.check_out_date ?? prev.check_out_date
@@ -912,7 +960,7 @@ export function applyStayDates(
       }
       if (targetPlan !== r.rate_plan) {
         roomsChanged = true
-        return { ...r, rate_plan: targetPlan }
+        return { ...r, ...lineRateChange(options, r, targetPlan, rememberedMeal) }
       }
       return r
     })
@@ -947,7 +995,7 @@ export function applyStayDates(
           : r.rate_plan
       if (targetPlan !== r.rate_plan) {
         roomsChanged = true
-        return { ...r, rate_plan: targetPlan }
+        return { ...r, ...lineRateChange(options, r, targetPlan, rememberedMeal) }
       }
       return r
     })
@@ -986,8 +1034,9 @@ export function validateStay(s: Stay, options: Options | null) {
   const nights = validDates ? stayNights(s.check_in_date, s.check_out_date) : -1
   const dayUsePlan = resolveDayUsePlan(options)
   const roomBlocksDayUse = (r: Line): boolean => {
-    if (nights !== 0 || !r.rate_plan) return false
-    const listed = options?.rate_plans?.find((p) => p.name === r.rate_plan)
+    const { ratePlan } = quickMealRule(options, s, r)
+    if (nights !== 0 || !ratePlan) return false
+    const listed = options?.rate_plans?.find((p) => p.name === ratePlan)
     return Boolean(listed && !planSellsStay(listed, 0))
   }
   if (
@@ -996,7 +1045,7 @@ export function validateStay(s: Stay, options: Options | null) {
         !r.room_type ||
         r.adults < 1 ||
         r.children < 0 ||
-        (options?.rate_plan_required && !r.rate_plan),
+        (options?.rate_plan_required && !quickMealRule(options, s, r).ratePlan),
     )
   )
     issues.push(["", "Check room details."])

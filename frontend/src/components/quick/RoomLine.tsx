@@ -1,8 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { call, getCurrentProperty } from "../../lib/api"
 import { useT } from "../../lib/i18n"
 import {
   isMatchingRatePreview,
+  lineRateChange,
+  quickMealRule,
   publishedHomeRate,
   restrictionApprovalKey,
   type Line,
@@ -51,6 +53,7 @@ export default function RoomLine({
   changeStay,
   quoted,
   lastPreview,
+  rememberedMeal,
 }: {
   line: Line
   stay: Stay
@@ -62,18 +65,22 @@ export default function RoomLine({
   quote?: QuickQuote
   changeStay: (patch: Partial<Stay>) => void
   quoted: boolean
+  rememberedMeal?: Record<number, string>
   lastPreview?: Preview
 }) {
   const { t, tn } = useT()
   const loc = useLocale()
+  const localMeals = useRef<Record<number, string>>({})
+  const mealRule = quickMealRule(options, stay, line)
+  const changeRate = (name: string) => change(lineRateChange(options, line, name, rememberedMeal ?? localMeals.current))
   const dated = useRateOptions({
     roomType: line.room_type,
     checkIn: stay.check_in_date,
     checkOut: stay.check_out_date,
     adults: line.adults,
     children: line.children,
-    mealPlan: line.meal_plan,
-    ratePlan: line.rate_plan,
+    mealPlan: mealRule.mealPlan,
+    ratePlan: mealRule.ratePlan,
     company: stay.company,
     travelAgent: stay.travel_agent,
   })
@@ -81,12 +88,12 @@ export default function RoomLine({
   const discount = quote?.discount_governance
   const comp = quote?.comp_governance
   const restriction = quote?.restriction
-  const approvalKey = restrictionApprovalKey(getCurrentProperty(), stay, line, restriction)
+  const approvalKey = restrictionApprovalKey(getCurrentProperty(), stay, line, restriction, options)
   const deskOverride = restriction?.can_override_restrictions ??
     (restriction?.approval_waived_by_policy || dated.data?.can_override_restrictions)
   const restrictionNeedsManager = restriction?.needs_supervisor ?? !deskOverride
   const restrictionManagers = restriction?.supervisors ?? dated.data?.restriction_supervisors ?? []
-  const plan = dated.data?.plans?.find((p) => p.name === line.rate_plan)
+  const plan = dated.data?.plans?.find((p) => p.name === mealRule.ratePlan)
   const readinessPolicy =
     options?.property?.checkin_room_readiness ?? options?.checkin_room_readiness ?? "Warn only"
   const requiresInspection = Boolean(
@@ -160,7 +167,7 @@ export default function RoomLine({
           <select
             aria-label={t("Rate plan")}
             value={line.rate_plan}
-            onChange={(e) => change({ rate_plan: e.target.value })}
+            onChange={(e) => changeRate(e.target.value)}
           >
             <option />
             {options?.rate_plans?.map((r) => (
@@ -174,16 +181,20 @@ export default function RoomLine({
           {t("Meal plan")}
           <select
             aria-label={t("Meal plan")}
-            value={line.meal_plan}
+            disabled={mealRule.locked}
+            value={mealRule.mealPlan}
             onChange={(e) => change({ meal_plan: e.target.value })}
           >
             <option />
+            {mealRule.locked && mealRule.mealPlan && !options?.meal_plans?.some(m => m.name === mealRule.mealPlan) &&
+              <option value={mealRule.mealPlan}>{mealRule.mealPlan}</option>}
             {options?.meal_plans?.map((r) => (
               <option key={r.name} value={r.name}>
                 {r.label}
               </option>
             ))}
           </select>
+          {mealRule.locked && <small className="text-muted-ink">{t(mealRule.hint)}</small>}
         </label>
         {(stay.mode === "Walk-in" || line.room || options?.assign_room_on_booking) && (
           <label>
@@ -329,7 +340,7 @@ export default function RoomLine({
               {dated.data?.plans
                 .filter((p) => p.available && p.tariff)
                 .map((p) => {
-                  const selected = p.name === line.rate_plan
+                  const selected = p.name === mealRule.ratePlan
                   const restrictedPlan = Boolean(p.restricted || p.sellable === false)
                   return (
                     <button
@@ -345,7 +356,7 @@ export default function RoomLine({
                             ? "border-warning-line bg-warning-subtle/40 text-secondary-ink hover:border-warning-line-strong"
                             : "border-line bg-surface text-secondary-ink hover:border-control hover:text-ink")
                       }
-                      onClick={() => change({ rate_plan: p.name })}
+                      onClick={() => changeRate(p.name)}
                     >
                       <span>{p.label}</span>
                       <TariffNight tariff={p.tariff} agreed_rate={p.agreed_rate} />

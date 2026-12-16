@@ -38,15 +38,16 @@ def public_rate_plans(property: str, default_plan: dict | None) -> list[dict]:
 	from kamra.room_statistics import category_rules, rate_category
 
 	rules = category_rules(property)
-	from kamra.rate_plan_eligibility import plan_sells_stay
+	from kamra.rate_plan_eligibility import plan_meal_policy, plan_sells_stay
 	plans = frappe.get_all(
 		"Rate Plan", filters={"property": property, "disabled": 0, "show_on_booking_page": 1},
-		fields=["name", "rate_plan_name", "stay_type"], order_by="rate_plan_name asc",
+		fields=["name", "rate_plan_name", "stay_type", "meal_plan_policy", "default_meal_plan"], order_by="rate_plan_name asc",
 	)
 	if default_plan and all(p["name"] != default_plan["name"] for p in plans):
 		plans.insert(0, default_plan)
 	return [
-		{"name": p["name"], "label": p["rate_plan_name"] or p["name"]}
+		{"name": p["name"], "label": p["rate_plan_name"] or p["name"],
+		 "meal_plan_policy": plan_meal_policy(p), "default_meal_plan": p.get("default_meal_plan")}
 		for p in plans if plan_sells_stay(p, 1)
 		and rate_category(property, p["name"]) not in rules.sign_off
 	]
@@ -351,6 +352,8 @@ def _price_line(prop, line: dict, rates: set, default_rate: str | None, meals: s
 		)
 		if rate and rate not in rates:
 			frappe.throw(_(NO_RATE_AVAILABLE))
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+		meal = resolve_plan_meal_plan(prop.name, rate, meal)
 		quote = _quote_public_stay(
 			prop, rtd.name, ci, co, adults, children, meal,
 			rate_plan=rate, voucher_code=voucher, pets=line["pets"],
