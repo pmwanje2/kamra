@@ -354,3 +354,16 @@ KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower t
 KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003: Lumampas ang kahilingan sa pagsasauli ng deposito sa natitirang balanse ng resibo ng security deposit na ito. Babaan ang halaga. Walang ibinayad.
 KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003: Lumampas ang kahilingan sa pagsasauli ng deposito sa natitirang hawak na security deposit. Babaan ang halaga. Walang ibinayad.
 Your role cannot submit deposit refunds for treasury approval.,Walang pahintulot ang iyong tungkulin na magsumite ng pagsasauli ng deposito para sa pag-apruba ng tesorerya.
+Unmatched accounting vouchers,Mga dokumentong hindi pa naitugma sa talaan
+Voucher,Dokumento
+Party,Kabilang panig
+Control account,Kontrol na account
+Cause,Sanhi
+Unlinked direct receipt,Hindi naka-link na direktang bayad
+Manual journal entry,Manu-manong tala sa journal
+Amount mismatch,Hindi tugma ang halaga
+Unlinked GL posting,Hindi naka-link na tala sa pangkalahatang ledger
+Only some unmatched vouchers are shown. Review the full ledger in Accounting.,Ilan lang sa mga hindi tugmang dokumento ang ipinapakita. Suriin ang buong ledger sa Accounting.
+"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.","Kung walang naka-link na folio ang bayad, kanselahin at itala ito sa folio ng bisita, ilaan sa bukas na invoice, o ilipat sa account ng paunang bayad na hindi para sa hotel."
+Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,Ihambing ang bawat dokumento sa folio. Ipatama sa Finance ang orihinal na tala at ipaulit ang pagtutugma.
+"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.","Noong {date}, may hindi maipaliwanag na diperensiyang {amount} sa {n} pangkat ng kontrol sa ledger. Suriin ang mga hindi tugmang dokumento na {vouchers} at ipaliwanag kung paano itutugma ang bawat isa."

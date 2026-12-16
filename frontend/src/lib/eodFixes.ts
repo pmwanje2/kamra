@@ -1,4 +1,4 @@
-import { CHARGES_OUTSIDE_STAY_KEY, reconcilingItems, tieOutItemState, tieOutState, type Check } from "./eod"
+import { CHARGES_OUTSIDE_STAY_KEY, unmatchedVouchers, reconcilingItems, tieOutItemState, tieOutState, type Check } from "./eod"
 import { fmtAmount } from "./money"
 
 /** How to clear each End of Day (night audit) check. Shown under a check
@@ -30,6 +30,12 @@ export function fixFor(check: Check) {
   if (check.key === "gl_control_tieout") {
     const state = check.unverified || check.category === "1a" ? "unverified"
       : check.summary ? tieOutState(check.summary) : "variance"
+    if (state === "variance" && unmatchedVouchers(check.summary).length) {
+      return {
+        ...CHECK_FIXES.gl_control_tieout,
+        ask: () => "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.",
+      }
+    }
     return CHECK_FIXES[`gl_control_tieout:${state}`] ?? CHECK_FIXES[check.key]
   }
   return CHECK_FIXES[check.key]
@@ -43,6 +49,7 @@ export function askVars(check: Check, date: string, n: number, tills: Record<str
   const list = (values: (string | null | undefined)[]) => [...new Set(values.filter(Boolean))].join(", ") || "—"
   return {date, n, amount: amount == null ? "—" :
     [summary?.currency, fmtAmount(amount, summary?.currency, summary?.precision)].filter(Boolean).join(" "),
+    vouchers: list(unmatchedVouchers(summary).map(item => item.voucher_no)),
     invoices: list(items.map(item => item.pos_invoice)), tills: list(items.map(item => item.till ?? item.pos_opening_entry)),
     closings: list(items.map(item => item.pos_closing_entry)),
     outlets: list(items.map(item => item.outlet || tills[item.till ?? item.pos_opening_entry ?? ""]?.outlet))}

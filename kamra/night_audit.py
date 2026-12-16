@@ -40,6 +40,7 @@ import hashlib
 import inspect
 import json
 import re
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from html import escape
 from types import NoneType
@@ -77,7 +78,16 @@ ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
 GL_CONTROL_TIEOUT_METHOD = "hospitality_kamra.control_tieout"
 CLOSE_GATE_TIEOUT_METHOD = "hotel_night_audit.control_tieout"
 _TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance",
-                      "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items")
+                      "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items",
+                      "unmatched_vouchers", "unmatched_vouchers_truncated")
+_UNMATCHED_VOUCHER_REASONS = frozenset((
+	"unlinked_payment_entry",
+	"manual_journal_entry",
+	"voucher_amount_mismatch",
+	"unlinked_gl_posting",
+))
+_UNMATCHED_VOUCHER_LIMIT = 25
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # The End of Day wizard, in Opera's order: (key, title, the checks it shows)
 STEPS = (
@@ -956,13 +966,47 @@ def _verified_gl_controls(result):
 			context.prec = max(context.prec, amount.adjusted() + places + 2)
 			return int(amount.quantize(quantum, rounding=ROUND_HALF_UP).scaleb(places))
 
+	def valid_vouchers(source):
+		if "unmatched_vouchers_truncated" in source and not isinstance(source["unmatched_vouchers_truncated"], bool):
+			return False
+		vouchers = source.get("unmatched_vouchers", [])
+		if not isinstance(vouchers, list) or len(vouchers) > _UNMATCHED_VOUCHER_LIMIT:
+			return False
+		for item in vouchers:
+			if not isinstance(item, dict):
+				return False
+			for key in ("voucher_type", "voucher_no"):
+				if not isinstance(item.get(key), str) or not item[key].strip():
+					return False
+			reason = item.get("reason")
+			if not isinstance(reason, str) or reason not in _UNMATCHED_VOUCHER_REASONS:
+				return False
+			for key in ("bucket_key", "bucket_label", "account", "posting_date", "party_type", "party"):
+				if key in item and not isinstance(item[key], str):
+					return False
+			posting_date = item.get("posting_date", "")
+			if posting_date:
+				if not _ISO_DATE_RE.match(posting_date):
+					return False
+				try:
+					date.fromisoformat(posting_date)
+				except ValueError:
+					return False
+			if not finite(item.get("amount")) or abs(minor_units(item["amount"])) >= 2**53 - 1:
+				return False
+		return True
+
+	if not valid_vouchers(result):
+		return False
 	seen = set()
 	absolute_total = 0
 	clearing_units = 0
 	other_balanced = True
 	balanced = True
 	for row in rows:
-		if not isinstance(row, dict) or not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
+		if not isinstance(row, dict) or not valid_vouchers(row):
+			return False
+		if not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
 			return False
 		key = row.get("key")
 		if not isinstance(key, str) or not key.strip() or key in seen:
@@ -1339,6 +1383,8 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 			row.pop("remedy", None)
 			row["action_key"], row["action"] = _restricted_gl_action(row, summary)
 			row.pop("reconciled_timing", None)
+			row.pop("unmatched_vouchers", None)
+			row.pop("unmatched_vouchers_truncated", None)
 			row["summary"] = None
 			if summary.get("category") in (3, "3") and _verified_gl_controls(summary):
 				doc_fields = ("pos_invoice", "till", "pos_opening_entry", "pos_closing_entry")

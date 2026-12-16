@@ -3435,3 +3435,15 @@ KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower t
 KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003: La solicitud de reembolso de depósito supera el saldo restante de este recibo de depósito. Reduzca el importe. No se pagó nada.
 KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003: La solicitud de reembolso de depósito supera el saldo restante del depósito retenido. Reduzca el importe. No se pagó nada.
 Your role cannot submit deposit refunds for treasury approval.,Su rol no puede enviar reembolsos de depósito para aprobación de tesorería.
+Unmatched accounting vouchers,Comprobantes contables sin conciliar
+Party,Tercero
+Control account,Cuenta de control
+Cause,Causa
+Unlinked direct receipt,Cobro directo sin vincular
+Manual journal entry,Asiento manual
+Amount mismatch,Importes distintos
+Unlinked GL posting,Apunte del mayor sin vincular
+Only some unmatched vouchers are shown. Review the full ledger in Accounting.,Solo se muestran algunos comprobantes sin conciliar. Revise el mayor completo en Contabilidad.
+"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.","Si el cobro no está vinculado a un folio, anúlelo y regístrelo en el folio del huésped, asígnelo a una factura pendiente o reclasifíquelo en una cuenta de anticipos ajena al hotel."
+Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,Compare cada comprobante con el folio. Pida a Finanzas que corrija el asiento original y repita la conciliación.
+"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.","El {date}, hay una diferencia sin explicar de {amount} en {n} grupos de control del mayor. Revise los comprobantes pendientes {vouchers} e indique cómo conciliar cada uno."

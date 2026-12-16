@@ -15,7 +15,7 @@ import { Card } from "../components/ui/card"
 import { Badge } from "../components/ui/badge"
 import { fmtAmount, instantLabel, moneyDigits, moneyLocale, useLocale } from "../lib/money"
 import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
-import { StructuredPack as PackSheets, structuredTitles, structuredPrintWidth, chargeGroups, PackRevenue, PackOutlets, ProofBridge, OpeningReceiptWarning, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
+import { UnmatchedVoucherTable, StructuredPack as PackSheets, structuredTitles, structuredPrintWidth, chargeGroups, PackRevenue, PackOutlets, ProofBridge, OpeningReceiptWarning, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
 import { RevenueBasisBadge } from "../components/analytics"
 import { PrintOrientationControl } from "../components/PrintOrientationControl"
 import { measureWidth, printWithOrientation, type PrintWidth } from "../lib/print"
@@ -23,7 +23,7 @@ export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheet
   const p = printablePack(props.p)
   return <>
     {(props.selected == null || props.selected === 0) && <PackWarnings p={p} />}
-    <PackSheets {...props} p={p} renderGL={(gl, currency) => <ControlTieOutCard tieout={gl as ControlTieOutSummary} currency={currency} saved />} />
+    <PackSheets {...props} p={p} renderGL={(gl, currency) => <ControlTieOutCard tieout={gl as ControlTieOutSummary} currency={currency} saved showVouchers={false} />} />
   </>
 }
 import { useAuth } from "../lib/auth"
@@ -635,6 +635,7 @@ function resolveControlTieOut(
 export function ControlTieOutCard({
   tieout,
   saved = false,
+  showVouchers = true,
   actions = false,
   blockedCategory = tieout?.blocked_category,
   tills = {},
@@ -642,6 +643,7 @@ export function ControlTieOutCard({
   symbol: overrideSymbol,
 }: {
   tieout: ControlTieOutSummary | null
+  showVouchers?: boolean
   actions?: boolean
   blockedCategory?: ControlTieOutSummary["category"]
   tills?: Record<string, {outlet?: string; user_name?: string}>
@@ -878,6 +880,9 @@ export function ControlTieOutCard({
             </table>
           </div>
         </>
+      )}
+      {showVouchers && verified && !isUnverified && !gateOnly && (
+        <UnmatchedVoucherTable summary={tieout} currency={resolvedCurrency} actions={actions} />
       )}
       {state === "explained" && !!tieout.reconciled_timing?.items?.length && (
         <details open={saved || undefined} className="print:[&::details-content]:contents print:[&::details-content]:[content-visibility:visible]">

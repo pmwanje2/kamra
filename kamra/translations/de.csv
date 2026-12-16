@@ -286,3 +286,16 @@ KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower t
 KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003: Der Antrag auf Kautionserstattung übersteigt das verbleibende Guthaben dieses Kautionsbelegs. Verringern Sie den Betrag. Es wurde nichts ausgezahlt.
 KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003: Der Antrag auf Kautionserstattung übersteigt die verbleibende hinterlegte Kaution. Verringern Sie den Betrag. Es wurde nichts ausgezahlt.
 Your role cannot submit deposit refunds for treasury approval.,Ihre Rolle darf keine Kautionserstattungen zur Freigabe durch die Buchhaltung einreichen.
+Unmatched accounting vouchers,Nicht abgestimmte Buchungsbelege
+Voucher,Beleg
+Party,Geschäftspartner
+Control account,Abstimmkonto
+Cause,Ursache
+Unlinked direct receipt,Nicht zugeordneter direkter Zahlungseingang
+Manual journal entry,Manuelle Buchung
+Amount mismatch,Betragsabweichung
+Unlinked GL posting,Nicht zugeordnete Hauptbuchbuchung
+Only some unmatched vouchers are shown. Review the full ledger in Accounting.,Nur ein Teil der nicht abgestimmten Belege wird angezeigt. Prüfen Sie das vollständige Hauptbuch in der Buchhaltung.
+"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.","Fehlt die Zuordnung zum Gästekonto, stornieren und erfassen Sie den Zahlungseingang dort neu, ordnen Sie ihn einer offenen Rechnung zu oder buchen Sie ihn auf ein Anzahlungskonto außerhalb des Hotelbetriebs um."
+Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,"Vergleichen Sie jeden Beleg mit dem Gästekonto. Bitten Sie die Finanzabteilung, die ursprüngliche Buchung zu korrigieren und die Abstimmung zu wiederholen."
+"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.","Am {date} weisen {n} Hauptbuch-Kontengruppen eine ungeklärte Differenz von {amount} auf. Prüfe die nicht abgestimmten Belege {vouchers} und erkläre, wie jeder abzustimmen ist."

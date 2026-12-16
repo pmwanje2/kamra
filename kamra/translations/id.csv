@@ -286,3 +286,16 @@ KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower t
 KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003: Permintaan pengembalian deposit melebihi sisa saldo pada tanda terima uang jaminan ini. Turunkan jumlahnya. Tidak ada dana yang dibayarkan.
 KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003: Permintaan pengembalian deposit melebihi sisa uang jaminan yang ditahan. Turunkan jumlahnya. Tidak ada dana yang dibayarkan.
 Your role cannot submit deposit refunds for treasury approval.,Peran Anda tidak diizinkan mengajukan pengembalian deposit untuk persetujuan perbendaharaan.
+Unmatched accounting vouchers,Bukti akuntansi yang belum dicocokkan
+Voucher,Bukti transaksi
+Party,Pihak
+Control account,Akun kontrol
+Cause,Penyebab
+Unlinked direct receipt,Penerimaan langsung tanpa tautan
+Manual journal entry,Entri jurnal manual
+Amount mismatch,Selisih jumlah
+Unlinked GL posting,Posting buku besar tanpa tautan
+Only some unmatched vouchers are shown. Review the full ledger in Accounting.,Hanya sebagian bukti yang belum cocok ditampilkan. Tinjau seluruh buku besar di Akuntansi.
+"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.","Jika penerimaan tidak tertaut ke folio, batalkan dan catat di folio tamu, alokasikan ke faktur terbuka, atau klasifikasikan ulang ke akun uang muka nonhotel."
+Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,Bandingkan setiap bukti dengan folio. Minta bagian Keuangan memperbaiki posting asal dan mengulangi rekonsiliasi.
+"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.","Pada {date}, ada {n} kelompok akun kontrol buku besar dengan selisih yang belum terjelaskan sebesar {amount}. Periksa bukti yang belum cocok {vouchers} dan jelaskan cara merekonsiliasi masing-masing."
