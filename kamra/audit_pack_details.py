@@ -194,6 +194,7 @@ def room_charges(property, bd, *, billed_ahead=False):
 			""" + b.joins + """
 			WHERE f.property=%(p)s AND """ + date_filter + """
 			  AND """ + basis.REVENUE_KIND + """ IN %(room_kinds)s
+			  AND NOT """ + basis.PACKAGE_ELEMENT + """
 			  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue','Payment')
 			  AND IFNULL(fc.transaction_code, '') != '8900'
 			  AND fc.posting_date<=%(d)s AND IFNULL(fc.reversal_of,'')=''
@@ -207,7 +208,7 @@ def room_charges(property, bd, *, billed_ahead=False):
 		LEFT JOIN `tabUser` u ON u.name = rc.checked_in_by_id
 		ORDER BY rc.order_room, rc.stay_date""",
 		{"p": property, "d": bd, "room_kinds": basis.ROOM_REVENUE_TYPES, **b.params}, as_dict=True)
-	from decimal import Decimal
+	from decimal import ROUND_HALF_UP, Decimal
 
 	from kamra.packages import included_package_amounts
 
@@ -225,7 +226,8 @@ def room_charges(property, bd, *, billed_ahead=False):
 			diff = room_amount + inc_pkg - booked
 			row["posting_variance"] = _round_currency(diff, places)
 			if booked:
-				row["variance_pct"] = round(float(Decimal(100) * diff / booked), 2) or 0.0
+				pct = (Decimal(100) * diff / booked).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+				row["variance_pct"] = float(pct) or 0.0
 		if b.mode != net_basis.STANDALONE:
 			row["net"] = _round_currency(flt(row.get("net")), places)
 			row["tax"] = _round_currency(flt(row.get("tax")), places)

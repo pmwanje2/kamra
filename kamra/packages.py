@@ -221,7 +221,7 @@ def included_package_amounts(property, bd, *, billed_ahead=False, standing_mode=
 		standing = STANDS_ON_ITS_DATE
 	else:
 		raise ValueError("Unknown package standing mode")
-	params = {"p": property, "d": bd, "room_kinds": basis.ROOM_REVENUE_TYPES}
+	params = {"p": property, "d": bd}
 	scope = ""
 	if reservations is not None:
 		params["reservations"] = tuple(reservations)
@@ -235,11 +235,9 @@ def included_package_amounts(property, bd, *, billed_ahead=False, standing_mode=
 		LEFT JOIN `tabPackage Element` pe ON pe.name = COALESCE(NULLIF(rpa.package_element, ''),
 			SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', 3), ':', -1))
 		WHERE f.property = %(p)s AND """ + date_filter + """
-		  AND """ + basis.REVENUE_KIND + """ NOT IN %(room_kinds)s
+		  AND """ + basis.PACKAGE_ELEMENT + """
 		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
 		  AND IFNULL(fc.transaction_code, '') != '8900'
-		  AND fc.idempotency_key LIKE 'pkg:%%'
-		  AND fc.idempotency_key NOT LIKE 'pkg:%%:room:%%'
 		  AND COALESCE(rpa.included_in_rate, pe.included_in_rate, 0) = 1
 		  AND """ + standing + scope + """
 		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation), COALESCE(fc.stay_date, fc.posting_date)

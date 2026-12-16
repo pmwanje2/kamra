@@ -514,6 +514,7 @@ def _expected_night(res, bd: str) -> tuple[float | None, str]:
 
 
 def check_rate_variance(property: str, bd: str) -> dict:
+	from kamra import revenue_basis as revenue
 	from kamra.folio import STANDS_ON_ITS_DATE
 	tol = flt(_setting(property, "na_rate_variance_tolerance"))
 	rows = frappe.db.sql(
@@ -521,14 +522,18 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		SELECT COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
 		       MIN(fc.parent) AS folio, SUM(fc.amount) AS posted,
 		       COUNT(*) AS n_lines, MIN(IFNULL(fc.auto_posted, 0)) AS all_auto,
-		       MAX(CASE WHEN fc.idempotency_key LIKE 'pkg:%%' THEN 1 ELSE 0 END) AS has_pkg
+		       MAX(CASE WHEN fc.charge_type = 'Room' AND fc.idempotency_key LIKE 'pkg:%%' THEN 1 ELSE 0 END) AS has_pkg
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
+		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
-		  AND fc.charge_type = 'Room'
+		  AND """ + revenue.REVENUE_KIND + """ IN %(room_kinds)s
+		  AND NOT """ + revenue.PACKAGE_ELEMENT + """
+		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
+		  AND IFNULL(fc.transaction_code, '') != '8900'
 		  AND """ + STANDS_ON_ITS_DATE + """
 		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation)
-		""", {"p": property, "d": bd}, as_dict=True)
+		""", {"p": property, "d": bd, "room_kinds": revenue.ROOM_REVENUE_TYPES}, as_dict=True)
 	from kamra.packages import included_package_amounts
 	pkg_res = [r.reservation for r in rows if r.reservation and cint(r.get("has_pkg"))]
 	pkg_map = included_package_amounts(property, bd, standing_mode="stands_on_its_date", reservations=pkg_res)

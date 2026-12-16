@@ -30,7 +30,7 @@ import { serverError } from "../lib/resource"
 import { accentVars } from "../lib/accents"
 import { Badge } from "../components/ui/badge"
 import { Button } from "../components/ui/button"
-import { DirectBookingCheckout, type CheckoutAttempt, type CartLine, type CartUpsell } from "../components/DirectBookingCart"
+import { DirectBookingCheckout, type CheckoutAttempt, type CartLine, type CartRatePlan, type CartUpsell } from "../components/DirectBookingCart"
 import { Sheet } from "../components/ui/sheet"
 import { cur, fmtAmount, locale, adoptUiLocale } from "../lib/money"
 import { formatPhoneDisplay, formatPhoneTel } from "../lib/phone"
@@ -131,7 +131,8 @@ interface Showcase {
     longitude: number | null
     room_types: string[]
   }[]
-  cart_rate_plans?: { name: string; label: string }[]
+  cart_rate_plans?: CartRatePlan[]
+  default_rate_plan?: { name: string } | null
   cart_upsells?: CartUpsell[]
   meal_plans: { name: string; code: string; label: string; price_per_adult: number }[]
   experiences: {
@@ -1738,7 +1739,7 @@ export default function PublicBooking() {
 
       {cartOpen && property && (
         <DirectBookingCheckout checkoutAttempt={checkoutAttempt} property={property} lines={cart} upsells={data.cart_upsells ?? []}
-          ratePlans={data.cart_rate_plans} mealPlans={data.meal_plans} onChange={setCart}
+          ratePlans={data.cart_rate_plans} defaultRatePlan={data.default_rate_plan?.name} mealPlans={data.meal_plans} onChange={setCart}
           onClose={() => setCartOpen(false)} onBooked={() => { setCart([]); fetchResults() }}
           privacy={<PrivacyNotice propertyName={p.property_name} contact={p.privacy_contact}
             retentionMonths={p.guest_retention_months} />} />

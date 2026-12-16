@@ -15145,13 +15145,24 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 
 	ota_ref = (ota_ref or "").strip() or None
 	_refuse_taken_ota_ref(property, ota_ref)  # before the group is made
-	from kamra.booking_refs import resolve_rate_plan
+	from kamra.booking_refs import resolve_meal_plan, resolve_rate_plan
 	from kamra.pricing import resolve_group_rate_plan
 	if not rate_plan and lines and all(spec.get("rate_plan") for spec in lines):
 		rate_plan = lines[0]["rate_plan"]
 	rate_plan = resolve_rate_plan(property, rate_plan)
 	if not any(spec.get("night_prices") for spec in lines):
 		rate_plan = resolve_group_rate_plan(property, rate_plan=rate_plan, company=company, travel_agent=travel_agent)
+
+	# Use the same terms for OTA weights and reservations. An explicit blank clears the group meal.
+	def room_terms(spec):
+		plan = resolve_rate_plan(property, spec.get("rate_plan")) or rate_plan
+		meal = resolve_meal_plan(property, spec.get("meal_plan", meal_plan))
+		if plan:
+			from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+			meal = resolve_plan_meal_plan(property, plan, meal)
+		return {**spec, "rate_plan": plan, "meal_plan": meal}
+
+	lines = [room_terms(spec) for spec in lines]
 	shares = [0.0] * len(lines)
 	total = float(ota_total or 0) if booked_via else 0
 	if total > 0 and lines:
@@ -15159,8 +15170,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			property, spec["room_type"], check_in_date, check_out_date,
 			adults=int(spec.get("adults", 2)),
 			children=int(spec.get("children", 0)),
-			meal_plan=spec.get("meal_plan") or meal_plan, rate_plan=spec.get("rate_plan") or rate_plan,
-			company=company).get("amount_after_tax") or 0) for spec in lines]
+			meal_plan=spec["meal_plan"], rate_plan=spec["rate_plan"],
+			company=company, travel_agent=travel_agent).get("amount_after_tax") or 0) for spec in lines]
 		if not sum(weights):
 			weights = [1.0] * len(lines)
 		from kamra.ledger import _currency_places, _round_currency
@@ -15179,7 +15190,7 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 			rt = resolve_room_type(property, spec["room_type"])
 			typed = _check_night_prices(
 				property, rt, check_in_date, check_out_date,
-				spec["night_prices"], rate_plan=spec.get("rate_plan") or rate_plan, company=company,
+				spec["night_prices"], rate_plan=spec["rate_plan"], company=company,
 				ota_total=total, travel_agent=travel_agent)
 			price_quote(property, rt, check_in_date, check_out_date,
 			            int(spec.get("adults", 2)), int(spec.get("children", 0)),
@@ -15218,8 +15229,8 @@ def create_group_booking(property: str, group_name: str, check_in_date: str,
 					guest_name=row_name, phone=row_phone,
 					adults=int(spec.get("adults", 2)),
 					children=int(spec.get("children", 0)),
-					meal_plan=spec.get("meal_plan") or meal_plan,
-					rate_plan=spec.get("rate_plan") or rate_plan, status=spec.get("status", status),
+					meal_plan=spec["meal_plan"],
+					rate_plan=spec["rate_plan"], status=spec.get("status", status),
 					hold_expires_on=spec.get("hold_expires_on") or hold_expires_on,
 					booking_type=booking_type or ("Corporate" if company else "Group"),
 					company=company, travel_agent=travel_agent,

@@ -132,7 +132,7 @@ export default function QuickReservationDialog({
       live = false
     }
   }, [property, initial])
-  const request = JSON.stringify(s.rooms.map((r) => quoteArgs(property, s, r)))
+  const request = JSON.stringify(s.rooms.map((r) => quoteArgs(property, s, r, options)))
   useEffect(() => {
     let live = true
     const args = JSON.parse(request) as ReturnType<typeof quoteArgs>[]
@@ -183,7 +183,7 @@ export default function QuickReservationDialog({
         q?.restriction?.allowed === false &&
         (s.rooms.length > 1 ||
           !r.restrictionReason?.trim() ||
-          r.restrictionKey !== restrictionApprovalKey(property, s, r, q.restriction))
+          r.restrictionKey !== restrictionApprovalKey(property, s, r, q.restriction, options))
       )
         return q.restriction.summary || "This rate is restricted."
       if (
@@ -473,7 +473,7 @@ export default function QuickReservationDialog({
               <button
                 disabled={busy}
                 onClick={() =>
-                  window.dispatchEvent(new CustomEvent("kamra:open-booking", { detail: handoff(s) }))
+                  window.dispatchEvent(new CustomEvent("kamra:open-booking", { detail: handoff(s, options) }))
                 }
               >
                 {t("Open full booking form ↗")}

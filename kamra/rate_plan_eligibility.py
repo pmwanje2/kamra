@@ -1,7 +1,7 @@
 """Stay dates determine which rate codes the property sells."""
 import frappe
 from frappe import _
-from frappe.utils import date_diff
+from frappe.utils import cint, date_diff
 
 
 MEAL_PLAN_GUEST_CHOICE = "Guest Choice"
@@ -42,6 +42,11 @@ def resolve_plan_meal_plan(property, rate_plan, meal_plan, *, strict=True) -> st
 		frappe.throw(_("Choose a default meal plan for rate plan '{0}'.").format(label), RatePlanMealPlanError)
 	if strict and meal_plan and meal_plan != default:
 		frappe.throw(_("Rate plan '{0}' requires meal plan '{1}'.").format(label, default), RatePlanMealPlanError)
+	if strict:
+		meal = frappe.db.get_value("Meal Plan", default, ["property", "disabled"], as_dict=True)
+		if not meal or meal.property != property or cint(meal.disabled):
+			frappe.throw(_("The default meal plan for rate plan '{0}' is unavailable at this property.").format(label),
+			             RatePlanMealPlanError)
 	return default
 
 

@@ -5,6 +5,10 @@ import frappe
 from frappe.utils import getdate
 
 ROOM_REVENUE_TYPES = ("Room", "Rate Adjustment")
+# Manual adjustments often have a NULL key. Keep them when negating this predicate.
+PACKAGE_ELEMENT = """(IFNULL(fc.idempotency_key, '') LIKE 'pkg:%%'
+                     AND fc.idempotency_key NOT LIKE 'pkg:%%:room:%%'
+                     AND fc.charge_type != 'Room')"""
 BILLED_DAY = "fc.posting_date"
 # TC 9100 always posts an allowance, even on a legacy row carrying a Room label.
 REVENUE_KIND = "CASE WHEN fc.transaction_code = '9100' THEN 'Allowance' ELSE fc.charge_type END"

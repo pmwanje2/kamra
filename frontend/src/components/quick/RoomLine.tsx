@@ -4,7 +4,7 @@ import { useT } from "../../lib/i18n"
 import {
   isMatchingRatePreview,
   lineRateChange,
-  resolveMealPlanForRatePlan,
+  quickMealRule,
   publishedHomeRate,
   restrictionApprovalKey,
   type Line,
@@ -71,7 +71,7 @@ export default function RoomLine({
   const { t, tn } = useT()
   const loc = useLocale()
   const localMeals = useRef<Record<number, string>>({})
-  const mealRule = resolveMealPlanForRatePlan(options, line.rate_plan, line.meal_plan)
+  const mealRule = quickMealRule(options, stay, line)
   const changeRate = (name: string) => change(lineRateChange(options, line, name, rememberedMeal ?? localMeals.current))
   const dated = useRateOptions({
     roomType: line.room_type,
@@ -79,8 +79,8 @@ export default function RoomLine({
     checkOut: stay.check_out_date,
     adults: line.adults,
     children: line.children,
-    mealPlan: line.meal_plan,
-    ratePlan: line.rate_plan,
+    mealPlan: mealRule.mealPlan,
+    ratePlan: mealRule.ratePlan,
     company: stay.company,
     travelAgent: stay.travel_agent,
   })
@@ -88,12 +88,12 @@ export default function RoomLine({
   const discount = quote?.discount_governance
   const comp = quote?.comp_governance
   const restriction = quote?.restriction
-  const approvalKey = restrictionApprovalKey(getCurrentProperty(), stay, line, restriction)
+  const approvalKey = restrictionApprovalKey(getCurrentProperty(), stay, line, restriction, options)
   const deskOverride = restriction?.can_override_restrictions ??
     (restriction?.approval_waived_by_policy || dated.data?.can_override_restrictions)
   const restrictionNeedsManager = restriction?.needs_supervisor ?? !deskOverride
   const restrictionManagers = restriction?.supervisors ?? dated.data?.restriction_supervisors ?? []
-  const plan = dated.data?.plans?.find((p) => p.name === line.rate_plan)
+  const plan = dated.data?.plans?.find((p) => p.name === mealRule.ratePlan)
   const readinessPolicy =
     options?.property?.checkin_room_readiness ?? options?.checkin_room_readiness ?? "Warn only"
   const requiresInspection = Boolean(
@@ -340,7 +340,7 @@ export default function RoomLine({
               {dated.data?.plans
                 .filter((p) => p.available && p.tariff)
                 .map((p) => {
-                  const selected = p.name === line.rate_plan
+                  const selected = p.name === mealRule.ratePlan
                   const restrictedPlan = Boolean(p.restricted || p.sellable === false)
                   return (
                     <button

@@ -944,12 +944,9 @@ class Reservation(Document):
 				return
 		elif not (self.has_value_changed("rate_plan") or self.has_value_changed("meal_plan")):
 			return
-		from kamra.rate_plan_eligibility import RatePlanMealPlanError, resolve_plan_meal_plan
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
 
-		meal = resolve_plan_meal_plan(self.property, self.rate_plan, self.meal_plan, strict=True)
-		if meal and meal != self.meal_plan and frappe.db.get_value("Meal Plan", meal, "property") != self.property:
-			frappe.throw(_("Choose a Meal Plan belonging to this property."), RatePlanMealPlanError)
-		self.meal_plan = meal
+		self.meal_plan = resolve_plan_meal_plan(self.property, self.rate_plan, self.meal_plan, strict=True)
 
 	def validate_rate_plan(self):
 		"""Enforce property-level rate_plan_required and rate-plan ownership/status
