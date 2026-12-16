@@ -1122,6 +1122,7 @@ describe("meal plan policy", () => {
 
   it("BookingDialog initializes the fixed meal even when absent from the active list", async () => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"))
     try {
       const validQuote = {
         nights: 1, room_total: 100000, tax_amount: 0, tax_percent: 0, tax_total: 0, total: 100000,
@@ -1135,6 +1136,7 @@ describe("meal plan policy", () => {
         onClose={() => {}} onBooked={() => {}} /></MemoryRouter>)
       await act(async () => { await Promise.resolve(); await Promise.resolve() })
       await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+      expect(callMock).toHaveBeenCalledWith("kamra.api.get_quote", expect.objectContaining({ rate_plan: "bundle", meal_plan: "included" }))
       expect(host.textContent).toContain("Included in rate plan")
       expect(Array.from(host.querySelectorAll("select")).some(s => s.disabled && s.value === "included")).toBe(true)
     } finally {
@@ -1144,6 +1146,7 @@ describe("meal plan policy", () => {
 
   it("BookingDialog preserves explicit eligible first-room plan on mandatory-plan mixed-group handoff", async () => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"))
     rateOptionsState.useReal = true
     try {
       const mandatoryOptions = makeOptions({
@@ -1208,6 +1211,7 @@ describe("meal plan policy", () => {
 
   it("BookingDialog falls back to dated default when explicit initial plan is restricted", async () => {
     vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"))
     rateOptionsState.useReal = true
     try {
       const mandatoryOptions = makeOptions({
