@@ -405,3 +405,16 @@ KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower t
 KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003: A solicitação de reembolso de caução excede o saldo restante neste recibo de caução. Reduza o valor. Nenhum valor foi pago.
 KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003: A solicitação de reembolso de caução excede o saldo restante da caução retida. Reduza o valor. Nenhum valor foi pago.
 Your role cannot submit deposit refunds for treasury approval.,Seu perfil não tem permissão para enviar reembolsos de caução para aprovação da tesouraria.
+Unmatched accounting vouchers,Documentos contábeis não conciliados
+Voucher,Documento
+Party,Contraparte
+Control account,Conta de controle
+Cause,Causa
+Unlinked direct receipt,Recebimento direto sem vínculo
+Manual journal entry,Lançamento manual
+Amount mismatch,Divergência de valor
+Unlinked GL posting,Lançamento no razão sem vínculo
+Only some unmatched vouchers are shown. Review the full ledger in Accounting.,Apenas alguns documentos não conciliados são exibidos. Consulte o razão completo em Contabilidade.
+"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.","Se o recebimento não estiver vinculado à conta do hóspede, cancele-o e registre-o nessa conta, aloque-o a uma fatura em aberto ou reclassifique-o em uma conta de adiantamentos não hoteleiros."
+Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,Compare cada documento com a conta do hóspede. Peça ao Financeiro que corrija o lançamento original e refaça a conciliação.
+"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.","Em {date}, há uma diferença não explicada de {amount} em {n} grupos de controle do razão. Examine os documentos pendentes {vouchers} e indique como conciliar cada um."

@@ -2616,3 +2616,15 @@ KMR-DEP-003: Only {0} remains available on security-deposit receipt {1}. Lower t
 KMR-DEP-003: The deposit refund request exceeds the remaining balance on this security-deposit receipt. Lower the amount. Nothing was paid out.,KMR-DEP-003：押金退款申请金额超出了该押金收据的剩余余额。请调低金额。未支付任何款项。
 KMR-DEP-003: The deposit refund request exceeds the remaining held security deposit. Lower the amount. Nothing was paid out.,KMR-DEP-003：押金退款申请金额超出了剩余已收押金余额。请调低金额。未支付任何款项。
 Your role cannot submit deposit refunds for treasury approval.,您的角色无权提交押金退款以供资金部审批。
+Unmatched accounting vouchers,未匹配的会计凭证
+Party,往来方
+Control account,统驭科目
+Cause,原因
+Unlinked direct receipt,未关联的直接收款
+Manual journal entry,手工日记账分录
+Amount mismatch,金额不符
+Unlinked GL posting,未关联的总账过账
+Only some unmatched vouchers are shown. Review the full ledger in Accounting.,仅显示部分未匹配的凭证。请在会计模块查看完整总账。
+"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.",对于未关联客账的收款，请撤销后重新记入客账、分配到未结发票，或重分类到非酒店预收款科目。
+Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,逐一将凭证与客账核对。请财务部门更正原始过账并重新对账。
+"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.",{date} 有 {n} 个总账统驭科目组存在未解释差额 {amount}。请检查未匹配的凭证 {vouchers} 并说明如何逐一对账。

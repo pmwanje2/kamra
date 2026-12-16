@@ -8176,5 +8176,18 @@
   "Default meal plan": "Plano de refeições padrão",
   "Room only — set by rate plan": "Somente quarto — definido pela tarifa",
   "Included in rate plan": "Incluído na tarifa",
-  "Choose whether guests can select a meal plan.": "Defina se os hóspedes podem escolher um plano de refeições."
+  "Choose whether guests can select a meal plan.": "Defina se os hóspedes podem escolher um plano de refeições.",
+  "Unmatched accounting vouchers": "Documentos contábeis não conciliados",
+  "accounting|Voucher": "Documento",
+  "accounting|Party": "Contraparte",
+  "Control account": "Conta de controle",
+  "Cause": "Causa",
+  "Unlinked direct receipt": "Recebimento direto sem vínculo",
+  "Manual journal entry": "Lançamento manual",
+  "Amount mismatch": "Divergência de valor",
+  "Unlinked GL posting": "Lançamento no razão sem vínculo",
+  "Only some unmatched vouchers are shown. Review the full ledger in Accounting.": "Apenas alguns documentos não conciliados são exibidos. Consulte o razão completo em Contabilidade.",
+  "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.": "Se o recebimento não estiver vinculado à conta do hóspede, cancele-o e registre-o nessa conta, aloque-o a uma fatura em aberto ou reclassifique-o em uma conta de adiantamentos não hoteleiros.",
+  "Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.": "Compare cada documento com a conta do hóspede. Peça ao Financeiro que corrija o lançamento original e refaça a conciliação.",
+  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "Em {date}, há uma diferença não explicada de {amount} em {n} grupos de controle do razão. Examine os documentos pendentes {vouchers} e indique como conciliar cada um."
 }

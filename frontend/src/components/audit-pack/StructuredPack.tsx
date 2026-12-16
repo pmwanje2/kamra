@@ -2,7 +2,7 @@ import { Fragment, useContext, createContext, type ReactNode } from "react"
 import { Badge } from "../ui/badge"
 import { fmtAmount, moneyLocale, roundMoney } from "../../lib/money"
 import { t } from "../../lib/i18n"
-import { reconcilingItems, completeTieOut, tieOutPrecision, type ControlTieOutSummary, type Pack } from "../../lib/eod"
+import { erpVoucherUrl, unmatchedVouchers, tieOutState, reconcilingItems, completeTieOut, tieOutPrecision, type ControlTieOutSummary, type Pack } from "../../lib/eod"
 
 import { getLang } from "../../lib/dir"
 import type { PrintWidth } from "../../lib/print"
@@ -996,6 +996,68 @@ function managerBlocks(p: Pack) {
     </>
   )
 }
+function voucherCause(reason: string) {
+  switch (reason) {
+    case "unlinked_payment_entry": return t("Unlinked direct receipt")
+    case "manual_journal_entry": return t("Manual journal entry")
+    case "voucher_amount_mismatch": return t("Amount mismatch")
+    default: return t("Unlinked GL posting")
+  }
+}
+
+export function UnmatchedVoucherTable({summary, actions = false, currency}: {
+  summary: ControlTieOutSummary
+  actions?: boolean
+  currency?: string
+}) {
+  const vouchers = unmatchedVouchers(summary)
+  if (!vouchers.length || summary.blocked_category === "1a" || tieOutState(summary) === "unverified" ||
+      !completeTieOut(summary)) return null
+  const truncated = summary.unmatched_vouchers_truncated || summary.controls?.some(row => row.unmatched_vouchers_truncated)
+  const code = summary.currency || currency
+  const title = t("Unmatched accounting vouchers")
+  return (
+    <section className="mt-4 space-y-2 border-t border-line pt-3 text-sm">
+      <h4 className="font-semibold">{title}</h4>
+      <div className="overflow-x-auto print:overflow-visible">
+        <table aria-label={title} className="w-full text-start print:table-fixed print:[overflow-wrap:anywhere]">
+          <thead className="bg-subtle text-secondary-ink">
+            <tr className="*:px-2 *:py-2 *:text-start">
+              <th scope="col">{t("accounting|Voucher")}</th>
+              <th scope="col">{t("Date")}</th>
+              <th scope="col">{t("accounting|Party")}</th>
+              <th scope="col">{t("Control account")}</th>
+              <th scope="col">{t("Cause")}</th>
+              <th scope="col" className="text-end!">{t("Amount")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {vouchers.map((item, index) => {
+              const url = actions && erpVoucherUrl(item.voucher_type, item.voucher_no)
+              const number = <bdi>{item.voucher_no}</bdi>
+              return (
+                <tr key={index} className="border-b border-line break-inside-avoid *:px-2 *:py-2 *:align-top">
+                  <td>{url ? <a className="text-accent-ink underline" href={url} target="_blank" rel="noopener noreferrer">{number} ↗</a> : number}</td>
+                  <td><bdi>{item.posting_date || "—"}</bdi></td>
+                  <td><bdi>{item.party || "—"}</bdi></td>
+                  <td><bdi>{item.account || item.bucket_label || item.bucket_key || "—"}</bdi></td>
+                  <td><Badge tone="amber" className="whitespace-normal">{voucherCause(item.reason)}</Badge></td>
+                  <td className="text-end tabular-nums"><bdi>{code} {fmtAmount(item.amount, code, tieOutPrecision(summary))}</bdi></td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      {truncated && <p className="text-warning-ink">{t("Only some unmatched vouchers are shown. Review the full ledger in Accounting.")}</p>}
+      {vouchers.some(item => item.reason === "unlinked_payment_entry") &&
+        <p>{t("For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.")}</p>}
+      {vouchers.some(item => item.reason !== "unlinked_payment_entry") &&
+        <p>{t("Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.")}</p>}
+    </section>
+  )
+}
+
 function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
   const periods: Pack[] = p.audit_report?.periods || []
   const pos = p.pos_audit
@@ -1067,6 +1129,7 @@ function proof(p: Pack, renderGL: (gl: Pack, currency: string) => ReactNode) {
       {gl && (
         <div>
           {renderGL(gl, p.currency)}
+          <UnmatchedVoucherTable summary={gl} currency={p.currency} />
           {completeTieOut(gl as ControlTieOutSummary) && <Table title="Total variance" rows={[{variance:gl.total_variance}]} fields="variance" currency={gl.currency} precision={tieOutPrecision(gl)} />}
           {[gl.cause,gl.variance_kind,gl.reason,gl.error_code].filter(Boolean).join(" · ")}
           <Table

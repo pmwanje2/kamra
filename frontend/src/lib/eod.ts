@@ -36,7 +36,25 @@ export function isChargesOutsideStayCheck(check?: Pick<Check, "key"> | null): bo
 
 export type CheckItem = Record<string, unknown>
 
-export interface ControlTieOutRow {
+export interface UnmatchedVoucher {
+  bucket_key?: string | null
+  bucket_label?: string | null
+  account?: string | null
+  voucher_type: string
+  voucher_no: string
+  posting_date?: string | null
+  party_type?: string | null
+  party?: string | null
+  amount: number
+  reason: string
+}
+
+interface VoucherEvidence {
+  unmatched_vouchers?: UnmatchedVoucher[]
+  unmatched_vouchers_truncated?: boolean
+}
+
+export interface ControlTieOutRow extends VoucherEvidence {
   key: string
   label: string
   account?: string
@@ -45,6 +63,45 @@ export interface ControlTieOutRow {
   ple_balance?: number
   variance: number
   status: "Balanced" | "Variance" | "Unverified" | string
+}
+
+export function unmatchedVouchers(summary?: ControlTieOutSummary | null): UnmatchedVoucher[] {
+  if (!summary || summary.figures_hidden) return []
+  const unique = new Map<string, UnmatchedVoucher>()
+  function collect(items?: UnmatchedVoucher[], row?: ControlTieOutRow) {
+    if (!Array.isArray(items)) return
+    for (const item of items) {
+      if (!item || !Number.isFinite(item.amount) ||
+          ![item.voucher_type, item.voucher_no, item.reason].every(v => typeof v === "string" && v.trim())) continue
+      const voucher = row ? {
+        ...item, bucket_key: item.bucket_key ?? row.key, bucket_label: item.bucket_label ?? row.label,
+        account: item.account ?? row.account,
+      } : item
+      const key = JSON.stringify([voucher.bucket_key, voucher.voucher_type, voucher.voucher_no, voucher.reason])
+      if (!unique.has(key)) unique.set(key, voucher)
+    }
+  }
+  collect(summary.unmatched_vouchers)
+  if (!unique.size && Array.isArray(summary.controls)) {
+    for (const row of summary.controls) collect(row?.unmatched_vouchers, row)
+  }
+  return [...unique.values()]
+}
+
+const voucherRoutes = new Map([
+  ["Payment Entry", "payment-entry"], ["Journal Entry", "journal-entry"],
+  ["Sales Invoice", "sales-invoice"], ["POS Invoice", "pos-invoice"],
+])
+
+export function erpVoucherUrl(voucherType?: string, voucherNo?: string): string | null {
+  const route = voucherRoutes.get(voucherType ?? "")
+  const id = typeof voucherNo === "string" && voucherNo.trim()
+  if (!route || !id || id === "." || id === "..") return null
+  try {
+    return `/app/${route}/${encodeURIComponent(id)}`
+  } catch {
+    return null // Invalid UTF-16 in a saved identifier.
+  }
 }
 
 export interface ReconcilingItem {
@@ -114,7 +171,7 @@ interface TieOutEvidence {
   }
 }
 
-export interface ControlTieOutSummary extends TieOutEvidence {
+export interface ControlTieOutSummary extends TieOutEvidence, VoucherEvidence {
   gate_only_decision?: "balanced" | "external-parked"
   blocked_category?: TieOutEvidence["category"]
   close_gate?: { status?: string; category?: TieOutEvidence["category"]; remedy?: string; voucher_exceptions?: unknown }

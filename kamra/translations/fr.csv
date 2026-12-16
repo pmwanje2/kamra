@@ -3592,3 +3592,15 @@ Meal plan policy,Règle relative aux formules repas
 Rate plan '{0}' is Room Only and cannot include a meal plan.,Le plan tarifaire « {0} » est en chambre seule et ne peut pas inclure de formule repas.
 Rate plan '{0}' requires meal plan '{1}'.,Le plan tarifaire « {0} » impose la formule repas « {1} ».
 The default meal plan for rate plan '{0}' is unavailable at this property.,La formule repas par défaut du plan tarifaire « {0} » est indisponible dans cet établissement.
+Unmatched accounting vouchers,Pièces comptables non rapprochées
+Party,Tiers
+Control account,Compte de contrôle
+Cause,Cause
+Unlinked direct receipt,Encaissement direct non lié
+Manual journal entry,Écriture manuelle
+Amount mismatch,Écart de montant
+Unlinked GL posting,Écriture du grand livre non liée
+Only some unmatched vouchers are shown. Review the full ledger in Accounting.,Seules certaines pièces non rapprochées sont affichées. Consultez le grand livre complet dans Comptabilité.
+"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.","Si un encaissement est sans lien avec un folio, annulez-le et enregistrez-le sur le folio du client, affectez-le à une facture ouverte ou reclassez-le dans un compte d’avances hors hôtellerie."
+Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,Comparez chaque pièce au folio. Demandez au service financier de corriger l’écriture d’origine et de relancer le rapprochement.
+"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.","Au {date}, {n} groupes de contrôle du grand livre présentent un écart inexpliqué de {amount}. Examinez les pièces non rapprochées {vouchers} et expliquez comment rapprocher chacune."

@@ -77,7 +77,8 @@ ORDER = ("open_tills", "open_pos_bills", "departures_due", "arrivals_pending",
 GL_CONTROL_TIEOUT_METHOD = "hospitality_kamra.control_tieout"
 CLOSE_GATE_TIEOUT_METHOD = "hotel_night_audit.control_tieout"
 _TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance",
-                      "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items")
+                      "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items",
+                      "unmatched_vouchers", "unmatched_vouchers_truncated")
 
 # The End of Day wizard, in Opera's order: (key, title, the checks it shows)
 STEPS = (
@@ -956,13 +957,36 @@ def _verified_gl_controls(result):
 			context.prec = max(context.prec, amount.adjusted() + places + 2)
 			return int(amount.quantize(quantum, rounding=ROUND_HALF_UP).scaleb(places))
 
+	def valid_vouchers(source):
+		if "unmatched_vouchers_truncated" in source and not isinstance(source["unmatched_vouchers_truncated"], bool):
+			return False
+		vouchers = source.get("unmatched_vouchers", [])
+		if not isinstance(vouchers, list):
+			return False
+		for item in vouchers:
+			if not isinstance(item, dict):
+				return False
+			for key in ("voucher_type", "voucher_no", "reason"):
+				if not isinstance(item.get(key), str) or not item[key].strip():
+					return False
+			for key in ("bucket_key", "bucket_label", "account", "posting_date", "party_type", "party"):
+				if item.get(key) is not None and not isinstance(item[key], str):
+					return False
+			if not finite(item.get("amount")) or abs(minor_units(item["amount"])) >= 2**53 - 1:
+				return False
+		return True
+
+	if not valid_vouchers(result):
+		return False
 	seen = set()
 	absolute_total = 0
 	clearing_units = 0
 	other_balanced = True
 	balanced = True
 	for row in rows:
-		if not isinstance(row, dict) or not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
+		if not isinstance(row, dict) or not valid_vouchers(row):
+			return False
+		if not all(finite(row.get(k)) for k in ("gl_balance", "subledger_balance", "variance")):
 			return False
 		key = row.get("key")
 		if not isinstance(key, str) or not key.strip() or key in seen:
@@ -1339,6 +1363,8 @@ def _redact_check_figures(checks: list[dict] | None) -> list[dict]:
 			row.pop("remedy", None)
 			row["action_key"], row["action"] = _restricted_gl_action(row, summary)
 			row.pop("reconciled_timing", None)
+			row.pop("unmatched_vouchers", None)
+			row.pop("unmatched_vouchers_truncated", None)
 			row["summary"] = None
 			if summary.get("category") in (3, "3") and _verified_gl_controls(summary):
 				doc_fields = ("pos_invoice", "till", "pos_opening_entry", "pos_closing_entry")

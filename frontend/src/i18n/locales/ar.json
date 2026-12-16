@@ -8282,5 +8282,18 @@
   "Default meal plan": "خطة الوجبات الافتراضية",
   "Room only — set by rate plan": "الغرفة فقط — حسب خطة الأسعار",
   "Included in rate plan": "مشمول في خطة الأسعار",
-  "Choose whether guests can select a meal plan.": "حدّد ما إذا كان بإمكان النزلاء اختيار خطة وجبات."
+  "Choose whether guests can select a meal plan.": "حدّد ما إذا كان بإمكان النزلاء اختيار خطة وجبات.",
+  "Unmatched accounting vouchers": "مستندات محاسبية غير مطابقة",
+  "accounting|Voucher": "المستند",
+  "accounting|Party": "الطرف",
+  "Control account": "حساب المراقبة",
+  "Cause": "السبب",
+  "Unlinked direct receipt": "دفعة مباشرة غير مرتبطة",
+  "Manual journal entry": "قيد يومية يدوي",
+  "Amount mismatch": "عدم تطابق المبلغ",
+  "Unlinked GL posting": "قيد غير مرتبط في دفتر الأستاذ العام",
+  "Only some unmatched vouchers are shown. Review the full ledger in Accounting.": "تظهر بعض المستندات غير المطابقة فقط. راجع دفتر الأستاذ بالكامل في المحاسبة.",
+  "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.": "إذا لم ترتبط الدفعة بحساب النزيل، فألغها وسجّلها في حسابه، أو خصصها لفاتورة مفتوحة، أو أعد تصنيفها في حساب دفعات مقدمة خارج نطاق الفندق.",
+  "Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.": "قارن كل مستند بحساب النزيل. اطلب من المالية تصحيح القيد الأصلي وإعادة المطابقة.",
+  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "في {date}، يوجد فرق غير مفسر قدره {amount} في {n} من مجموعات حسابات المراقبة بدفتر الأستاذ العام. افحص المستندات غير المطابقة {vouchers} واشرح كيفية تسوية كل منها."
 }
