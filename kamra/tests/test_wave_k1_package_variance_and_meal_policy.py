@@ -2,11 +2,13 @@
 import ast
 from collections import defaultdict
 from contextlib import nullcontext
+import os
 import re
 import sqlite3
 import sys
 import unittest
 from decimal import ROUND_HALF_UP, Decimal
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -22,14 +24,41 @@ class Row(dict):
 	__getattr__ = dict.get
 
 
+@cache
+def parsed(path):
+	return ast.parse(path.read_text())
+
+
 def load(module, names, **context):
 	"""Load selected definitions without importing the Frappe application."""
 	path = ROOT / (module + ".py")
-	tree = ast.parse(path.read_text())
+	tree = ast.Module(body=parsed(path).body, type_ignores=[])
 	tree.body = [node for node in tree.body if getattr(node, "name", "") in names or (
 		isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in names)]
 	exec(compile(tree, str(path), "exec"), context)
 	return SimpleNamespace(**{key: context[key] for key in names if key in context})
+
+
+class MariaFixture:
+	"""Run the same cases against a local MariaDB test schema using temporary tables only."""
+	def __init__(self, socket):
+		import pymysql
+
+		self.connection = pymysql.connect(unix_socket=socket, user="root", database="test")
+		self.cursor = self.connection.cursor()
+
+	def execute(self, query, args=None):
+		self.cursor.execute(query.replace("?", "%s"), args)
+
+	def executescript(self, script):
+		for statement in script.split(";"):
+			if statement.strip():
+				self.execute(statement.replace("CREATE TABLE", "CREATE TEMPORARY TABLE"))
+
+	def sql(self, query, params, as_dict):
+		self.cursor.execute(query, params)
+		keys = [column[0] for column in self.cursor.description]
+		return [Row(zip(keys, row)) if as_dict else row for row in self.cursor.fetchall()]
 
 
 class PackageAudit(unittest.TestCase):
@@ -45,6 +74,8 @@ class PackageAudit(unittest.TestCase):
 					self.assertNotIsInstance(call.args[0], ast.JoinedStr)
 
 	def sql(self, query, params, as_dict=False):
+		if isinstance(self.db, MariaFixture):
+			return self.db.sql(query, params, as_dict)
 		# Translate MariaDB parameter markers and ordered result syntax to SQLite.
 		query = re.sub(r"%\((\w+)\)s", r":\1", query.replace("%%", "%"))
 		values = dict(params)
@@ -61,57 +92,71 @@ class PackageAudit(unittest.TestCase):
 		return [Row(r) if as_dict else tuple(r) for r in rows]
 
 	def setUp(self):
-		self.db = sqlite3.connect(":memory:")
-		self.addCleanup(self.db.close)
-		self.db.row_factory = sqlite3.Row
-		self.db.create_function("GREATEST", 2, max)
-		self.db.create_function("CONCAT", -1, lambda *args: "".join(args) if None not in args else None)
-		self.db.create_function("IF", 3, lambda cond, a, b: a if cond else b)
-		self.db.create_function("SUBSTRING_INDEX", 3, lambda s, sep, n: sep.join(
-			s.split(sep)[:n] if n > 0 else s.split(sep)[n:]) if s else None)
+		if socket := os.environ.get("KAMRA_TEST_MARIADB_SOCKET"):
+			self.db = MariaFixture(socket)
+			self.addCleanup(self.db.connection.close)
+		else:
+			self.db = sqlite3.connect(":memory:")
+			self.addCleanup(self.db.close)
+			self.db.row_factory = sqlite3.Row
+			self.db.create_function("GREATEST", 2, max)
+			self.db.create_function("CONCAT", -1, lambda *args: "".join(args) if None not in args else None)
+			self.db.create_function("IF", 3, lambda cond, a, b: a if cond else b)
+			self.db.create_function("SUBSTRING_INDEX", 3, lambda s, sep, n: sep.join(
+				s.split(sep)[:n] if n > 0 else s.split(sep)[n:]) if s else None)
 		self.db.executescript("""
-			CREATE TABLE tabFolio(name, property, reservation);
+			CREATE TABLE tabFolio(name VARCHAR(100), property VARCHAR(100), reservation VARCHAR(100));
 			INSERT INTO tabFolio VALUES ('company','p','r'), ('guest','p','r');
-			CREATE TABLE `tabFolio Charge`(name,parent,reservation,posting_date,stay_date,charge_type,
-				amount,gst_amount,total,idempotency_key,transaction_code,reversal_of,share_room,auto_posted,
-				rate_category,corrects_row,allowance_serial,description);
-			CREATE TABLE `tabAllowance Request`(serial,property,folio,discount_group);
-			CREATE TABLE `tabTransaction Code`(name,txn_type,revenue_group);
-			CREATE TABLE `tabReservation Package Allowance`(idempotency_key,package_element,included_in_rate);
-			CREATE TABLE `tabPackage Element`(name,included_in_rate);
+			CREATE TABLE `tabFolio Charge`(name VARCHAR(100), parent VARCHAR(100), reservation VARCHAR(100),
+				posting_date VARCHAR(100), stay_date VARCHAR(100), charge_type VARCHAR(100),
+				amount DECIMAL(20,6), gst_amount DECIMAL(20,6), total DECIMAL(20,6),
+				idempotency_key VARCHAR(100), transaction_code VARCHAR(100), reversal_of VARCHAR(100),
+				share_room VARCHAR(100), auto_posted INT, rate_category VARCHAR(100),
+				corrects_row VARCHAR(100), allowance_serial VARCHAR(100), description VARCHAR(100),
+				is_alcohol INT);
+			CREATE TABLE `tabAllowance Request`(serial VARCHAR(100), property VARCHAR(100), folio VARCHAR(100),
+				discount_group VARCHAR(100));
+			CREATE TABLE `tabTransaction Code`(name VARCHAR(100), txn_type VARCHAR(100), revenue_group VARCHAR(100),
+				parent_department VARCHAR(100), is_alcohol INT);
+			CREATE TABLE `tabReservation Package Allowance`(idempotency_key VARCHAR(100), package_element VARCHAR(100), included_in_rate INT);
+			CREATE TABLE `tabPackage Element`(name VARCHAR(100), included_in_rate INT);
 			INSERT INTO `tabPackage Element` VALUES ('board',1), ('extra',0), ('other',1);
-			CREATE TABLE tabReservation(name,property,room,guest_name,checked_in_by,source,company,rate_plan,rate_category,
-				is_day_use,check_out_business_date,check_out_date,check_in_date);
+			CREATE TABLE tabReservation(name VARCHAR(100), property VARCHAR(100), room VARCHAR(100),
+				guest_name VARCHAR(100), checked_in_by VARCHAR(100), source VARCHAR(100),
+				company VARCHAR(100), rate_plan VARCHAR(100), rate_category VARCHAR(100),
+				is_day_use INT, check_out_business_date VARCHAR(100), check_out_date VARCHAR(100),
+				check_in_date VARCHAR(100));
 			INSERT INTO tabReservation(name,property) VALUES ('r','p');
-			CREATE TABLE `tabReservation Night Rate`(parent,stay_date,rate,base_rate);
-			CREATE TABLE tabRoom(name,room_number);
-			CREATE TABLE `tabRate Plan`(name,rate_plan_name);
-			CREATE TABLE tabUser(name,full_name);
+			CREATE TABLE `tabReservation Night Rate`(parent VARCHAR(100), stay_date VARCHAR(100), rate DECIMAL(20,6),
+				base_rate DECIMAL(20,6));
+			CREATE TABLE tabRoom(name VARCHAR(100), room_number VARCHAR(100));
+			CREATE TABLE `tabRate Plan`(name VARCHAR(100), rate_plan_name VARCHAR(100));
+			CREATE TABLE tabUser(name VARCHAR(100), full_name VARCHAR(100));
 		""")
 		self.places = 2
 		self.mode = net_basis.STANDALONE
 		self.date = DAY
 		frappe = SimpleNamespace(db=SimpleNamespace(sql=self.sql, exists=lambda *_: True),
-		                         get_meta=lambda _: Row(has_field=lambda _: False),
+		                         get_meta=lambda _: Row(has_field=lambda field: field == "parent_department"),
 		                         get_doc=lambda *_: Row(name="r"))
 		context = dict(frappe=frappe, Decimal=Decimal, flt=float, cint=int)
 		packages = load("packages", ["included_package_amounts"], **context)
 		self.packages = packages
 		self.details = load("audit_pack_details", ["room_charges", "pms_sales_by_type"], **context)
-		self.audit = load("night_audit", ["check_rate_variance"], **context,
-		                   _places=lambda _: self.places, _setting=lambda *_: 0,
+		self.audit = load("night_audit", ["check_rate_variance", "_places", "_r"], **context,
+		                   _setting=lambda *_: 0,
 		                   _expected_night=lambda *_: (self.booked, "locked"),
-		                   _r=round, _room_no=str, _check=lambda a, b, c, items, *args, **kw: items)
+		                   _room_no=str, _check=lambda a, b, c, items, *args, **kw: items)
 		ledger = load("ledger", ["_round_currency", "_money"], Decimal=Decimal, ROUND_HALF_UP=ROUND_HALF_UP)
 		ledger._currency_places = lambda _: self.places
 		basis = load("revenue_basis", [
-			"REVENUE_KIND", "ROOM_REVENUE_TYPES", "PACKAGE_ELEMENT", "SERVICE_DAY", "EARNED_DAY",
+			"REVENUE_KIND", "ROOM_REVENUE_TYPES", "_package_element", "PACKAGE_ELEMENT", "AS_OF_DATE", "SERVICE_DAY", "EARNED_DAY",
 			"BILLED_DAY", "BILLED_IN_PERIOD", "EARNED_IN_PERIOD", "DAY_USE_STAY", "_category_postings",
 			"room_revenue", "balance_sheet_credit", "allowance_bucket",
 		], **context)
 		report = load("audit_report", [
-			"_department_tree", "_FOLIO_JOINS", "_OPERATING_FILTER", "_EARNED_FILTER", "_exclude_refs",
-			"_ORDER_PATTERN", "FNB_TYPES",
+			"_department_tree", "_department_kind", "_FOLIO_JOINS", "_OPERATING_FILTER", "_EARNED_FILTER", "_exclude_refs",
+			"_ORDER_PATTERN", "FNB_TYPES", "NOT_OTHER", "FOLIO_SKIP", "_folio",
 		], basis=basis, defaultdict=defaultdict, _folio_revenue_origin=lambda: "", **context)
 		# No outlet, venue, status changes or closed bills in these folios.
 		report._folio_revenue_origin = report._exclude_venue_postings = lambda: ""
@@ -131,7 +176,7 @@ class PackageAudit(unittest.TestCase):
 		self.db.execute("INSERT INTO `tabFolio Charge` (name,parent,reservation,posting_date,stay_date,charge_type, "
 		                "amount,gst_amount,total,idempotency_key,reversal_of,auto_posted) VALUES (?,?,?,?,?,?,?,?,?,?,?,1)",
 		                (key, parent, "", posted, self.date, kind, amount, tax, amount+tax,
-		                 "pkg:r:" + key + ":" + self.date if key else None, reversal))
+		                 "pkg:r:" + key + ":" + self.date if key and not reversal else None, reversal))
 
 	def pack(self, booked, ahead=False):
 		self.booked = booked
@@ -147,6 +192,94 @@ class PackageAudit(unittest.TestCase):
 		items = self.audit.check_rate_variance("p", DAY)
 		self.assertEqual([i["difference"] for i in items], [diff] if diff else [])
 		return row
+
+	def reconcile(self, fnb=0, other=0, difference=0):
+		row = self.parity(100, difference)
+		self.assertEqual((row.net, row.tax), (90, 18))
+		rooms = kamra.revenue_basis.room_revenue("p", DAY, DAY, audit_origin=True)
+		self.assertEqual((rooms["earned"], rooms["earned_vat"]), (90, 18))
+		tree, _ = kamra.audit_report._department_tree(
+			"p", DAY, DAY, (), {"room_revenue": rooms["earned"]}, [], {"total": 0, "tax": 0}, self.places)
+		totals = {r["name"]: (r["net"], r["tax"]) for r in tree}
+		self.assertEqual(totals["Rooms"], (90, 18))
+		self.assertEqual(totals["Food & Beverage"], (fnb, fnb / 5))
+		self.assertEqual(totals["Other Operated Departments"], (other, other / 5))
+
+	def test_reduced_room_and_meal(self):
+		self.charge("room", 90, "Room", 18)
+		self.charge("board", 10, tax=2)
+		self.reconcile(fnb=10)
+
+	def test_unkeyed_offset_and_meal(self):
+		self.charge("room", 100, "Room", 20)
+		self.charge("", -10, "Rate Adjustment", -2)
+		self.charge("board", 10, tax=2)
+		self.reconcile(fnb=10)
+
+	def test_package_offset_and_meal(self):
+		self.charge("room", 100, "Room", 20)
+		self.charge("other", -10, "Rate Adjustment", -2)
+		self.charge("board", 10, tax=2)
+		self.reconcile(fnb=10)
+
+	def test_unmatched_package_offset(self):
+		self.charge("room", 100, "Room", 20)
+		self.charge("offset", -10, "Rate Adjustment", -2)
+		self.reconcile(difference=-10)
+
+	def test_positive_component(self):
+		self.charge("room", 90, "Room", 18)
+		self.charge("board", 10, "Rate Adjustment", 2)
+		self.reconcile(other=10)
+
+	def test_void_positive_component(self):
+		self.charge("room", 90, "Room", 18)
+		self.charge("board", 10, "Rate Adjustment", 2)
+		self.charge("void", -10, "Rate Adjustment", -2, reversal="board")
+		self.reconcile(difference=-10)
+
+	def test_void_negative_offset(self):
+		self.charge("room", 90, "Room", 18)
+		self.charge("other", -10, "Rate Adjustment", -2)
+		self.charge("void", 10, "Rate Adjustment", 2, reversal="other")
+		self.reconcile(difference=-10)
+
+	def test_later_adjustment_does_not_change_close(self):
+		self.charge("room", 90, "Room", 18)
+		self.charge("board", 10, tax=2)
+		self.charge("", -5, "Rate Adjustment", -1, posted="2026-12-11")
+		self.parity(100)
+
+	def test_later_package_does_not_change_close(self):
+		self.charge("room", 100, "Room", 20)
+		self.charge("other", 7, posted="2026-12-12")
+		self.parity(100)
+
+	def test_ugx_minor_unit(self):
+		self.places = 0
+		self.charge("room", 100000, "Room")
+		self.parity(100000.36)
+
+	def test_ugx_rounds_the_difference_once(self):
+		self.places = 0
+		self.charge("room", 100000.51, "Room")
+		self.parity(100000.36)
+
+	def test_parent_department_package_food(self):
+		self.charge("room", 90, "Room", 18)
+		self.charge("board", 10, "Rate Adjustment", 2)
+		self.db.execute("INSERT INTO `tabTransaction Code` (name,parent_department) VALUES ('b','F&B')")
+		self.db.execute("UPDATE `tabFolio Charge` SET transaction_code='b', is_alcohol=0 WHERE name='board'")
+		self.reconcile(fnb=10)
+		f = kamra.audit_report._folio("p", DAY, DAY)
+		self.assertEqual((f["food"], f["beverage"], f["other"]), (10, 0, 0))
+
+	def test_null_alcohol_package_food(self):
+		self.charge("room", 90, "Room", 18)
+		self.charge("board", 10, "Food & Beverage", 2)
+		self.reconcile(fnb=10)
+		f = kamra.audit_report._folio("p", DAY, DAY)
+		self.assertEqual((f["food"], f["beverage"], f["other"]), (10, 0, 0))
 
 	def test_exclusive_cross_folio_add_on_and_later_void(self):
 		self.charge("room", 100, "Room", 18)
@@ -197,7 +330,7 @@ class PackageAudit(unittest.TestCase):
 		self.charge("room", 90, "Room", 18)
 		self.charge("", -5, "Rate Adjustment", -1)
 		self.charge("board", 10, "Rate Adjustment", 2)
-		self.db.execute("INSERT INTO `tabTransaction Code` VALUES ('board', 'Revenue', 'Meal Plan')")
+		self.db.execute("INSERT INTO `tabTransaction Code` (name,txn_type,revenue_group) VALUES ('board', 'Revenue', 'Meal Plan')")
 		self.db.execute("UPDATE `tabFolio Charge` SET transaction_code='board' WHERE name='board'")
 		pack = self.parity(100, -5)
 		self.assertEqual((pack.net, pack.tax), (85, 17))

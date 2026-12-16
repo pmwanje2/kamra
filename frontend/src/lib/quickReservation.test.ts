@@ -947,3 +947,25 @@ it("restores guest board after a day-use plan locks the meal", () => {
   const night = applyStayDates(day, {check_out_date: stay.check_out_date}, options, plans, meals)
   expect(night.rooms?.[0]).toMatchObject({rate_plan: "overnight", meal_plan: "choice"})
 })
+
+it("hands each group's negotiated meal terms to the full booking dialog", () => {
+  const options = {
+    companies: [{ name: "Co", negotiated_rate_plan: "board" }],
+    rate_plans: [
+      { name: "room", meal_plan_policy: "Room Only" },
+      { name: "board", meal_plan_policy: "Fixed Meal Plan", default_meal_plan: "dinner" },
+    ],
+  } as unknown as Options
+  const stay = newStay({ date: "2026-12-10", nights: 1, room_type: "STD" })
+  stay.company = "Co"
+  stay.rooms.push({ ...stay.rooms[0], id: 2, rate_plan: "" })
+  stay.rooms[0].rate_plan = "room"
+  const expected = [{ rate_plan: "room", meal_plan: "" }, { rate_plan: "board", meal_plan: "dinner" }]
+  expect(bookingRequest("p", stay, undefined, [], options).args).toMatchObject({ rooms: expected })
+  const full = handoff(stay, options)
+  const extra = full.extra_rooms[0]
+  expect(full).toMatchObject(expected[0])
+  expect(resolveMealPlanForRatePlan(options, extra.rate_plan || full.rate_plan, extra.meal_plan))
+    .toMatchObject({ locked: true, mealPlan: "dinner" })
+  expect(extra).toMatchObject(expected[1])
+})

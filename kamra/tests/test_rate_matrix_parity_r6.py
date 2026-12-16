@@ -484,6 +484,18 @@ class RateOptionsCompanyTest(RateMatrixHarness):
 	def options(self, **kwargs):
 		return self.rates.rate_options("Test Hotel", "Test Hotel-DLX", STAY[2], STAY[3], 2, 0, **kwargs)
 
+	def test_disabled_fixed_meal_is_not_offered_or_auto_selected(self):
+		self.records["Rate Plan"][1].update(meal_plan_policy="Fixed Meal Plan", default_meal_plan="Board")
+		self.add("Meal Plan", "Board", property="Test Hotel", disabled=1)
+		out = self.options(company="Client Co")
+		plans = {row["name"]: row for row in out["plans"]}
+		self.assertTrue(plans["BAR"]["sellable"])
+		self.assertFalse(plans["CORP"]["available"])
+		self.assertFalse(plans["CORP"]["sellable"])
+		self.assertIn("unavailable", plans["CORP"]["refusal"])
+		self.assertIsNone(out["default_plan"])
+		self.assertIsNone(out["pricing_plan"])
+
 	def test_the_company_s_own_price_and_plan_reach_rate_options(self):
 		out = self.options(company="Client Co")
 		self.assertEqual(sorted(self.quotes, key=str), sorted([(None, None), ("BAR", "Client Co"),
