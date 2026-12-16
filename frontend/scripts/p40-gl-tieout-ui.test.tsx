@@ -226,7 +226,7 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     })
 
     it("allows only known voucher routes and encodes the identifier", () => {
-      for (const type of ["Journal Entry", "Payment Entry", "Sales Invoice", "POS Invoice"]) {
+      for (const type of ["Journal Entry", "Payment Entry", "Sales Invoice", "POS Invoice", "Purchase Invoice"]) {
         expect(erpVoucherUrl(type, " A/B ?# ")).toBe("/app/" + type.toLowerCase().replace(" ", "-") + "/A%2FB%20%3F%23")
       }
       for (const type of ["javascript:alert(1)", "__proto__", "constructor", "File", undefined])
