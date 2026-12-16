@@ -1,5 +1,6 @@
 """Wave K1. Exercise the production queries sitelessly and the booking lifecycle on Bench."""
 import ast
+from contextlib import nullcontext
 import re
 import sqlite3
 import sys
@@ -7,7 +8,7 @@ import unittest
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import kamra
 from kamra import net_basis
@@ -97,7 +98,7 @@ class PackageAudit(unittest.TestCase):
 		ledger = load("ledger", ["_round_currency", "_money"], Decimal=Decimal, ROUND_HALF_UP=ROUND_HALF_UP)
 		ledger._currency_places = lambda _: self.places
 		modules = dict(packages=packages, ledger=ledger, folio=load("folio", ["STANDS_ON_ITS_DATE"]),
-		               revenue_basis=load("revenue_basis", ["REVENUE_KIND", "ROOM_REVENUE_TYPES"]))
+		               revenue_basis=load("revenue_basis", ["REVENUE_KIND", "ROOM_REVENUE_TYPES", "PACKAGE_ELEMENT"]))
 		for mock in (patch.dict(sys.modules, {"kamra." + k: v for k, v in modules.items()}),
 		             patch.multiple(kamra, create=True, **modules),
 		             patch.object(net_basis, "_si_join_capabilities", return_value=(False, False)),
@@ -138,9 +139,30 @@ class PackageAudit(unittest.TestCase):
 	def test_standalone_inclusive_adjustment(self):
 		self.charge("room", 90, "Room", 16.2)
 		self.charge("board", 10)
-		self.charge("correction", -5, "Rate Adjustment")
-		r = self.pack(100)
+		self.charge("", -5, "Rate Adjustment")
+		r = self.parity(100, -5)
 		self.assertEqual((r.posted_rate, r.adjustment, r.posting_variance, r.variance_pct), (90, -5, -5, -5))
+
+	def test_included_adjustment_is_package_revenue_only(self):
+		self.charge("room", 90, "Room")
+		self.charge("board", 10, "Rate Adjustment", 2)
+		r = self.parity(100)
+		self.assertEqual((r.included_package, r.posted_rate, r.adjustment), (10, 90, 0))
+		self.assertEqual((r.net, r.tax, r.total, r.billed_today), (90, 0, 90, 90))
+
+	def test_add_on_adjustment_is_not_room_revenue(self):
+		self.charge("room", 100, "Room")
+		self.charge("extra", 30, "Rate Adjustment")
+		self.assertEqual(self.parity(100).total, 100)
+
+	def test_package_adjustment_alone_cannot_activate_inclusions(self):
+		self.charge("", 100, "Room")
+		self.charge("board", 10, "Rate Adjustment")
+		self.assertEqual(self.parity(100).included_package, 0)
+
+	def test_variance_percentage_half_up(self):
+		self.charge("", 33, "Room")
+		self.assertEqual(self.parity(32, 1).variance_pct, 3.13)
 
 	def test_kmr_tax_001_ugx_bridge_inclusive(self):
 		self.places, self.mode = 0, net_basis.BRIDGE_INCLUSIVE
@@ -176,9 +198,10 @@ class Policy(unittest.TestCase):
 		def throw(msg, exc=ValueError):
 			raise exc(msg)
 		plan = Row(name="plan", property="p")
-		frappe = SimpleNamespace(ValidationError=ValueError, throw=throw, get_doc=lambda *_: plan,
+		meal = Row(property="p", disabled=0)
+		frappe = SimpleNamespace(db=SimpleNamespace(get_value=lambda *a, **kw: meal), ValidationError=ValueError, throw=throw, get_doc=lambda *_: plan,
 		                         get_meta=lambda *_: Row(has_field=lambda _: True))
-		policy = load("rate_plan_eligibility", names, frappe=frappe, _=str)
+		policy = load("rate_plan_eligibility", names, frappe=frappe, _=str, cint=int)
 		resolve = policy.resolve_plan_meal_plan
 		self.assertEqual(resolve("p", "plan", "selected"), "selected")
 		with self.assertRaises(ValueError):
@@ -190,9 +213,44 @@ class Policy(unittest.TestCase):
 			self.assertEqual(resolve("p", plan, "selected", strict=False), expected)
 			with self.assertRaises(policy.RatePlanMealPlanError):
 				resolve("p", plan, "selected")
+		for meal in (Row(property="p", disabled="1"), Row(property="other", disabled=0), None):
+			with self.subTest(meal=meal), self.assertRaises(policy.RatePlanMealPlanError):
+				resolve("p", plan, "included")
 		plan["default_meal_plan"] = None
 		with self.assertRaises(policy.RatePlanMealPlanError):
 			resolve("p", plan, None)
+
+	def test_group_room_overrides_apply_to_weights_and_creation(self):
+		def decorator(*args):
+			return lambda fn: fn
+		group = Row(name="group")
+		frappe = SimpleNamespace(whitelist=decorator, get_doc=lambda _: Mock(insert=lambda **kw: group))
+		quote = Mock(return_value={"amount_after_tax": 100})
+		create = Mock(return_value={"reservation": "r"})
+		api = load("api", ["create_group_booking"], frappe=frappe, require_roles=decorator,
+		           _refuse_taken_ota_ref=Mock(), get_quote=quote, _create_booking=create,
+		           nullcontext=nullcontext, cint=int)
+		modules = {
+			"kamra.fixed_rate": SimpleNamespace(group_room_inputs=lambda rows: rows),
+			"kamra.group_discounts": SimpleNamespace(room_discounts=lambda rows, **kw: [{} for _ in rows],
+			                                        approve_discounts=Mock()),
+			"kamra.folio": SimpleNamespace(COMPANY_BILLING_DEFAULTS=(), payment_savepoint=nullcontext),
+			"kamra.booking_refs": SimpleNamespace(resolve_rate_plan=lambda p, v: v, resolve_meal_plan=lambda p, v: v),
+			"kamra.pricing": SimpleNamespace(resolve_group_rate_plan=lambda p, **kw: "guest"),
+			"kamra.ledger": SimpleNamespace(_currency_places=lambda p: 2, _round_currency=round),
+			"kamra.rate_plan_eligibility": SimpleNamespace(resolve_plan_meal_plan=lambda p, plan, meal:
+			                                              "included" if plan == "fixed" else meal or None),
+		}
+		rooms = [dict(room_type="rt", rate_plan="only", meal_plan=v) for v in ("", None)]
+		rooms.extend([dict(room_type="rt"), dict(room_type="rt", rate_plan="fixed", meal_plan=None)])
+		with patch.dict(sys.modules, modules):
+			api.create_group_booking("p", "group", DAY, "2026-12-11", rooms, "Guest",
+			                         meal_plan="breakfast", booked_via="OTA", ota_total=400)
+		for fn in (quote, create):
+			with self.subTest(fn=fn):
+				self.assertEqual([(c.kwargs["rate_plan"], c.kwargs["meal_plan"]) for c in fn.call_args_list],
+				                 [("only", None), ("only", None), ("guest", "breakfast"), ("fixed", "included")])
+
 
 
 try:

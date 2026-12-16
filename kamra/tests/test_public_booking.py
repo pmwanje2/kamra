@@ -72,6 +72,28 @@ class PublicBookingTestCase(IntegrationTestCase):
 		self.assertEqual(str(refused.exception), NO_RATE_AVAILABLE)
 		self.assertFalse(frappe.db.exists("Reservation", {"property": self.property}))
 
+	def test_listing_checkout_uses_first_quoted_meal(self):
+		from kamra.public_api import book
+		from kamra.rate_plan_eligibility import RatePlanMealPlanError
+
+		plan = frappe.get_doc({"doctype": "Rate Plan", "property": self.property,
+			"rate_plan_name": "Listing", "code": "LIST", "stay_type": "Overnight",
+			"is_default": 1, "meal_plan_policy": "Room Only"}).insert()
+		for policy, meal in (("Room Only", ""), ("Fixed Meal Plan", self.meal)):
+			if meal:
+				plan.update({"meal_plan_policy": policy, "default_meal_plan": meal}).save()
+			row = self.row()
+			self.assertEqual(row["plans"][0]["meal_plan"], meal)
+			args = (self.property, self.room_type, self.ci, self.co, "Guest", "+256700000998")
+			if meal:
+				frappe.db.set_value("Meal Plan", meal, "disabled", 1)
+				with self.assertRaises(RatePlanMealPlanError):
+					book(*args, meal_plan=meal)
+				frappe.db.set_value("Meal Plan", meal, "disabled", 0)
+			result = book(*args, meal_plan=row["plans"][0]["meal_plan"])
+			self.assertEqual(frappe.db.get_value("Reservation", result["reservation"], "meal_plan") or "", meal)
+			self.ci, self.co = self.co, add_days(self.co, 2)
+
 	def test_each_meal_plan_is_quoted(self):
 		row = self.row()
 		plans = {p["meal_plan"]: p for p in row["plans"]}
