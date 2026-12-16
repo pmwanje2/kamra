@@ -40,6 +40,7 @@ import hashlib
 import inspect
 import json
 import re
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from html import escape
 from types import NoneType
@@ -79,6 +80,14 @@ CLOSE_GATE_TIEOUT_METHOD = "hotel_night_audit.control_tieout"
 _TIEOUT_MONEY_KEYS = ("subledger_balance", "gl_balance", "ple_balance", "variance",
                       "timing_variance", "unexplained_variance", "receipt_breakdown", "reconciling_items",
                       "unmatched_vouchers", "unmatched_vouchers_truncated")
+_UNMATCHED_VOUCHER_REASONS = frozenset((
+	"unlinked_payment_entry",
+	"manual_journal_entry",
+	"voucher_amount_mismatch",
+	"unlinked_gl_posting",
+))
+_UNMATCHED_VOUCHER_LIMIT = 25
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # The End of Day wizard, in Opera's order: (key, title, the checks it shows)
 STEPS = (
@@ -961,16 +970,26 @@ def _verified_gl_controls(result):
 		if "unmatched_vouchers_truncated" in source and not isinstance(source["unmatched_vouchers_truncated"], bool):
 			return False
 		vouchers = source.get("unmatched_vouchers", [])
-		if not isinstance(vouchers, list):
+		if not isinstance(vouchers, list) or len(vouchers) > _UNMATCHED_VOUCHER_LIMIT:
 			return False
 		for item in vouchers:
 			if not isinstance(item, dict):
 				return False
-			for key in ("voucher_type", "voucher_no", "reason"):
+			for key in ("voucher_type", "voucher_no"):
 				if not isinstance(item.get(key), str) or not item[key].strip():
 					return False
+			if item.get("reason") not in _UNMATCHED_VOUCHER_REASONS:
+				return False
 			for key in ("bucket_key", "bucket_label", "account", "posting_date", "party_type", "party"):
-				if item.get(key) is not None and not isinstance(item[key], str):
+				if key in item and not isinstance(item[key], str):
+					return False
+			posting_date = item.get("posting_date", "")
+			if posting_date:
+				if not _ISO_DATE_RE.match(posting_date):
+					return False
+				try:
+					date.fromisoformat(posting_date)
+				except ValueError:
 					return False
 			if not finite(item.get("amount")) or abs(minor_units(item["amount"])) >= 2**53 - 1:
 				return False

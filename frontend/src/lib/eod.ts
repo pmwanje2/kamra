@@ -65,14 +65,22 @@ export interface ControlTieOutRow extends VoucherEvidence {
   status: "Balanced" | "Variance" | "Unverified" | string
 }
 
+const unmatchedVoucherReasons = new Set([
+  "unlinked_payment_entry",
+  "manual_journal_entry",
+  "voucher_amount_mismatch",
+  "unlinked_gl_posting",
+])
+
 export function unmatchedVouchers(summary?: ControlTieOutSummary | null): UnmatchedVoucher[] {
   if (!summary || summary.figures_hidden) return []
   const unique = new Map<string, UnmatchedVoucher>()
   function collect(items?: UnmatchedVoucher[], row?: ControlTieOutRow) {
     if (!Array.isArray(items)) return
-    for (const item of items) {
+    for (const item of items.slice(0, 25)) {
       if (!item || !Number.isFinite(item.amount) ||
-          ![item.voucher_type, item.voucher_no, item.reason].every(v => typeof v === "string" && v.trim())) continue
+          ![item.voucher_type, item.voucher_no].every(v => typeof v === "string" && v.trim()) ||
+          typeof item.reason !== "string" || !unmatchedVoucherReasons.has(item.reason)) continue
       const voucher = row ? {
         ...item, bucket_key: item.bucket_key ?? row.key, bucket_label: item.bucket_label ?? row.label,
         account: item.account ?? row.account,
