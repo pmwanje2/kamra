@@ -614,16 +614,19 @@ export function BookingDialog(props: {
     if (negotiatedPlan && !ratePlanTouched.current && dated.data?.default_plan === negotiatedPlan && !form.rate_plan)
       setForm(f => withRate(f, negotiatedPlan))
   }, [negotiatedPlan, dated.data, form.rate_plan])
+  const explicitInitialPlan = Boolean(props.initial.rate_plan)
   const initializedDatedPlan = useRef(false)
   useEffect(() => {
     if (!rows || !options || initializedDatedPlan.current) return
     initializedDatedPlan.current = true
-    if (!ratePlanTouched.current && dated.data?.default_plan &&
+    const keepExplicitInitial = explicitInitialPlan && form.rate_plan === props.initial.rate_plan
+      && Boolean(selectedRow) && !selectedRow?.restricted && selectedRow?.available !== false
+    if (!ratePlanTouched.current && !keepExplicitInitial && dated.data?.default_plan &&
       (planRequired || selectedRow?.restricted || selectedRow?.available === false)) {
       const name = dated.data.default_plan
       setForm(f => withRate(f, name))
     }
-  }, [rows, options, dated.data, planRequired, selectedRow])
+  }, [rows, options, dated.data, planRequired, selectedRow, explicitInitialPlan, props.initial.rate_plan, form.rate_plan])
   useEffect(() => {
     if (!rows || !form.rate_plan || !options) return
     const old = options.rate_plans.find(p => p.name === form.rate_plan)
