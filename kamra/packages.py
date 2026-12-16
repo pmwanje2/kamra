@@ -202,25 +202,15 @@ def _resolve_element_charge_type(el) -> str:
 	return _ELEMENT_TYPE_CHARGE_TYPE.get(el.get("element_type") or "", "Misc")
 
 
-def included_package_amounts(property, bd, *, billed_ahead=False, standing_mode="as_of_date",
-                             reservations=None) -> dict[tuple[str, str], float]:
+def included_package_amounts(property, bd, *, billed_ahead=False, reservations=None) -> dict[tuple[str, str], float]:
 	"""Included non-room revenue by reservation and service day, across routed folios."""
 	from kamra import revenue_basis as basis
-	from kamra.folio import STANDS_ON_ITS_DATE
 
 	if reservations is not None and not reservations:
 		return {}
 	service_date = "COALESCE(fc.stay_date, fc.posting_date)"
 	date_filter = ("fc.posting_date=%(d)s AND " + service_date + ">%(d)s"
 	               if billed_ahead else service_date + "=%(d)s")
-	if standing_mode == "as_of_date":
-		standing = """fc.posting_date <= %(d)s AND IFNULL(fc.reversal_of, '') = ''
-			AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` v WHERE v.parent = fc.parent
-			                AND v.reversal_of = fc.name AND v.posting_date <= %(d)s)"""
-	elif standing_mode == "stands_on_its_date":
-		standing = STANDS_ON_ITS_DATE
-	else:
-		raise ValueError("Unknown package standing mode")
 	params = {"p": property, "d": bd}
 	scope = ""
 	if reservations is not None:
@@ -239,7 +229,7 @@ def included_package_amounts(property, bd, *, billed_ahead=False, standing_mode=
 		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
 		  AND IFNULL(fc.transaction_code, '') != '8900'
 		  AND COALESCE(rpa.included_in_rate, pe.included_in_rate, 0) = 1
-		  AND """ + standing + scope + """
+		  AND """ + basis.AS_OF_DATE + scope + """
 		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation), COALESCE(fc.stay_date, fc.posting_date)
 		""", params)
 	return {(res, str(day)): float(amount or 0) for res, day, amount in rows if res}

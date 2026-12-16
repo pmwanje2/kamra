@@ -1426,7 +1426,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 	company = company or None
 	company_plan = negotiated_rate_plan(property, company)
 
-	from kamra.rate_plan_eligibility import plan_meal_policy, resolve_plan_meal_plan
+	from kamra.rate_plan_eligibility import RatePlanMealPlanError, plan_meal_policy, resolve_plan_meal_plan
 
 	def total(plan=None, voucher=None):
 		effective_meal = resolve_plan_meal_plan(property, by_name.get(plan), meal_plan, strict=False)
@@ -1490,7 +1490,7 @@ def rate_options(property: str, room_type: str, check_in_date: str, check_out_da
 			row["restrictions"] = ev["violations"]
 		try:
 			q = total(rp.name)
-		except ContractRateRefused as exc:
+		except (ContractRateRefused, RatePlanMealPlanError) as exc:
 			plans.append({**row, "available": False, "sellable": False, "refusal": str(exc), "tariff": None})
 			continue
 		plans.append({**row, "available": True, "sellable": ev["allowed"], "tariff": q.get("tariff"),

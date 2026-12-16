@@ -5,16 +5,26 @@ import frappe
 from frappe.utils import getdate
 
 ROOM_REVENUE_TYPES = ("Room", "Rate Adjustment")
-# Manual adjustments often have a NULL key. Keep them when negating this predicate.
-PACKAGE_ELEMENT = """(IFNULL(fc.idempotency_key, '') LIKE 'pkg:%%'
-                     AND fc.idempotency_key NOT LIKE 'pkg:%%:room:%%'
-                     AND fc.charge_type != 'Room')"""
 BILLED_DAY = "fc.posting_date"
-# TC 9100 always posts an allowance, even on a legacy row carrying a Room label.
-# Package elements may reuse the room adjustment code. Keep their signed net
-# and tax together in a non-room department, even when the code says Rooms.
+AS_OF_DATE = """fc.posting_date <= %(d)s AND IFNULL(fc.reversal_of, '') = ''
+	AND NOT EXISTS (SELECT 1 FROM `tabFolio Charge` v WHERE v.parent = fc.parent
+	                AND v.reversal_of = fc.name AND v.posting_date <= %(d)s)"""
+
+
+def _package_element(alias):
+	# A negative rate adjustment reduces the room price, even with a package key.
+	return f"""(IFNULL({alias}.idempotency_key, '') LIKE 'pkg:%%'
+	            AND {alias}.idempotency_key NOT LIKE 'pkg:%%:room:%%'
+	            AND {alias}.charge_type != 'Room'
+	            AND ({alias}.charge_type != 'Rate Adjustment' OR {alias}.amount > 0))"""
+
+
+PACKAGE_ELEMENT = _package_element("fc")
+# Voids copy the type and code but omit the key and invert the sign. Classify
+# the original posting while summing the current row's signed net and tax.
 REVENUE_KIND = """CASE WHEN fc.transaction_code = '9100' THEN 'Allowance'
-                     WHEN fc.charge_type = 'Rate Adjustment' AND """ + PACKAGE_ELEMENT + """ THEN
+                     WHEN fc.charge_type = 'Rate Adjustment' AND IF(orig.name IS NULL,
+                       """ + PACKAGE_ELEMENT + ", " + _package_element("orig") + """) THEN
                        CASE WHEN tc.revenue_group IN ('Meal Plan', 'Minibar') THEN tc.revenue_group
                             WHEN tc.revenue_group IN ('F&B', 'Food & Beverage') THEN 'Food & Beverage'
                             ELSE 'Package' END

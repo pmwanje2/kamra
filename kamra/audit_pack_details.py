@@ -187,6 +187,7 @@ def room_charges(property, bd, *, billed_ahead=False):
 			       SUM(IF(fc.posting_date=%(d)s, fc.total, 0)) AS billed_today,
 			       MAX(fc.amount != 0 AND (""" + b.vat + """)=0) AS has_untaxed_charge
 			FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
+			LEFT JOIN `tabFolio Charge` orig ON orig.name=fc.reversal_of
 			LEFT JOIN `tabTransaction Code` tc ON tc.name=fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
 			  AND r.property=f.property
@@ -196,10 +197,7 @@ def room_charges(property, bd, *, billed_ahead=False):
 			  AND """ + basis.REVENUE_KIND + """ IN %(room_kinds)s
 			  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue','Payment')
 			  AND IFNULL(fc.transaction_code, '') != '8900'
-			  AND fc.posting_date<=%(d)s AND IFNULL(fc.reversal_of,'')=''
-			  AND NOT EXISTS (
-			      SELECT 1 FROM `tabFolio Charge` v
-			      WHERE v.parent=fc.parent AND v.reversal_of=fc.name AND v.posting_date<=%(d)s)
+			  AND """ + basis.AS_OF_DATE + """
 			GROUP BY COALESCE(r.name,f.name), COALESCE(fc.stay_date,fc.posting_date)
 		) rc
 		LEFT JOIN `tabRoom` rm ON rm.name = rc.room_id
@@ -213,7 +211,7 @@ def room_charges(property, bd, *, billed_ahead=False):
 
 	pkg_res = [r["reservation"] for r in rows if r["_has_pkg"] and r["reservation"]]
 	pkg_map = included_package_amounts(property, bd, billed_ahead=billed_ahead,
-	                                   standing_mode="as_of_date", reservations=pkg_res)
+	                                   reservations=pkg_res)
 	for row in rows:
 		key = (row["reservation"], str(row["stay_date"]))
 		inc_pkg = Decimal(str(pkg_map.get(key, 0))) if row.pop("_has_pkg") else Decimal(0)

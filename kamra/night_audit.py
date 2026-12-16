@@ -515,7 +515,8 @@ def _expected_night(res, bd: str) -> tuple[float | None, str]:
 
 def check_rate_variance(property: str, bd: str) -> dict:
 	from kamra import revenue_basis as revenue
-	from kamra.folio import STANDS_ON_ITS_DATE
+	from decimal import Decimal
+	from kamra.ledger import _currency_places
 	tol = flt(_setting(property, "na_rate_variance_tolerance"))
 	rows = frappe.db.sql(
 		"""
@@ -525,18 +526,19 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		       MAX(CASE WHEN fc.charge_type = 'Room' AND fc.idempotency_key LIKE 'pkg:%%' THEN 1 ELSE 0 END) AS has_pkg
 		FROM `tabFolio Charge` fc
 		JOIN `tabFolio` f ON fc.parent = f.name
+		LEFT JOIN `tabFolio Charge` orig ON orig.name = fc.reversal_of
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
 		  AND """ + revenue.REVENUE_KIND + """ IN %(room_kinds)s
 		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
 		  AND IFNULL(fc.transaction_code, '') != '8900'
-		  AND """ + STANDS_ON_ITS_DATE + """
+		  AND """ + revenue.AS_OF_DATE + """
 		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation)
 		""", {"p": property, "d": bd, "room_kinds": revenue.ROOM_REVENUE_TYPES}, as_dict=True)
 	from kamra.packages import included_package_amounts
 	pkg_res = [r.reservation for r in rows if r.reservation and cint(r.get("has_pkg"))]
-	pkg_map = included_package_amounts(property, bd, standing_mode="stands_on_its_date", reservations=pkg_res)
-	places = _places(property)
+	pkg_map = included_package_amounts(property, bd, reservations=pkg_res)
+	places = _currency_places(property)
 	items = []
 	for r in rows:
 		if not r.reservation or not frappe.db.exists("Reservation", r.reservation):
@@ -546,14 +548,14 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		if expected is None:
 			continue
 		extra_pkg = pkg_map.get((r.reservation, str(bd)), 0.0) if cint(r.get("has_pkg")) else 0.0
-		posted = _r(flt(r.posted) + extra_pkg, places)
-		diff = _r(posted - expected, places)
+		posted = Decimal(str(r.posted or 0)) + Decimal(str(extra_pkg))
+		diff = _r(posted - Decimal(str(expected)), places)
 		if abs(diff) <= tol:
 			continue
 		items.append({
 			"reservation": res.name, "guest_name": res.guest_name,
 			"room": _room_no(res.room), "folio": r.folio,
-			"posted": posted, "expected": _r(expected, places),
+			"posted": _r(posted, places), "expected": _r(expected, places),
 			"difference": diff, "basis": basis, "lines": cint(r.n_lines),
 			"manual": not cint(r.all_auto),
 		})

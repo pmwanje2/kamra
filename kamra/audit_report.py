@@ -52,6 +52,16 @@ def _exclude_refs(refs):
 	        if refs else "")
 
 
+def _department_kind():
+	"""Use the optional bridge department for otherwise unmapped package components."""
+	if not frappe.get_meta("Transaction Code").has_field("parent_department"):
+		return basis.REVENUE_KIND
+	return """CASE WHEN (""" + basis.REVENUE_KIND + """) = 'Package'
+		AND tc.parent_department IN ('F&B', 'Food & Beverage', 'Meal Plan', 'Minibar')
+		THEN IF(tc.parent_department='F&B', 'Food & Beverage', tc.parent_department)
+		ELSE """ + basis.REVENUE_KIND + """ END"""
+
+
 def _folio(property: str, start, end, exclude_source_refs=(), *, folio_only=False) -> dict:
 	from kamra import net_basis
 	from kamra.ledger import _currency_places, _round_currency
@@ -59,20 +69,21 @@ def _folio(property: str, start, end, exclude_source_refs=(), *, folio_only=Fals
 	b = net_basis.for_property(property)
 	# With the outlet provider offline, the folio is the only available source.
 	origin = "" if folio_only else _folio_revenue_origin()
+	kind = _department_kind()
 	row = frappe.db.sql(
 		"""
 		SELECT
-		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN ('Meal Plan', 'Minibar')
+		  COALESCE(SUM(CASE WHEN """ + kind + """ IN ('Meal Plan', 'Minibar')
 		        THEN """ + b.net + """ END), 0) AS meal_plan_minibar,
-		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN %(fnb)s
-		        AND fc.is_alcohol = 0 AND IFNULL(tc.is_alcohol, 0) = 0
+		  COALESCE(SUM(CASE WHEN """ + kind + """ IN %(fnb)s
+		        AND COALESCE(fc.is_alcohol, 0) = 0 AND IFNULL(tc.is_alcohol, 0) = 0
 		        THEN """ + b.net + """ END), 0) AS food,
-		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN %(fnb)s
+		  COALESCE(SUM(CASE WHEN """ + kind + """ IN %(fnb)s
 		        AND (fc.is_alcohol = 1 OR IFNULL(tc.is_alcohol, 0) = 1)
 		        THEN """ + b.net + """ END), 0) AS beverage,
-		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN ('Allowance', 'Discount')
+		  COALESCE(SUM(CASE WHEN """ + kind + """ IN ('Allowance', 'Discount')
 		        THEN """ + b.net + """ END), 0) AS allowances,
-		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ NOT IN %(not_other)s
+		  COALESCE(SUM(CASE WHEN """ + kind + """ NOT IN %(not_other)s
 		        AND fc.charge_type NOT IN %(skip)s
 		        THEN """ + b.net + """ END), 0) AS other
 		""" + _FOLIO_JOINS + b.joins + _EARNED_FILTER + origin + _exclude_refs(exclude_source_refs),
@@ -409,7 +420,7 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 	net_expr = b.net if b.mode == net_basis.STANDALONE else "IF(fc.charge_type='Room Levy', fc.amount, " + b.net + ")"
 	vat_expr = b.vat if b.mode == net_basis.STANDALONE else "IF(fc.charge_type='Room Levy', IFNULL(fc.gst_amount,0), " + b.vat + ")"
 	rows = frappe.db.sql("""
-		SELECT """ + basis.REVENUE_KIND + """, fc.transaction_code, COALESCE(NULLIF(req.discount_group,''), src_tc.revenue_group,
+		SELECT """ + _department_kind() + """, fc.transaction_code, COALESCE(NULLIF(req.discount_group,''), src_tc.revenue_group,
 		       """ + department + """ tc.revenue_group),
 		       COALESCE(src.stay_date, src.posting_date, orig.stay_date, fc.stay_date)
 		         < COALESCE(orig.posting_date,fc.posting_date) AS prior_day,
@@ -448,9 +459,6 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 			breakdown[bucket] += flt(earned)
 			unallocated |= bucket == "unallocated" and code == "9100"
 			kind = "Allowance"
-		elif kind == "Package" and group in ("F&B", "Food & Beverage", "Meal Plan", "Minibar"):
-			# A bridge can supply a parent department even without a revenue group.
-			kind = "Food & Beverage" if group == "F&B" else group
 		by_kind[kind][0] += flt(earned)
 		by_kind[kind][1] += flt(earned_tax)
 	room_net_raw = room_tax = levy = allowances = allowance_tax = 0.

@@ -719,11 +719,12 @@ export function bookingRequest(
 export function handoff(s: Stay, options?: Options | null) {
   const r = s.rooms[0]
   const nights = stayNights(s.check_in_date, s.check_out_date)
+  const first = quickMealRule(options, s, r)
   return {
     room_type: r.room_type,
     room: r.room,
-    rate_plan: r.rate_plan,
-    meal_plan: quickMealRule(options, s, r).mealPlan,
+    rate_plan: first.ratePlan,
+    meal_plan: first.mealPlan,
     adults: r.adults,
     children: r.children,
     fixed_rate: r.fixed_rate,
@@ -731,19 +732,22 @@ export function handoff(s: Stay, options?: Options | null) {
     travel_agent: s.travel_agent,
     market_segment: s.market_segment,
     group_name: s.group_name,
-    extra_rooms: s.rooms.slice(1).map((line) => ({
-      room_type: line.room_type,
-      room: line.room,
-      adults: line.adults,
-      children: line.children,
-      rate_plan: line.rate_plan,
-      meal_plan: quickMealRule(options, s, line).mealPlan,
-      fixed_rate: line.fixed_rate,
-      supervisor_user: line.supervisor,
-      supervisor_pin: line.pin,
-      guest_name: "",
-      count: 1,
-    })),
+    extra_rooms: s.rooms.slice(1).map((line) => {
+      const rule = quickMealRule(options, s, line)
+      return {
+        room_type: line.room_type,
+        room: line.room,
+        adults: line.adults,
+        children: line.children,
+        rate_plan: rule.ratePlan,
+        meal_plan: rule.mealPlan,
+        fixed_rate: line.fixed_rate,
+        supervisor_user: line.supervisor,
+        supervisor_pin: line.pin,
+        guest_name: "",
+        count: 1,
+      }
+    }),
     supervisor_user: r.supervisor,
     supervisor_pin: r.pin,
     check_in_time: s.check_in_time,
