@@ -14,6 +14,7 @@ import zhLocale from "../../i18n/locales/zh-CN.json"
 import type { TaxBasis } from "../../lib/api"
 import {
   bookingRequest,
+  handoff,
   newStay,
   rateProblem,
   type Line,
@@ -27,8 +28,9 @@ import { BookingDialog } from "../BookingDialog"
 import RoomLine from "./RoomLine"
 import CheckInDialog from "../CheckInDialog"
 
-const { callMock, localeState } = vi.hoisted(() => ({
+const { callMock, localeState, rateOptionsState } = vi.hoisted(() => ({
   callMock: vi.fn(),
+  rateOptionsState: { useReal: false },
   localeState: {
     currency: "UGX",
     currency_symbol: "UGX ",
@@ -66,7 +68,8 @@ vi.mock("../RateOptions", async (original) => {
   const actual = await original<typeof import("../RateOptions")>()
   return {
     ...actual,
-    useRateOptions: () => ({ data: null, err: null }),
+    useRateOptions: (query: Parameters<typeof actual.useRateOptions>[0]) =>
+      rateOptionsState.useReal ? actual.useRateOptions(query) : { data: null, err: null },
   }
 })
 
@@ -1118,12 +1121,134 @@ describe("meal plan policy", () => {
   })
 
   it("BookingDialog initializes the fixed meal even when absent from the active list", async () => {
-    callMock.mockImplementation(async method => method === "kamra.api.booking_options" ? options :
-      method === "kamra.api.available_rooms" ? [] : {})
-    render(<MemoryRouter><BookingDialog initial={{room_type: "STD", rate_plan: "bundle"}}
-      onClose={() => {}} onBooked={() => {}} /></MemoryRouter>)
-    await flush()
-    expect(host.textContent).toContain("Included in rate plan")
-    expect(Array.from(host.querySelectorAll("select")).some(s => s.disabled && s.value === "included")).toBe(true)
+    vi.useFakeTimers()
+    try {
+      callMock.mockImplementation(async method => method === "kamra.api.booking_options" ? options :
+        method === "kamra.api.available_rooms" ? [] : {})
+      render(<MemoryRouter><BookingDialog initial={{room_type: "STD", rate_plan: "bundle", check_in_date: "2026-12-20", nights: 1}}
+        onClose={() => {}} onBooked={() => {}} /></MemoryRouter>)
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      await act(async () => { await vi.advanceTimersByTimeAsync(350) })
+      expect(host.textContent).toContain("Included in rate plan")
+      expect(Array.from(host.querySelectorAll("select")).some(s => s.disabled && s.value === "included")).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("BookingDialog preserves explicit eligible first-room plan on mandatory-plan mixed-group handoff", async () => {
+    vi.useFakeTimers()
+    rateOptionsState.useReal = true
+    try {
+      const mandatoryOptions = makeOptions({
+        rate_plan_required: true,
+        default_rate_plan: "board",
+        companies: [{ name: "ACME", company_name: "Acme Corp", negotiated_rate_plan: "board" }],
+        meal_plans: [{ name: "dinner", label: "Dinner", price_per_adult: 25000, is_default: 0 }],
+        rate_plans: [
+          { name: "bare", code: "bare", rate_plan_name: "Bare", meal_plan_policy: "Room Only", stay_type: "Overnight" },
+          { name: "board", code: "board", rate_plan_name: "Board", meal_plan_policy: "Fixed Meal Plan", default_meal_plan: "dinner", stay_type: "Overnight" },
+        ],
+      })
+      const baseStay = newStay({ date: "2026-12-20", nights: 1, room_type: "STD" })
+      const mixedStay: Stay = {
+        ...baseStay,
+        company: "ACME",
+        rooms: [
+          { ...baseStay.rooms[0], rate_plan: "bare", meal_plan: "" },
+          { ...baseStay.rooms[0], key: "r2", rate_plan: "", meal_plan: "" },
+        ],
+      }
+      const quotes: Array<Record<string, unknown>> = []
+      const validQuote = {
+        nights: 1, room_total: 100000, tax_amount: 0, tax_percent: 0, tax_total: 0, total: 100000,
+        grand_total: 100000, amount_before_tax: 100000, amount_after_tax: 100000, meal_total: 0,
+        currency: "UGX", base_currency: "UGX", nightly: [],
+      }
+      callMock.mockImplementation(async (method: string, args?: Record<string, unknown>) => {
+        if (method === "kamra.api.booking_options") return mandatoryOptions
+        if (method === "kamra.api.available_rooms") return []
+        if (method === "kamra.rates.rate_options") {
+          return {
+            default_plan: "board",
+            plain: { room_total: 100000, amount_after_tax: 100000 },
+            voucher: null,
+            plans: [
+              { name: "bare", label: "Bare", code: "bare", available: true, restricted: false, room_total: 100000, vs_plain: 0 },
+              { name: "board", label: "Board", code: "board", available: true, restricted: false, room_total: 120000, vs_plain: 20000 },
+            ],
+            nights: [],
+          }
+        }
+        if (method === "kamra.api.get_quote") {
+          quotes.push(args ?? {})
+          return validQuote
+        }
+        return {}
+      })
+      const initial = handoff(mixedStay, mandatoryOptions)
+      render(<MemoryRouter><BookingDialog initial={initial} onClose={() => {}} onBooked={() => {}} /></MemoryRouter>)
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+      const finalQuotes = quotes.slice(-2)
+      expect(finalQuotes.some(q => q.rate_plan === "bare" && !q.meal_plan)).toBe(true)
+      expect(finalQuotes.some(q => q.rate_plan === "board" && q.meal_plan === "dinner")).toBe(true)
+    } finally {
+      rateOptionsState.useReal = false
+      vi.useRealTimers()
+    }
+  })
+
+  it("BookingDialog falls back to dated default when explicit initial plan is restricted", async () => {
+    vi.useFakeTimers()
+    rateOptionsState.useReal = true
+    try {
+      const mandatoryOptions = makeOptions({
+        rate_plan_required: true,
+        default_rate_plan: "board",
+        meal_plans: [{ name: "dinner", label: "Dinner", price_per_adult: 25000, is_default: 0 }],
+        rate_plans: [
+          { name: "bare", code: "bare", rate_plan_name: "Bare", meal_plan_policy: "Room Only", stay_type: "Overnight" },
+          { name: "board", code: "board", rate_plan_name: "Board", meal_plan_policy: "Fixed Meal Plan", default_meal_plan: "dinner", stay_type: "Overnight" },
+        ],
+      })
+      const quotes: Array<Record<string, unknown>> = []
+      callMock.mockImplementation(async (method: string, args?: Record<string, unknown>) => {
+        if (method === "kamra.api.booking_options") return mandatoryOptions
+        if (method === "kamra.api.available_rooms") return []
+        if (method === "kamra.rates.rate_options") {
+          return {
+            default_plan: "board",
+            plain: { room_total: 100000, amount_after_tax: 100000 },
+            voucher: null,
+            plans: [
+              { name: "bare", label: "Bare", code: "bare", available: true, restricted: true, restriction_reason: "Closed", room_total: 100000, vs_plain: 0 },
+              { name: "board", label: "Board", code: "board", available: true, restricted: false, room_total: 120000, vs_plain: 20000 },
+            ],
+            nights: [],
+          }
+        }
+        if (method === "kamra.api.get_quote") {
+          quotes.push(args ?? {})
+          return {
+            nights: 1, room_total: 100000, tax_amount: 0, tax_percent: 0, tax_total: 0, total: 100000,
+            grand_total: 100000, amount_before_tax: 100000, amount_after_tax: 100000, meal_total: 0,
+            currency: "UGX", base_currency: "UGX", nightly: [],
+          }
+        }
+        return {}
+      })
+      render(<MemoryRouter><BookingDialog initial={{ room_type: "STD", rate_plan: "bare", check_in_date: "2026-12-20", nights: 1 }}
+        onClose={() => {}} onBooked={() => {}} /></MemoryRouter>)
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(400) })
+      expect(quotes.at(-1)?.rate_plan).toBe("board")
+      expect(quotes.at(-1)?.meal_plan).toBe("dinner")
+    } finally {
+      rateOptionsState.useReal = false
+      vi.useRealTimers()
+    }
   })
 })
