@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AuditPackView, ControlTieOutCard } from "../src/screens/AuditPack"
 import EndOfDayWizard from "../src/screens/EndOfDayWizard"
 import { adoptUiLocale } from "../src/lib/money"
-import { completeTieOut } from "../src/lib/eod"
+import { StructuredPack } from "../src/components/audit-pack/StructuredPack"
+import { askVars, fixFor } from "../src/lib/eodFixes"
+import { t } from "../src/lib/i18n"
+import { completeTieOut, unmatchedVouchers, erpVoucherUrl, type Check } from "../src/lib/eod"
 import { setLang } from "../src/lib/dir"
 import { ensureDictionary } from "../src/lib/locales"
 
@@ -195,6 +198,85 @@ describe("P40 Subledger-to-GL Control Tie-Out UI (AuditPack & EndOfDayWizard)", 
     setLang("en")
     document.documentElement.dir = "ltr"
     vi.unstubAllGlobals()
+  })
+
+  describe("unmatched vouchers", () => {
+    beforeEach(() => { rpc.mockResolvedValue({}) })
+    const receipt = {
+      voucher_type: "Payment Entry", voucher_no: "ACC-PAY-2026-00024", amount: 300000,
+      party: "Benjamin", posting_date: "2026-12-15", reason: "unlinked_payment_entry",
+    }
+    const controls = makeControls({guest_advance_received: {subledger: 0, gl: 300000, variance: 300000, status: "Variance"}})
+    const summary = {
+      status: "Variance", in_balance: false, category: "1b" as const, total_variance: 300000,
+      currency: "UGX", precision: 0, tolerance: 0,
+      controls: controls.map(row => row.key === "guest_advance_received"
+        ? {...row, unmatched_vouchers: [receipt, receipt], unmatched_vouchers_truncated: true} : row),
+    }
+
+    it("inherits control identity, prefers summary evidence and deduplicates by tuple", () => {
+      expect(unmatchedVouchers(null)).toEqual([])
+      expect(unmatchedVouchers({controls})).toEqual([])
+      expect(unmatchedVouchers(summary)).toEqual([{...receipt, bucket_key: "guest_advance_received",
+        bucket_label: "Guest Advance Received", account: "Guest Advance Received - GP"}])
+      const other = {...receipt, bucket_key: "deposit"}
+      const list = [other, {...other, reason: "voucher_amount_mismatch"}, {...other, bucket_key: "advance"},
+        {...other, voucher_type: "Journal Entry"}, {...other, voucher_no: "PAY-2"}]
+      expect(unmatchedVouchers({...summary, unmatched_vouchers: [...list, other]})).toEqual(list)
+    })
+
+    it("allows only known voucher routes and encodes the identifier", () => {
+      for (const type of ["Journal Entry", "Payment Entry", "Sales Invoice", "POS Invoice"]) {
+        expect(erpVoucherUrl(type, " A/B ?# ")).toBe("/app/" + type.toLowerCase().replace(" ", "-") + "/A%2FB%20%3F%23")
+      }
+      for (const type of ["javascript:alert(1)", "__proto__", "constructor", "File", undefined])
+        expect(erpVoucherUrl(type, "A")).toBeNull()
+      expect(erpVoucherUrl("Payment Entry", " ")).toBeNull()
+      expect(erpVoucherUrl("Payment Entry", "..")).toBeNull()
+    })
+
+    it("shows a linked receipt, localized causes, amount, truncation and folio guidance", async () => {
+      const extras = ["manual_journal_entry", "voucher_amount_mismatch", "unlinked_gl_posting"].map(reason =>
+        ({...receipt, reason, voucher_type: "Unknown", voucher_no: reason}))
+      const tieout = {...summary, unmatched_vouchers: [{...receipt, account: "Advance Received - THI"}, ...extras]}
+      await act(async () => root.render(<ControlTieOutCard actions tieout={tieout} />))
+      const table = host.querySelector('table[aria-label="Unmatched accounting vouchers"]')
+      expect(Array.from(table!.querySelectorAll("th"), cell => cell.textContent)).toEqual(
+        ["Voucher", "Date", "Party", "Control account", "Cause", "Amount"])
+      expect(table!.querySelectorAll("a")).toHaveLength(1)
+      expect(table!.querySelector("a")?.getAttribute("href")).toBe("/app/payment-entry/" + receipt.voucher_no)
+      for (const value of ["Benjamin", "2026-12-15", "Advance Received - THI", "Unlinked direct receipt",
+        "Manual journal entry", "Amount mismatch", "Unlinked GL posting", "UGX", "300,000", "↗"])
+        expect(table!.textContent).toContain(value)
+      expect(host.textContent).toMatch(/folio link/)
+      expect(host.textContent).toMatch(/Only some unmatched vouchers/)
+    })
+
+    it("retains the evidence once without links in saved cards and structured print", async () => {
+      for (const view of [<ControlTieOutCard saved tieout={summary} />,
+        <StructuredPack selected={3} p={{version: 3, gl_control_tieout: summary, currency: "UGX"}}
+          printedBy="Audit" renderGL={() => null} />]) {
+        await act(async () => root.render(view))
+        expect(host.textContent?.split(receipt.voucher_no)).toHaveLength(2)
+        expect(host.querySelector('a[href*="payment-entry"]')).toBeNull()
+        expect(host.textContent).toContain("Benjamin")
+      }
+    })
+
+    it("withholds evidence for operational, restricted and unverified checks", async () => {
+      for (const data of [{...openTillTieOut(), controls: undefined}, {...summary, status: "Unverified"},
+        {...explainedCutoff(), figures_hidden: true, controls: undefined}, {...summary, figures_hidden: true}]) {
+        await act(async () => root.render(<ControlTieOutCard actions tieout={{...data, unmatched_vouchers: [receipt]}} />))
+        expect(host.textContent).not.toContain(receipt.voucher_no)
+      }
+    })
+
+    it("includes exact voucher numbers in Ask Eve and keeps the old fallback", () => {
+      const prompt = (check: Check) => t(fixFor(check).ask(1, "2026-12-16"), askVars(check, "2026-12-16", 1))
+      const check: Check = {key: "gl_control_tieout", count: 1, title: "", severity: "block", items: [], action: "", summary}
+      expect(prompt(check)).toContain(receipt.voucher_no)
+      expect(prompt({...check, summary: {...summary, controls}})).toContain("List the vouchers behind each")
+    })
   })
 
   it.each(["balanced", "external-parked"] as const)("renders a saved gate-only %s decision without a fabricated ledger table", async decision => {

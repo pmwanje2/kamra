@@ -189,6 +189,62 @@ class TestP40NightAuditGlTieout(RateMatrixHarness):
 	def live_gl_checks(self, property, bd, *_):
 		return [self.night_audit.check_gl_control_tieout(property, bd)]
 
+	def unmatched_receipt(self):
+		return dict(bucket_key="guest_advance_received", bucket_label="Guest Advance Received",
+		            account="Advance Received - THI", voucher_type="Payment Entry",
+		            voucher_no="ACC-PAY-2026-00024", posting_date="2026-12-15",
+		            party_type="Customer", party="Benjamin", amount=300000, reason="unlinked_payment_entry")
+
+	def test_unmatched_vouchers_preserve_variance_and_redact_all_locations(self):
+		payload = dict(_sample_tieout(currency="UGX", precision=0, property_name="UGX Hotel"),
+		               category="1b", status="Variance", in_balance=False, total_variance=300000)
+		control = payload["controls"][1]
+		control.update(status="Variance", gl_balance=300100, variance=300000)
+		self.tieout_handler = lambda _: payload
+		baseline, = self.live_gl_checks("UGX Hotel", "2026-11-24")
+		evidence = dict(unmatched_vouchers=[self.unmatched_receipt()], unmatched_vouchers_truncated=True)
+		control.update(evidence)
+		payload.update(evidence)
+		check, = self.live_gl_checks("UGX Hotel", "2026-11-24")
+		self.assertFalse(check["unverified"])
+		for field in ("count", "severity", "category", "approvable", "can_override_gl_variance"):
+			self.assertEqual(check.get(field), baseline.get(field))
+		check.update(evidence)
+		for location in (check["summary"], check["summary"]["controls"][1], check["items"][0]):
+			self.assertEqual(location["unmatched_vouchers"], evidence["unmatched_vouchers"])
+		self.can_see_figures = False
+		public = self.night_audit._redact_check_figures([check])
+		self.assertNotRegex(json.dumps(public), "unmatched_vouchers|ACC-PAY-2026-00024|Benjamin|300000")
+		self.assertIn("Benjamin", json.dumps(check))
+
+	def test_unmatched_vouchers_fail_closed(self):
+		voucher = self.unmatched_receipt()
+		invalid = [None, {}, "bad", [None], [[]], [{}]]
+		for field in ("voucher_type", "voucher_no", "reason"):
+			invalid.extend([dict(voucher, **{field: value})] for value in (None, " ", 42))
+		for field in ("bucket_key", "bucket_label", "account", "posting_date", "party_type", "party"):
+			invalid.append([dict(voucher, **{field: 42})])
+		for value in (None, True, "300000", float("inf"), float("nan"), 2**53-1, -(2**53-1)):
+			invalid.append([dict(voucher, amount=value)])
+		cases = [dict(unmatched_vouchers=value) for value in invalid]
+		cases.extend(dict(unmatched_vouchers_truncated=value) for value in (None, 0, "true"))
+		for per_control in (False, True):
+			for fields in cases:
+				with self.subTest(per_control=per_control, fields=fields):
+					payload = _sample_tieout(precision=0)
+					(payload["controls"][1] if per_control else payload).update(fields)
+					self.tieout_handler = lambda _: payload
+					check, = self.live_gl_checks("USD Hotel", "2026-11-24")
+					self.assertTrue(check["unverified"])
+					self.assertFalse(check["can_override_gl_variance"])
+
+	def test_unmatched_vouchers_minor_units_and_optional_fields(self):
+		payload = _sample_tieout(precision=2)
+		item = dict(voucher_no="JV-1", voucher_type="Journal Entry", reason="manual_journal_entry", party=None)
+		for amount, valid in ((0, True), (-90071992547409.9, True), (90071992547410, False)):
+			payload["unmatched_vouchers"] = [dict(item, amount=amount)]
+			self.assertEqual(self.night_audit._verified_gl_controls(payload), valid)
+
 	def test_combined_close_gates(self):
 		balanced = _sample_tieout()
 		block = dict(_sample_tieout(clearing_variance=1), category="1b", approvable=True, fingerprint="v8", remedy="Check clearing")
