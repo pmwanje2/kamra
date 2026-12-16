@@ -194,7 +194,6 @@ def room_charges(property, bd, *, billed_ahead=False):
 			""" + b.joins + """
 			WHERE f.property=%(p)s AND """ + date_filter + """
 			  AND """ + basis.REVENUE_KIND + """ IN %(room_kinds)s
-			  AND NOT """ + basis.PACKAGE_ELEMENT + """
 			  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue','Payment')
 			  AND IFNULL(fc.transaction_code, '') != '8900'
 			  AND fc.posting_date<=%(d)s AND IFNULL(fc.reversal_of,'')=''
@@ -515,7 +514,7 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		  WHEN fc.charge_type='Late Checkout' THEN 'late_checkout'
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'No-show charge (%%' THEN 'no_show'
 		  WHEN COALESCE(orig.description,fc.description) LIKE 'Cancellation fee (%%' THEN 'cancellation'
-		  WHEN fc.charge_type IN ('Room','Rate Adjustment','Room Levy') THEN
+		  WHEN """ + basis.REVENUE_KIND + """ IN ('Room','Rate Adjustment','Room Levy') THEN
 		    CASE """ + STATUS_AT_POSTING + """
 		      WHEN 'No Show' THEN 'no_show'
 		      ELSE IF(r.is_day_use=1,'day_use','room') END
@@ -524,7 +523,7 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		  SUM(""" + vat_expr + """) AS vat,
 		  SUM(IF(fc.charge_type='Room Levy', fc.amount, 0)) AS levy,
 		  SUM(IF(""" + is_allowance + """, """ + b.net + """, 0)) AS discount,
-		  SUM(IF(fc.charge_type='Rate Adjustment', """ + b.net + """, 0)) AS adjustment,
+		  SUM(IF(""" + basis.REVENUE_KIND + """='Rate Adjustment', """ + b.net + """, 0)) AS adjustment,
 		  SUM(fc.amount + IFNULL(fc.gst_amount,0)) AS gross
 		""" + audit_report._FOLIO_JOINS + """
 		LEFT JOIN `tabReservation` r ON r.property=f.property

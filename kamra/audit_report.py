@@ -12,8 +12,8 @@ Where each number comes from, so nothing is counted twice:
   event date: food and beverage spend, hall rent, the rest. A function's
   posted folio lines carry a link to the booking and are left out
   of the folio figures, so they count once.
-- room revenue is Room and Rate Adjustment (kamra.room_statistics), the
-  same revenue ADR and RevPAR divide; a discount posted on its own line (a
+- room revenue includes Room and Rate Adjustment except non-room package
+  elements. ADR and RevPAR use the same revenue. A discount posted on its own line (a
   booking voucher: Discount, booked to the Adjustment group) is with the
   allowances; the room levy is a tax collected for someone else, not
   revenue
@@ -43,7 +43,7 @@ LEDGERS = (("Guest", "Guest ledger"), ("Deposit", "Advance deposits"), ("AR", "C
 # the folio's own lines in no other column: room revenue
 # (room_statistics.ROOM_REVENUE_TYPES), meal plans and minibar, the
 # allowances and discounts, food and beverage
-NOT_OTHER = ("Room", "Rate Adjustment", "Discount", "Meal Plan", "Minibar", "Allowance")
+NOT_OTHER = (*basis.ROOM_REVENUE_TYPES, *FNB_TYPES, "Discount", "Meal Plan", "Minibar", "Allowance")
 
 
 def _exclude_refs(refs):
@@ -73,7 +73,7 @@ def _folio(property: str, start, end, exclude_source_refs=(), *, folio_only=Fals
 		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ IN ('Allowance', 'Discount')
 		        THEN """ + b.net + """ END), 0) AS allowances,
 		  COALESCE(SUM(CASE WHEN """ + basis.REVENUE_KIND + """ NOT IN %(not_other)s
-		        AND fc.charge_type NOT IN %(fnb)s AND fc.charge_type NOT IN %(skip)s
+		        AND fc.charge_type NOT IN %(skip)s
 		        THEN """ + b.net + """ END), 0) AS other
 		""" + _FOLIO_JOINS + b.joins + _EARNED_FILTER + origin + _exclude_refs(exclude_source_refs),
 		{"p": property, "s": start, "e": end, "skip": FOLIO_SKIP, "fnb": FNB_TYPES,
@@ -448,11 +448,14 @@ def _department_tree(property, start, end, refs, rooms, outlets, banquet, places
 			breakdown[bucket] += flt(earned)
 			unallocated |= bucket == "unallocated" and code == "9100"
 			kind = "Allowance"
+		elif kind == "Package" and group in ("F&B", "Food & Beverage", "Meal Plan", "Minibar"):
+			# A bridge can supply a parent department even without a revenue group.
+			kind = "Food & Beverage" if group == "F&B" else group
 		by_kind[kind][0] += flt(earned)
 		by_kind[kind][1] += flt(earned_tax)
 	room_net_raw = room_tax = levy = allowances = allowance_tax = 0.
 	for kind, (net, tax) in by_kind.items():
-		if kind in ("Room", "Rate Adjustment"):
+		if kind in basis.ROOM_REVENUE_TYPES:
 			room_net_raw += net
 			room_tax += tax
 		elif kind in ("Allowance", "Discount"):

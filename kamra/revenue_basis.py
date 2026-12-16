@@ -11,9 +11,18 @@ PACKAGE_ELEMENT = """(IFNULL(fc.idempotency_key, '') LIKE 'pkg:%%'
                      AND fc.charge_type != 'Room')"""
 BILLED_DAY = "fc.posting_date"
 # TC 9100 always posts an allowance, even on a legacy row carrying a Room label.
-REVENUE_KIND = "CASE WHEN fc.transaction_code = '9100' THEN 'Allowance' ELSE fc.charge_type END"
+# Package elements may reuse the room adjustment code. Keep their signed net
+# and tax together in a non-room department, even when the code says Rooms.
+REVENUE_KIND = """CASE WHEN fc.transaction_code = '9100' THEN 'Allowance'
+                     WHEN fc.charge_type = 'Rate Adjustment' AND """ + PACKAGE_ELEMENT + """ THEN
+                       CASE WHEN tc.revenue_group IN ('Meal Plan', 'Minibar') THEN tc.revenue_group
+                            WHEN tc.revenue_group IN ('F&B', 'Food & Beverage') THEN 'Food & Beverage'
+                            ELSE 'Package' END
+                     ELSE fc.charge_type END"""
 SERVICE_DAY = "COALESCE(fc.stay_date, orig.stay_date, orig.posting_date, fc.posting_date)"
-EARNED_DAY = ("CASE WHEN " + REVENUE_KIND + " = 'Room' AND IFNULL(fc.reversal_of, '') = '' THEN " + SERVICE_DAY
+# Date-only queries do not join Transaction Code.
+EARNED_DAY = ("CASE WHEN fc.charge_type = 'Room' AND IFNULL(fc.transaction_code, '') != '9100'"
+              " AND IFNULL(fc.reversal_of, '') = '' THEN " + SERVICE_DAY
               + " ELSE GREATEST(" + SERVICE_DAY + ", fc.posting_date) END")
 BILLED_IN_PERIOD = BILLED_DAY + " BETWEEN %(s)s AND %(e)s"
 EARNED_IN_PERIOD = "(" + EARNED_DAY + ") BETWEEN %(s)s AND %(e)s"

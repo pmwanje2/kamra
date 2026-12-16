@@ -528,7 +528,6 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		LEFT JOIN `tabTransaction Code` tc ON tc.name = fc.transaction_code
 		WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
 		  AND """ + revenue.REVENUE_KIND + """ IN %(room_kinds)s
-		  AND NOT """ + revenue.PACKAGE_ELEMENT + """
 		  AND IFNULL(tc.txn_type, '') NOT IN ('Non-Revenue', 'Payment')
 		  AND IFNULL(fc.transaction_code, '') != '8900'
 		  AND """ + STANDS_ON_ITS_DATE + """
