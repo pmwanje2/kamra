@@ -978,7 +978,8 @@ def _verified_gl_controls(result):
 			for key in ("voucher_type", "voucher_no"):
 				if not isinstance(item.get(key), str) or not item[key].strip():
 					return False
-			if item.get("reason") not in _UNMATCHED_VOUCHER_REASONS:
+			reason = item.get("reason")
+			if not isinstance(reason, str) or reason not in _UNMATCHED_VOUCHER_REASONS:
 				return False
 			for key in ("bucket_key", "bucket_label", "account", "posting_date", "party_type", "party"):
 				if key in item and not isinstance(item[key], str):

@@ -72,15 +72,25 @@ const unmatchedVoucherReasons = new Set([
   "unlinked_gl_posting",
 ])
 
+const optionalVoucherStringKeys = [
+  "bucket_key",
+  "bucket_label",
+  "account",
+  "posting_date",
+  "party_type",
+  "party",
+] as const
+
 export function unmatchedVouchers(summary?: ControlTieOutSummary | null): UnmatchedVoucher[] {
   if (!summary || summary.figures_hidden) return []
   const unique = new Map<string, UnmatchedVoucher>()
   function collect(items?: UnmatchedVoucher[], row?: ControlTieOutRow) {
     if (!Array.isArray(items)) return
     for (const item of items.slice(0, 25)) {
-      if (!item || !Number.isFinite(item.amount) ||
+      if (!item || typeof item !== "object" || !Number.isFinite(item.amount) ||
           ![item.voucher_type, item.voucher_no].every(v => typeof v === "string" && v.trim()) ||
-          typeof item.reason !== "string" || !unmatchedVoucherReasons.has(item.reason)) continue
+          typeof item.reason !== "string" || !unmatchedVoucherReasons.has(item.reason) ||
+          optionalVoucherStringKeys.some(k => item[k] !== undefined && typeof item[k] !== "string")) continue
       const voucher = row ? {
         ...item, bucket_key: item.bucket_key ?? row.key, bucket_label: item.bucket_label ?? row.label,
         account: item.account ?? row.account,
