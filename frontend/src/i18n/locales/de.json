@@ -1779,5 +1779,14 @@
   "Security deposit refund requests": "Kautionserstattungsanträge",
   "Treasury": "Buchhaltung",
   "Treasury / Approvals": "Buchhaltung / Freigaben",
-  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Bis zu {amt} können an der Rezeption ausgezahlt werden; höhere Beträge oder eine andere Zahlungsart erfordern die Freigabe durch {role}."
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Bis zu {amt} können an der Rezeption ausgezahlt werden; höhere Beträge oder eine andere Zahlungsart erfordern die Freigabe durch {role}.",
+  "Included package": "Enthaltenes Paket",
+  "Meal plan policy": "Verpflegungsregelung",
+  "Guest Choice": "Gästeauswahl",
+  "Fixed Meal Plan": "Feste Verpflegung",
+  "Room Only": "Nur Zimmer",
+  "Default meal plan": "Standardverpflegung",
+  "Room only — set by rate plan": "Nur Zimmer — laut Tarif",
+  "Included in rate plan": "Im Tarif enthalten",
+  "Choose whether guests can select a meal plan.": "Legen Sie fest, ob Gäste die Verpflegung wählen können."
 }

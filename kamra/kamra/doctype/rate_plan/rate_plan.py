@@ -42,6 +42,26 @@ class RatePlan(Document):
 		self.validate_tariff_price_list()
 		self.validate_derived_plans()
 		self.validate_rate_category()
+		self.validate_meal_plan_policy()
+
+	def validate_meal_plan_policy(self):
+		from kamra.rate_plan_eligibility import (
+			MEAL_PLAN_FIXED, MEAL_PLAN_POLICIES, RatePlanMealPlanError, plan_meal_policy,
+		)
+
+		self.meal_plan_policy = plan_meal_policy(self)
+		if self.meal_plan_policy not in MEAL_PLAN_POLICIES:
+			frappe.throw(_("Choose a valid meal plan policy."), RatePlanMealPlanError)
+		if self.meal_plan_policy != MEAL_PLAN_FIXED:
+			self.default_meal_plan = None
+			return
+		meal = self.default_meal_plan and frappe.db.get_value(
+			"Meal Plan", self.default_meal_plan, ["property", "disabled"], as_dict=True)
+		if not meal or meal.property != self.property:
+			frappe.throw(_("Choose a Meal Plan belonging to this property."), RatePlanMealPlanError)
+		if meal.disabled and (self.is_new() or self.has_value_changed("default_meal_plan")
+		                      or self.has_value_changed("meal_plan_policy")):
+			frappe.throw(_("Choose an active meal plan."), RatePlanMealPlanError)
 
 	def validate_stay_type(self):
 		from kamra.pricing import resolve_rate_plan_chain

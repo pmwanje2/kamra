@@ -1,8 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { call, getCurrentProperty } from "../../lib/api"
 import { useT } from "../../lib/i18n"
 import {
   isMatchingRatePreview,
+  lineRateChange,
+  resolveMealPlanForRatePlan,
   publishedHomeRate,
   restrictionApprovalKey,
   type Line,
@@ -51,6 +53,7 @@ export default function RoomLine({
   changeStay,
   quoted,
   lastPreview,
+  rememberedMeal,
 }: {
   line: Line
   stay: Stay
@@ -62,10 +65,14 @@ export default function RoomLine({
   quote?: QuickQuote
   changeStay: (patch: Partial<Stay>) => void
   quoted: boolean
+  rememberedMeal?: Record<number, string>
   lastPreview?: Preview
 }) {
   const { t, tn } = useT()
   const loc = useLocale()
+  const localMeals = useRef<Record<number, string>>({})
+  const mealRule = resolveMealPlanForRatePlan(options, line.rate_plan, line.meal_plan)
+  const changeRate = (name: string) => change(lineRateChange(options, line, name, rememberedMeal ?? localMeals.current))
   const dated = useRateOptions({
     roomType: line.room_type,
     checkIn: stay.check_in_date,
@@ -160,7 +167,7 @@ export default function RoomLine({
           <select
             aria-label={t("Rate plan")}
             value={line.rate_plan}
-            onChange={(e) => change({ rate_plan: e.target.value })}
+            onChange={(e) => changeRate(e.target.value)}
           >
             <option />
             {options?.rate_plans?.map((r) => (
@@ -174,16 +181,20 @@ export default function RoomLine({
           {t("Meal plan")}
           <select
             aria-label={t("Meal plan")}
-            value={line.meal_plan}
+            disabled={mealRule.locked}
+            value={mealRule.mealPlan}
             onChange={(e) => change({ meal_plan: e.target.value })}
           >
             <option />
+            {mealRule.locked && mealRule.mealPlan && !options?.meal_plans?.some(m => m.name === mealRule.mealPlan) &&
+              <option value={mealRule.mealPlan}>{mealRule.mealPlan}</option>}
             {options?.meal_plans?.map((r) => (
               <option key={r.name} value={r.name}>
                 {r.label}
               </option>
             ))}
           </select>
+          {mealRule.locked && <small className="text-muted-ink">{t(mealRule.hint)}</small>}
         </label>
         {(stay.mode === "Walk-in" || line.room || options?.assign_room_on_booking) && (
           <label>
@@ -345,7 +356,7 @@ export default function RoomLine({
                             ? "border-warning-line bg-warning-subtle/40 text-secondary-ink hover:border-warning-line-strong"
                             : "border-line bg-surface text-secondary-ink hover:border-control hover:text-ink")
                       }
-                      onClick={() => change({ rate_plan: p.name })}
+                      onClick={() => changeRate(p.name)}
                     >
                       <span>{p.label}</span>
                       <TariffNight tariff={p.tariff} agreed_rate={p.agreed_rate} />

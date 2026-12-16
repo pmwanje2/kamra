@@ -166,9 +166,9 @@ def room_charges(property, bd, *, billed_ahead=False):
 		       rc.standard_rate, rc.booked_rate, rc.source, rc.company,
 		       COALESCE(NULLIF(rp.rate_plan_name, ''), rc.rate_plan_id) AS rate_plan,
 		       rc.rate_plan_id,
-		       rc.rate_category, rc.rack_variance_pct, rc.posting_variance,
+		       rc.rate_category, rc.rack_variance_pct, rc._room_amount, rc._has_pkg,
 		       rc.posted_rate, rc.adjustment, rc.net, rc.tax, rc.total, rc.billed_today,
-		       rc.has_untaxed_charge, rc.variance_pct
+		       rc.has_untaxed_charge
 		FROM (
 			SELECT COALESCE(fc.stay_date,fc.posting_date) AS stay_date, GROUP_CONCAT(DISTINCT f.name) AS folio,
 			       r.name AS reservation, COALESCE(NULLIF(MAX(fc.share_room),''),r.room) AS room_id,
@@ -176,15 +176,16 @@ def room_charges(property, bd, *, billed_ahead=False):
 			       r.guest_name, r.checked_in_by AS checked_in_by_id, n.base_rate AS standard_rate, n.rate AS booked_rate,
 			       r.source, r.company, r.rate_plan AS rate_plan_id, r.rate_category,
 			       ROUND((n.rate - n.base_rate) / NULLIF(n.base_rate, 0), 4) AS rack_variance_pct,
-			       SUM(fc.amount) - n.rate AS posting_variance,
+			       SUM(fc.amount) AS _room_amount,
+			       MAX(CASE WHEN fc.charge_type = 'Room' AND fc.idempotency_key LIKE 'pkg:%%'
+			                THEN 1 ELSE 0 END) AS _has_pkg,
 			       SUM(IF(fc.charge_type='Room', fc.amount, 0)) AS posted_rate,
 			       SUM(IF(fc.charge_type='Rate Adjustment', fc.amount, 0)) AS adjustment,
 			       SUM(""" + b.net + """) AS net,
 			       SUM(""" + b.vat + """) AS tax,
 			       SUM(fc.total) AS total,
 			       SUM(IF(fc.posting_date=%(d)s, fc.total, 0)) AS billed_today,
-			       MAX(fc.amount != 0 AND (""" + b.vat + """)=0) AS has_untaxed_charge,
-			       ROUND(100 * (SUM(fc.amount) - n.rate) / NULLIF(n.rate, 0), 2) AS variance_pct
+			       MAX(fc.amount != 0 AND (""" + b.vat + """)=0) AS has_untaxed_charge
 			FROM `tabFolio Charge` fc JOIN `tabFolio` f ON f.name=fc.parent
 			LEFT JOIN `tabTransaction Code` tc ON tc.name=fc.transaction_code
 			LEFT JOIN `tabReservation` r ON r.name=COALESCE(NULLIF(fc.reservation,''),f.reservation)
@@ -206,8 +207,26 @@ def room_charges(property, bd, *, billed_ahead=False):
 		LEFT JOIN `tabUser` u ON u.name = rc.checked_in_by_id
 		ORDER BY rc.order_room, rc.stay_date""",
 		{"p": property, "d": bd, "room_kinds": basis.ROOM_REVENUE_TYPES, **b.params}, as_dict=True)
-	if b.mode != net_basis.STANDALONE:
-		for row in rows:
+	from decimal import Decimal
+
+	from kamra.packages import included_package_amounts
+
+	pkg_res = [r["reservation"] for r in rows if r["_has_pkg"] and r["reservation"]]
+	pkg_map = included_package_amounts(property, bd, billed_ahead=billed_ahead,
+	                                   standing_mode="as_of_date", reservations=pkg_res)
+	for row in rows:
+		key = (row["reservation"], str(row["stay_date"]))
+		inc_pkg = Decimal(str(pkg_map.get(key, 0))) if row.pop("_has_pkg") else Decimal(0)
+		room_amount = Decimal(str(row.pop("_room_amount") or 0))
+		row["included_package"] = _round_currency(inc_pkg, places)
+		row["posting_variance"] = row["variance_pct"] = None
+		if row["booked_rate"] is not None:
+			booked = Decimal(str(row["booked_rate"]))
+			diff = room_amount + inc_pkg - booked
+			row["posting_variance"] = _round_currency(diff, places)
+			if booked:
+				row["variance_pct"] = round(float(Decimal(100) * diff / booked), 2) or 0.0
+		if b.mode != net_basis.STANDALONE:
 			row["net"] = _round_currency(flt(row.get("net")), places)
 			row["tax"] = _round_currency(flt(row.get("tax")), places)
 	return rows

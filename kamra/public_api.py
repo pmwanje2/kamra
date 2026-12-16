@@ -463,7 +463,7 @@ def _public_default_rate_plan(property: str) -> dict | None:
 	plans = frappe.get_all(
 		"Rate Plan",
 		filters={"property": property, "disabled": 0},
-		fields=["name", "is_default", "rate_plan_name", "stay_type"],
+		fields=["name", "is_default", "rate_plan_name", "stay_type", "meal_plan_policy", "default_meal_plan"],
 		order_by="is_default desc, rate_plan_name asc, name asc",
 	)
 	from kamra.rates import default_plan, effective_rate_plan_required
@@ -514,8 +514,10 @@ def _showcase_room_price(prop, rt, default_rp: dict | None, require_plan: bool) 
 	bdate = str(get_business_date(prop.name) or nowdate())
 	next_day = str(add_days(bdate, 1))
 	try:
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
 		q = _quote_public_stay(
-			prop, rt.name, bdate, next_day, 2, 0, rate_plan=default_rp["name"],
+			prop, rt.name, bdate, next_day, 2, 0, resolve_plan_meal_plan(prop.name, default_rp, None),
+			rate_plan=default_rp["name"],
 		)
 	except (ContractRateRefused, frappe.ValidationError, Exception):
 		frappe.clear_messages()
@@ -648,7 +650,11 @@ def search_stay(property: str, check_in_date: str, check_out_date: str,
 		fields=["name", "price_per_adult", "price_per_child"],
 		order_by="price_per_adult asc")
 	free = [m.name for m in mps if not (m.price_per_adult or m.price_per_child)]
-	meal_plans = [free[0] if free else ""] + [m.name for m in mps if m.name not in free]
+	from kamra.rate_plan_eligibility import MEAL_PLAN_GUEST_CHOICE, plan_meal_policy, resolve_plan_meal_plan
+	if plan_meal_policy(default_rp) == MEAL_PLAN_GUEST_CHOICE:
+		meal_plans = [free[0] if free else ""] + [m.name for m in mps if m.name not in free]
+	else:
+		meal_plans = [resolve_plan_meal_plan(property, default_rp, None) or ""]
 	results = []
 	rt_names = frappe.get_all(
 		"Room Type",
@@ -1393,6 +1399,8 @@ def book(property: str, room_type: str, check_in_date: str,
 	if not ev["allowed"]:
 		frappe.throw(ev["summary"], StayRestrictionError, title=frappe._("Stay restriction"))
 
+	from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+	meal_plan = resolve_plan_meal_plan(property, default_rp, meal_plan)
 	# Peek at payment terms before insert so Instant can choose status.
 	try:
 		q = _quote_public_stay(

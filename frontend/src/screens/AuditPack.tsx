@@ -1060,6 +1060,7 @@ function Occupancy({ p: saved }: { p: Pack }) {
         <Sub>{title}</Sub>
         <DataTable dense rows={rows} cols={[{key:"stay_date",label:"Night",kind:"date"},{key:"room",label:"Room"},{key:"guest_name",label:"Guest"},
           amountCol("standard_rate","Standard rate"),amountCol("booked_rate","Booked rate"),amountCol("posted_rate","Posted"),
+          ...(rows.some((r: Pack) => Number(r.included_package || 0) !== 0) ? [amountCol("included_package", "Included package")] : []),
           amountCol("tax","Tax"),amountCol("total","Total"),countCol("variance_pct","Var %"),{key:"checked_in_by",label:"Check-in user"}]}/>
       </Fragment>)}
       {p.checked_out_settlements && (() => {

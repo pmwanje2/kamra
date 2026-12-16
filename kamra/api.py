@@ -7711,7 +7711,7 @@ def _detail_rate_plans(res) -> list[dict]:
 	if _is_tariff_owned_stay(res):
 		return []
 	current = res.rate_plan
-	fields = ["name", "rate_plan_name", "code", "rate_category"]
+	fields = ["name", "rate_plan_name", "code", "rate_category", "meal_plan_policy", "default_meal_plan"]
 	plans = [
 		p for p in frappe.get_all(
 			"Rate Plan", filters={"property": res.property, "disabled": 0},
@@ -13203,7 +13203,12 @@ def _plan_change(doc, rate_plan, check_in_date=None, check_out_date=None) -> dic
 			_("A stay cannot be moved onto a contract-tariff rate plan in Amend stay. "
 			  "Rebook on the tariff plan so its contract rate and currency are resolved."),
 			title=_("Rate plan"))
-	return {"rate_plan": plan}
+	from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+	meal = resolve_plan_meal_plan(doc.property, plan, doc.get("meal_plan"), strict=False)
+	updates = {"rate_plan": plan}
+	if meal != (doc.get("meal_plan") or None):
+		updates["meal_plan"] = meal
+	return updates
 
 
 def _party(adults=None, children=None) -> dict:
@@ -13739,6 +13744,7 @@ def booking_options(property: str, date: str | None = None):
 		plan_fields.extend(("custom_tariff_price_list", "base_rate_plan"))
 	if meta.has_field("currency"):
 		plan_fields.append("currency")
+	plan_fields.extend(k for k in ("meal_plan_policy", "default_meal_plan") if meta.has_field(k))
 	plans = frappe.get_all(
 		"Rate Plan", filters={"property": property, "disabled": 0},
 		fields=plan_fields,
@@ -13757,6 +13763,7 @@ def booking_options(property: str, date: str | None = None):
 	active_names = {p.name for p in plans}
 	for plan in plans:
 		plan.currency = picker_currency(plan)
+		plan.meal_plan_policy = plan.get("meal_plan_policy") or "Guest Choice"
 	# A chain-wide company can negotiate a sister property's plan with the same code.
 	from kamra.pricing import negotiated_rate_plan
 	for company in companies:
@@ -13954,6 +13961,9 @@ def get_quote(property: str, room_type: str, check_in_date: str,
 			adults=int(adults), children=int(children), extra_beds=extra_beds,
 			group_booking=group_booking, reservation=reservation,
 		)
+	if rate_plan:
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+		meal_plan = resolve_plan_meal_plan(property, rate_plan, meal_plan, strict=True)
 	try:
 		if fixed_rate_amount is not None:
 			from kamra.authz import supervisors_for
@@ -14567,6 +14577,9 @@ def _create_booking(property: str, room_type: str, check_in_date: str,
 		adults=int(adults), children=int(children), extra_beds=extra_beds_count,
 		check_availability=not has_block_rate,
 	)
+	if rate_plan:
+		from kamra.rate_plan_eligibility import resolve_plan_meal_plan
+		meal_plan = resolve_plan_meal_plan(property, rate_plan, meal_plan, strict=True)
 	# the desk's discount: resolved against the booking's effective rate currency
 	# (WAERK) before any guest or inventory write; rules run on the priced nights
 	rate_cur = effective_rate_currency(property, rate_plan=rate_plan)

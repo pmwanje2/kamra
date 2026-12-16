@@ -529,30 +529,9 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		  AND """ + STANDS_ON_ITS_DATE + """
 		GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation)
 		""", {"p": property, "d": bd}, as_dict=True)
-	pkg_included_by_res: dict[str, float] = {}
-	if any(cint(r.get("has_pkg")) for r in rows):
-		pkg_rows = frappe.db.sql(
-			"""
-			SELECT COALESCE(NULLIF(fc.reservation, ''), f.reservation) AS reservation,
-			       SUM(fc.amount) AS pkg_included
-			FROM `tabFolio Charge` fc
-			JOIN `tabFolio` f ON fc.parent = f.name
-			LEFT JOIN `tabReservation Package Allowance` rpa
-			  ON rpa.idempotency_key = fc.idempotency_key
-			LEFT JOIN `tabPackage Element` pe
-			  ON pe.name = COALESCE(
-			      NULLIF(rpa.package_element, ''),
-			      SUBSTRING_INDEX(SUBSTRING_INDEX(fc.idempotency_key, ':', 3), ':', -1)
-			  )
-			WHERE f.property = %(p)s AND COALESCE(fc.stay_date, fc.posting_date) = %(d)s
-			  AND fc.charge_type != 'Room'
-			  AND fc.idempotency_key LIKE 'pkg:%%'
-			  AND fc.idempotency_key NOT LIKE 'pkg:%%:room:%%'
-			  AND COALESCE(rpa.included_in_rate, pe.included_in_rate, 0) = 1
-			  AND """ + STANDS_ON_ITS_DATE + """
-			GROUP BY COALESCE(NULLIF(fc.reservation, ''), f.reservation)
-			""", {"p": property, "d": bd}, as_dict=True)
-		pkg_included_by_res = {pr.reservation: flt(pr.pkg_included) for pr in pkg_rows if pr.reservation}
+	from kamra.packages import included_package_amounts
+	pkg_res = [r.reservation for r in rows if r.reservation and cint(r.get("has_pkg"))]
+	pkg_map = included_package_amounts(property, bd, standing_mode="stands_on_its_date", reservations=pkg_res)
 	places = _places(property)
 	items = []
 	for r in rows:
@@ -562,7 +541,7 @@ def check_rate_variance(property: str, bd: str) -> dict:
 		expected, basis = _expected_night(res, bd)
 		if expected is None:
 			continue
-		extra_pkg = pkg_included_by_res.get(r.reservation, 0.0) if cint(r.get("has_pkg")) else 0.0
+		extra_pkg = pkg_map.get((r.reservation, str(bd)), 0.0) if cint(r.get("has_pkg")) else 0.0
 		posted = _r(flt(r.posted) + extra_pkg, places)
 		diff = _r(posted - expected, places)
 		if abs(diff) <= tol:

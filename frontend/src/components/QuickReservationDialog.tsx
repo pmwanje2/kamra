@@ -8,6 +8,7 @@ import { shiftDate } from "../lib/stay"
 import { roomNeedsSupervisor } from "../lib/roomReadiness"
 import {
   applyStayDates,
+  resolveMealPlanForRatePlan,
   bookingRequest,
   canSellDayUse,
   defaultHoldExpiresOn,
@@ -67,6 +68,7 @@ export default function QuickReservationDialog({
   const { status: pinStatus, ensureUnlocked } = useCashierAuth()
   const dialog = useRef<HTMLDivElement>(null)
   const nextId = useRef(2)
+  const rememberedMeal = useRef<Record<number, string>>({})
   const holdExpiryEdited = useRef(Boolean(initial.hold_expires_on))
   const dayUseSellable = canSellDayUse(options)
   const change = (patch: Partial<Stay>) => {
@@ -97,6 +99,9 @@ export default function QuickReservationDialog({
       .then((o) => {
         if (!live) return
         setOptions(o)
+        const ratePlan = o.default_rate_plan || o.default_plan || ""
+        const defaultMeal = o.meal_plans?.find(m => m.is_default)?.name || ""
+        const meal = resolveMealPlanForRatePlan(o, ratePlan, defaultMeal)
         set((prev) => {
           const date =
             prev.mode === "Walk-in"
@@ -114,8 +119,8 @@ export default function QuickReservationDialog({
             rooms: prev.rooms.map((r) => ({
               ...r,
               room_type: r.room_type || defaultRoomType(o),
-              rate_plan: o.default_rate_plan || o.default_plan || "",
-              meal_plan: o.meal_plans?.find((m) => m.is_default)?.name || "",
+              rate_plan: ratePlan,
+              meal_plan: meal.mealPlan,
             })),
           }
         })
@@ -370,7 +375,7 @@ export default function QuickReservationDialog({
                             Math.max(minNights, stayNights(s.check_in_date, s.check_out_date)),
                           ),
                         },
-                        options,
+                        options, undefined, rememberedMeal.current,
                       ),
                     )
                   }}
@@ -408,10 +413,11 @@ export default function QuickReservationDialog({
         ) : (
           <>
             <div data-booking-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
-              <StayBar stay={s} {...{ options, change, resize }} />
+              <StayBar stay={s} rememberedMeal={rememberedMeal.current} {...{ options, change, resize }} />
               {s.rooms.map((line, i) => (
                 <RoomLine
                   key={line.id}
+                  rememberedMeal={rememberedMeal.current}
                   {...{ line, options, currencies, home }}
                   stay={s}
                   quoted={!!rows[i]}

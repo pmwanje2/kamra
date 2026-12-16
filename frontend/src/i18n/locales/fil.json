@@ -2473,5 +2473,14 @@
   "Security deposit refund requests": "Mga kahilingan sa pagsasauli ng deposito",
   "Treasury": "Tesorerya",
   "Treasury / Approvals": "Tesorerya / Mga Pag-apruba",
-  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Hanggang {amt} ang maaaring ibayad sa desk; ang mas malalaking halaga o ibang paraan ng pagbabayad ay nangangailangan ng pag-apruba ng {role}."
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "Hanggang {amt} ang maaaring ibayad sa desk; ang mas malalaking halaga o ibang paraan ng pagbabayad ay nangangailangan ng pag-apruba ng {role}.",
+  "Included package": "Kasamang package",
+  "Meal plan policy": "Patakaran sa pagkain",
+  "Guest Choice": "Pasya ng bisita",
+  "Fixed Meal Plan": "Nakatakdang plano sa pagkain",
+  "Room Only": "Kuwarto lang",
+  "Default meal plan": "Default na plano sa pagkain",
+  "Room only — set by rate plan": "Kuwarto lang — ayon sa taripa",
+  "Included in rate plan": "Kasama sa taripa",
+  "Choose whether guests can select a meal plan.": "Itakda kung makakapili ang bisita ng plano sa pagkain."
 }

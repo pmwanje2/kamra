@@ -256,6 +256,7 @@ const labels: Record<string, string> = {
   booked_rate: "Booked rate",
   rack_variance_pct: "Rack variance %",
   posted_rate: "Posted",
+  included_package: "Included package",
   posting_variance: "Posting variance",
   checked_in_by: "Checked in by",
   name: "Name",
@@ -324,7 +325,7 @@ function warning(w?: Pack) {
   return w && <p>{status(w.status || "Unverified", [w.reason, w.message].filter(Boolean).join(" · "))}</p>
 }
 const monetary = new Set((
-  "unreconciled_balance credit open_balance overdue credit_limit not_due d1_30 d31_60 d61_90 d90p standard_rate booked_rate posted_rate posting_variance standard_total room_revenue room_revenue_base adjustment discount extras tax payment balance " +
+  "unreconciled_balance credit open_balance overdue credit_limit not_due d1_30 d31_60 d61_90 d90p standard_rate booked_rate posted_rate included_package posting_variance standard_total room_revenue room_revenue_base adjustment discount extras tax payment balance " +
   "net vat levy outlet_transfers total_charged identity_variance gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected counted difference amount posted food beverage other " +
   "non_alcoholic_beverage alcohol unclassified total gross_total discounts item_discount order_discount service_charge tips round_off direct_payments " +
   "room_postings direct_bill average_check pos_to_pms pos_to_house allowance_applied pms_net pos_net banquet_net property_net property_tax property_gross " +
@@ -333,7 +334,7 @@ const monetary = new Set((
 ).split(" "))
 const FIELD_KIND: Record<string, "money" | "number" | "date" | "id" | "code"> = {
   // money
-  standard_rate: "money", booked_rate: "money", posted_rate: "money", posting_variance: "money", tax: "money", vat: "money",
+  standard_rate: "money", booked_rate: "money", posted_rate: "money", included_package: "money", posting_variance: "money", tax: "money", vat: "money",
   standard_total: "money", room_revenue: "money", room_revenue_base: "money", adjustment: "money", discount: "money",
   extras: "money", levy: "money", outlet_transfers: "money", tips: "money", opening: "money", other: "money",
   total_charged: "money", payment: "money", balance: "money", net: "money", gross: "money", fx_amount: "money",
@@ -578,7 +579,9 @@ function Day({ p }: { p: Pack }) {
       {groups.map(({title, rows}) => <Table key={title} localizedTitle
         title={title}
         rows={rows.map((r: Pack) => ({ ...r, standard_total: r.total }))}
-        fields="stay_date room guest_name folio standard_rate booked_rate rack_variance_pct posted_rate posting_variance variance_pct tax standard_total"
+        fields={"stay_date room guest_name folio standard_rate booked_rate rack_variance_pct posted_rate" +
+          (rows.some((r: Pack) => Number(r.included_package || 0) !== 0) ? " included_package" : "") +
+          " posting_variance variance_pct tax standard_total"}
       />)}
       <Table
         title="Booking details"

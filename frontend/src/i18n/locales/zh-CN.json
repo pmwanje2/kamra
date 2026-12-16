@@ -8244,5 +8244,13 @@
   "Security deposit refund requests": "押金退款申请",
   "Treasury": "资金部",
   "Treasury / Approvals": "资金部 / 审批",
-  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "前台最高可直接支付 {amt}；超出额度或更换退款方式需经{role}审批。"
+  "Up to {amt} can be paid out at the desk; higher amounts or another payment method require {role} approval.": "前台最高可直接支付 {amt}；超出额度或更换退款方式需经{role}审批。",
+  "Included package": "已含套餐",
+  "Meal plan policy": "餐饮计划政策",
+  "Guest Choice": "宾客自选",
+  "Fixed Meal Plan": "固定餐饮计划",
+  "Default meal plan": "默认餐饮计划",
+  "Room only — set by rate plan": "仅房费 — 由房价方案指定",
+  "Included in rate plan": "房价方案已含",
+  "Choose whether guests can select a meal plan.": "设置宾客能否自选餐饮计划。"
 }

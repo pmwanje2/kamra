@@ -869,11 +869,40 @@ export function defaultRoomType(
   return types[0].name
 }
 
+export function resolveMealPlanForRatePlan(
+  options: Pick<Options, "rate_plans"> | null | undefined,
+  ratePlanName: string | undefined,
+  currentMealPlan: string,
+  opts: { previousRatePlan?: string; rememberedMeal?: string } = {},
+) {
+  const plans = options?.rate_plans
+  const plan = plans?.find(p => p.name === ratePlanName)
+  const previous = plans?.find(p => p.name === opts.previousRatePlan)
+  const previousLocked = previous?.meal_plan_policy === "Room Only" || previous?.meal_plan_policy === "Fixed Meal Plan"
+  const rememberedMeal = previousLocked ? opts.rememberedMeal : currentMealPlan
+  if (plan?.meal_plan_policy === "Room Only")
+    return { mealPlan: "", locked: true, rememberedMeal, hint: "Room only — set by rate plan" }
+  if (plan?.meal_plan_policy === "Fixed Meal Plan")
+    return { mealPlan: plan.default_meal_plan || "", locked: true, rememberedMeal, hint: "Included in rate plan" }
+  return { mealPlan: rememberedMeal ?? "", locked: false, rememberedMeal, hint: "" }
+}
+
+export function lineRateChange(
+  options: Options | null | undefined, line: Line, rate_plan: string, remembered?: Record<number, string>,
+) {
+  const rule = resolveMealPlanForRatePlan(options, rate_plan, line.meal_plan, {
+    previousRatePlan: line.rate_plan, rememberedMeal: remembered?.[line.id] ?? options?.meal_plans?.find(m => m.is_default)?.name,
+  })
+  if (remembered && rule.rememberedMeal !== undefined) remembered[line.id] = rule.rememberedMeal
+  return { rate_plan, meal_plan: rule.mealPlan }
+}
+
 export function applyStayDates(
   prev: Stay,
   patch: Partial<Stay>,
   options: Options | null | undefined,
   rememberedOvernight?: Record<number, string>,
+  rememberedMeal?: Record<number, string>,
 ): Partial<Stay> {
   const nextCheckIn = patch.check_in_date ?? prev.check_in_date
   let nextCheckOut = patch.check_out_date ?? prev.check_out_date
@@ -912,7 +941,7 @@ export function applyStayDates(
       }
       if (targetPlan !== r.rate_plan) {
         roomsChanged = true
-        return { ...r, rate_plan: targetPlan }
+        return { ...r, ...lineRateChange(options, r, targetPlan, rememberedMeal) }
       }
       return r
     })
@@ -947,7 +976,7 @@ export function applyStayDates(
           : r.rate_plan
       if (targetPlan !== r.rate_plan) {
         roomsChanged = true
-        return { ...r, rate_plan: targetPlan }
+        return { ...r, ...lineRateChange(options, r, targetPlan, rememberedMeal) }
       }
       return r
     })
