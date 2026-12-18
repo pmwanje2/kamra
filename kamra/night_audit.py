@@ -2313,17 +2313,21 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 			if outlet_rec:
 				parts.append(_pdf_table(
 					f"{_('Outlet reconciliation')} — {label}",
-					[_("Outlet"), _("POS total"), _("Folio total"), _("Variance")],
+					[_("Outlet"), _("Gross"), _("Allowance"), _("Direct tenders"), _("Room postings"), _("House postings"), _("Difference"), _("Status")],
 					[
 						[
 							_pdf_escape(o.get("outlet") or o.get("name")),
-							_pdf_money(o.get("pos_total"), currency),
-							_pdf_money(o.get("folio_total"), currency),
-							_pdf_money(o.get("variance"), currency),
+							_pdf_money(o.get("gross") if o.get("gross") is not None else o.get("pos_total"), currency),
+							_pdf_money(o.get("allowance"), currency),
+							_pdf_money(o.get("direct_tenders"), currency),
+							_pdf_money(o.get("room_postings") if o.get("room_postings") is not None else o.get("folio_total"), currency),
+							_pdf_money(o.get("house_postings"), currency),
+							_pdf_money(o.get("difference") if o.get("difference") is not None else o.get("variance"), currency),
+							_pdf_escape(o.get("status") or ""),
 						]
 						for o in outlet_rec
 					],
-					numeric_cols={1, 2, 3},
+					numeric_cols={1, 2, 3, 4, 5, 6},
 				))
 
 		pms_sales = pack.get("pms_sales_by_type") or []
@@ -2367,33 +2371,57 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 		if room_charges:
 			parts.append(_pdf_table(
 				_("Room charges posted"),
-				[_("Room"), _("Guest"), _("Net"), _("Tax"), _("Levy"), _("Gross")],
+				[_("Room"), _("Guest"), _("Posted rate"), _("Adjustment"), _("Net"), _("Tax"), _("Total")],
 				[
 					[
 						_pdf_escape(rc.get("room")),
 						_pdf_escape(rc.get("guest_name") or rc.get("folio")),
-						_pdf_money(rc.get("net") if rc.get("net") is not None else rc.get("standard_rate"), currency),
+						_pdf_money(rc.get("posted_rate") if rc.get("posted_rate") is not None else rc.get("standard_rate"), currency),
+						_pdf_money(rc.get("adjustment"), currency),
+						_pdf_money(rc.get("net"), currency),
 						_pdf_money(rc.get("tax"), currency),
-						_pdf_money(rc.get("levy"), currency),
-						_pdf_money(rc.get("gross") if rc.get("gross") is not None else rc.get("amount"), currency),
+						_pdf_money(
+							rc.get("total")
+							if rc.get("total") is not None
+							else (rc.get("gross") if rc.get("gross") is not None else rc.get("amount")),
+							currency,
+						),
 					]
 					for rc in room_charges
 				],
-				numeric_cols={2, 3, 4, 5},
+				numeric_cols={2, 3, 4, 5, 6},
 			))
 		if billed_ahead:
 			parts.append(_pdf_table(
 				_("Billed-ahead room charges"),
-				[_("Room"), _("Guest"), _("Amount")],
+				[_("Room"), _("Guest"), _("Stay date"), _("Net"), _("Tax"), _("Total"), _("Billed today")],
 				[
 					[
 						_pdf_escape(rc.get("room")),
 						_pdf_escape(rc.get("guest_name") or rc.get("folio")),
-						_pdf_money(rc.get("gross") if rc.get("gross") is not None else rc.get("amount"), currency),
+						_pdf_escape(rc.get("stay_date") or ""),
+						_pdf_money(rc.get("net"), currency),
+						_pdf_money(rc.get("tax"), currency),
+						_pdf_money(
+							rc.get("total")
+							if rc.get("total") is not None
+							else (rc.get("gross") if rc.get("gross") is not None else rc.get("amount")),
+							currency,
+						),
+						_pdf_money(
+							rc.get("billed_today")
+							if rc.get("billed_today") is not None
+							else (
+								rc.get("total")
+								if rc.get("total") is not None
+								else (rc.get("gross") if rc.get("gross") is not None else rc.get("amount"))
+							),
+							currency,
+						),
 					]
 					for rc in billed_ahead
 				],
-				numeric_cols={2},
+				numeric_cols={3, 4, 5, 6},
 			))
 
 		settlements = pack.get("checked_out_settlements") or []
@@ -2456,8 +2484,17 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 						[
 							_pdf_escape(rp.get("folio")),
 							_pdf_escape(rp.get("room")),
-							_pdf_escape(rp.get("reference") or rp.get("invoice")),
-							_pdf_money(rp.get("amount"), currency),
+							_pdf_escape(
+								rp.get("bill_no")
+								or rp.get("order")
+								or rp.get("reference")
+								or rp.get("name")
+								or rp.get("invoice")
+							),
+							_pdf_money(
+								rp.get("total") if rp.get("total") is not None else rp.get("amount"),
+								currency,
+							),
 						]
 						for rp in room_postings
 					],
@@ -2467,40 +2504,78 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 			if mismatches:
 				parts.append(_pdf_table(
 					_("POS reconciliation mismatches"),
-					[_("Detail")],
+					[_("Outlet"), _("Reference"), _("Folio"), _("Reason"), _("Difference")],
 					[
-						[_pdf_escape(mm.get("detail") or mm.get("message") or str(mm)) if isinstance(mm, dict) else _pdf_escape(mm)]
+						[
+							_pdf_escape(mm.get("outlet") or ""),
+							_pdf_escape(mm.get("reference") or ""),
+							_pdf_escape(mm.get("folio") or ""),
+							_pdf_escape(mm.get("reason") or mm.get("detail") or mm.get("message") or ""),
+							_pdf_money(
+								mm.get("difference") if mm.get("difference") is not None else mm.get("amount"),
+								currency,
+							),
+						]
+						if isinstance(mm, dict)
+						else ["", "", "", _pdf_escape(mm), "—"]
 						for mm in mismatches
 					],
+					numeric_cols={4},
 				))
 			till_rec = pos_audit.get("till_reconciliation") or []
 			if till_rec:
 				parts.append(_pdf_table(
 					_("Till reconciliation"),
-					[_("Till"), _("Expected"), _("Counted"), _("Variance")],
+					[_("Outlet"), _("Mode"), _("Direct tenders"), _("Expected"), _("Difference")],
 					[
 						[
 							_pdf_escape(t.get("outlet") or t.get("pos_profile") or t.get("name")),
+							_pdf_escape(t.get("mode") or ""),
+							_pdf_money(
+								t.get("direct_tenders") if t.get("direct_tenders") is not None else t.get("counted"),
+								currency,
+							),
 							_pdf_money(t.get("expected"), currency),
-							_pdf_money(t.get("counted"), currency),
-							_pdf_money(t.get("variance"), currency),
+							_pdf_money(
+								t.get("difference") if t.get("difference") is not None else t.get("variance"),
+								currency,
+							),
 						]
 						for t in till_rec
 					],
-					numeric_cols={1, 2, 3},
+					numeric_cols={2, 3, 4},
 				))
 
-		rev_centres = pack.get("revenue_centres") or []
-		if isinstance(rev_centres, list) and rev_centres:
+		rev_centres = pack.get("revenue_centres") or {}
+		if isinstance(rev_centres, dict):
+			for period_key, period_label in (("day", _("Day")), ("mtd", _("MTD"))):
+				bucket = rev_centres.get(period_key)
+				outlets_rows = bucket.get("outlets") if isinstance(bucket, dict) else []
+				if outlets_rows:
+					parts.append(_pdf_table(
+						f"{_('Revenue centres')} — {period_label}",
+						[_("Centre"), _("Net"), _("Tax"), _("Gross")],
+						[
+							[
+								_pdf_escape(rc.get("name") or rc.get("outlet") or rc.get("centre") or rc.get("department")),
+								_pdf_money(rc.get("total") if rc.get("total") is not None else rc.get("net"), currency),
+								_pdf_money(rc.get("tax"), currency),
+								_pdf_money(rc.get("gross_total") if rc.get("gross_total") is not None else rc.get("gross"), currency),
+							]
+							for rc in outlets_rows
+						],
+						numeric_cols={1, 2, 3},
+					))
+		elif isinstance(rev_centres, list) and rev_centres:
 			parts.append(_pdf_table(
 				_("Revenue centres"),
 				[_("Centre"), _("Net"), _("Tax"), _("Gross")],
 				[
 					[
-						_pdf_escape(rc.get("name") or rc.get("centre") or rc.get("department")),
-						_pdf_money(rc.get("net"), currency),
+						_pdf_escape(rc.get("name") or rc.get("outlet") or rc.get("centre") or rc.get("department")),
+						_pdf_money(rc.get("total") if rc.get("total") is not None else rc.get("net"), currency),
 						_pdf_money(rc.get("tax"), currency),
-						_pdf_money(rc.get("gross"), currency),
+						_pdf_money(rc.get("gross_total") if rc.get("gross_total") is not None else rc.get("gross"), currency),
 					]
 					for rc in rev_centres
 				],
@@ -2556,7 +2631,12 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 					[
 						[
 							_pdf_escape(c.get("label") or c.get("account")),
-							_pdf_money(c.get("pms_balance"), gl_cur),
+							_pdf_money(
+								c.get("subledger_balance")
+								if c.get("subledger_balance") is not None
+								else c.get("pms_balance"),
+								gl_cur,
+							),
 							_pdf_money(c.get("gl_balance"), gl_cur),
 							_pdf_money(c.get("variance"), gl_cur),
 						]
@@ -2607,7 +2687,7 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 				[_("Cashier"), _("Outlet"), _("Status")],
 				[
 					[
-						_pdf_escape(cs.get("cashier_id") or cs.get("user")),
+						_pdf_escape(cs.get("cashier_id") or cs.get("user_name") or cs.get("user")),
 						_pdf_escape(cs.get("outlet")),
 						_pdf_escape(cs.get("status")),
 					]
@@ -2620,7 +2700,7 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 				[_("Cashier"), _("Outlet"), _("Status"), _("Expected"), _("Counted"), _("Variance")],
 				[
 					[
-						_pdf_escape(cs.get("cashier_id") or cs.get("user")),
+						_pdf_escape(cs.get("cashier_id") or cs.get("user_name") or cs.get("user")),
 						_pdf_escape(cs.get("outlet")),
 						_pdf_escape(cs.get("status")),
 						_pdf_money(cs.get("expected_cash"), currency),
@@ -2656,24 +2736,49 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 				],
 			))
 		else:
-			parts.append(_pdf_table(
-				_("Cashier journal"),
-				[_("Time"), _("Room"), _("Guest"), _("Folio"), _("Code"), _("Cashier"), _("Amount")],
-				[
+			has_dc = any(
+				isinstance(j, dict) and (j.get("debit") is not None or j.get("credit") is not None)
+				for j in journal_lines
+			)
+			if has_dc:
+				parts.append(_pdf_table(
+					_("Cashier journal"),
+					[_("Time"), _("Room"), _("Guest"), _("Folio"), _("Code"), _("Cashier"), _("Debit"), _("Credit")],
 					[
-						_pdf_escape(j.get("time") or j.get("date") or ""),
-						_pdf_escape(j.get("room") or ""),
-						_pdf_escape(j.get("guest_name") or ""),
-						_pdf_escape(j.get("folio") or ""),
-						_pdf_escape(j.get("transaction_code") or ""),
-						_pdf_escape(j.get("cashier") or j.get("user") or ""),
-						_pdf_money(j.get("amount") if j.get("amount") is not None else j.get("total"), currency),
-					]
-					for j in journal_lines
-					if isinstance(j, dict)
-				],
-				numeric_cols={6},
-			))
+						[
+							_pdf_escape(j.get("time") or j.get("date") or ""),
+							_pdf_escape(j.get("room") or ""),
+							_pdf_escape(j.get("guest_name") or ""),
+							_pdf_escape(j.get("folio") or ""),
+							_pdf_escape(j.get("transaction_code") or ""),
+							_pdf_escape(j.get("cashier") or j.get("user") or ""),
+							_pdf_money(j.get("debit"), currency),
+							_pdf_money(j.get("credit"), currency),
+						]
+						for j in journal_lines
+						if isinstance(j, dict)
+					],
+					numeric_cols={6, 7},
+				))
+			else:
+				parts.append(_pdf_table(
+					_("Cashier journal"),
+					[_("Time"), _("Room"), _("Guest"), _("Folio"), _("Code"), _("Cashier"), _("Amount")],
+					[
+						[
+							_pdf_escape(j.get("time") or j.get("date") or ""),
+							_pdf_escape(j.get("room") or ""),
+							_pdf_escape(j.get("guest_name") or ""),
+							_pdf_escape(j.get("folio") or ""),
+							_pdf_escape(j.get("transaction_code") or ""),
+							_pdf_escape(j.get("cashier") or j.get("user") or ""),
+							_pdf_money(j.get("amount") if j.get("amount") is not None else j.get("total"), currency),
+						]
+						for j in journal_lines
+						if isinstance(j, dict)
+					],
+					numeric_cols={6},
+				))
 
 	no_shows = pack.get("no_shows") or []
 	if no_shows:
@@ -2693,7 +2798,7 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 			[_("Type"), _("Detail")],
 			[
 				[_pdf_escape(e.get("kind") or e.get("code") or _("Exception")),
-				 _pdf_escape(e.get("detail") or e.get("message") or str(e))]
+				 _pdf_escape(e.get("detail") or e.get("message") or e.get("reason") or e.get("title") or "")]
 				if isinstance(e, dict) else [_("Exception"), _pdf_escape(e)]
 				for e in exceptions
 			],
