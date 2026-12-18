@@ -96,7 +96,7 @@ def _block(doc, row, charge, entry):
 			return "This charge is a reversal or has already been voided."
 		_bundle_rows, is_included_child = _package_bundle_context(doc, row)
 		if is_included_child:
-			return "Included package elements cannot be voided separately; correct or void the bundled room night instead."
+			return frappe._("Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.")
 	elif row.get("payment_entry") or row.get("reversal_of"):
 		return "ERP-booked receipt. Ask Finance to review the Payment Entry and its allocations. " + JOURNAL
 	elif row.payment_kind == "Security Deposit":
@@ -350,6 +350,19 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 			return {**out, "removed": first["removed"], "reversal": first["reversal"]}
 		return void_charge(folio, name, why, correction=metadata, approver=approver, strict_log=strict_log)
 
+	from kamra.folio import _line_tax
+
+	bundle_amount_home = (
+		float(
+			sum(
+				abs(Decimal(str(r.get("amount") or 0)) + _line_tax(r, Decimal(str(r.get("amount") or 0))))
+				for r in bundle_rows
+			)
+		)
+		if charge
+		else amount or opts["residual"]
+	)
+
 	if charge and audited_night is not None:
 		# Verify audited-night sign-off (manager_resign gate, Finance/Hotel Admin ONLY,
 		# agent refused with KMR-STAY-002) BEFORE entering a savepoint so wrong supervisor
@@ -362,6 +375,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 			reason=why,
 			supervisor_user=supervisor_user,
 			supervisor_pin=supervisor_pin,
+			amount_home=bundle_amount_home,
 		)
 		metadata = dict(idempotency_key=key, correction_signature=signature, correction_approved_by=approved)
 		with payment_savepoint():
@@ -379,11 +393,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 				)
 			return _exec_void(metadata, approver=approved, strict_log=True)
 
-	amount_home = (
-		sum(abs(r.amount + (r.gst_amount or 0)) for r in bundle_rows)
-		if charge
-		else amount or opts["residual"]
-	)
+	amount_home = bundle_amount_home
 	g = approval_policy.gate(doc.property, "corrections",
 		legacy_required=bool(not charge or reason.requires_supervisor or any(_prior_posting(doc, r) for r in bundle_rows)),
 		amount_home=amount_home)

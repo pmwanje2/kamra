@@ -2895,10 +2895,13 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 	_pin_guard(folio, pin)
 	prop = frappe.db.get_value("Folio", folio, "property")
 
+	from decimal import Decimal
+
 	from kamra import stay_window
 	from kamra.business_date import get_business_date
-	from kamra.folio import payment_savepoint, void_charge
+	from kamra.folio import _line_tax, payment_savepoint, void_charge
 	from kamra.ledger import require_reason
+	from kamra.package_folio import inclusive_bundle_sibling_rows, parse_package_charge_key
 
 	charge_fields = [
 		"name", "charge_type", "stay_date", "posting_date", "amount",
@@ -2918,16 +2921,46 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 			for_update=for_update,
 		)
 
+	def _resolve_pkg_bundle(row, *, for_update: bool = False):
+		parsed = parse_package_charge_key((row or {}).get("idempotency_key") or "")
+		if not parsed:
+			return None, [row] if row else []
+		from kamra.packages import folio_package_inclusion_maps
+
+		fdoc = frappe.get_doc("Folio", folio, for_update=for_update)
+		_mode, allow_inc, el_inc, _pkg_names = folio_package_inclusion_maps(fdoc)
+		_, touched = inclusive_bundle_sibling_rows(
+			fdoc.charges, [row["name"]], allowance_included=allow_inc, element_included=el_inc,
+		)
+		bnames = touched.get(row["name"]) or [row["name"]]
+		if len(bnames) > 1 and parsed[1] != "room":
+			frappe.throw(_(
+				"Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact."
+			))
+		by_name = {c.name: c for c in fdoc.charges}
+		rows = [by_name[n] for n in bnames if n in by_name]
+		return fdoc, (rows or [row])
+
+	def _bundle_audited_and_gross(prop_name: str, rows):
+		if not prop_name or not rows:
+			return None, None
+		bdate = get_business_date(prop_name)
+		audited = next(
+			(d for d in (stay_window.is_audited_night_charge(r, bdate) for r in rows) if d is not None),
+			None,
+		)
+		gross = float(
+			sum(abs(Decimal(str(r.get("amount") or 0)) + _line_tax(r, Decimal(str(r.get("amount") or 0)))) for r in rows)
+		)
+		return audited, gross
+
 	# Pre-check audited-night sign-off BEFORE snapshot retry / savepoint so wrong
 	# supervisor PIN attempts persist and are never retried.
 	approver = None
 	waiver = None
 	pre_row = _load_charge(for_update=False) if prop else None
-	pre_audited = (
-		stay_window.is_audited_night_charge(pre_row, get_business_date(prop))
-		if (prop and pre_row)
-		else None
-	)
+	_pre_doc, pre_bundle = _resolve_pkg_bundle(pre_row, for_update=False) if (prop and pre_row) else (None, [])
+	pre_audited, bundle_amount_home = _bundle_audited_and_gross(prop, pre_bundle) if (prop and pre_row) else (None, None)
 	if pre_audited is not None:
 		effective_reason = (reason or "").strip() or (reason_code or "").strip()
 		approver, waiver = stay_window.verify_audited_void_signoff(
@@ -2938,6 +2971,7 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 			reason=effective_reason,
 			supervisor_user=supervisor_user,
 			supervisor_pin=supervisor_pin,
+			amount_home=bundle_amount_home,
 		)
 
 	reason_text = require_reason(
@@ -2950,10 +2984,15 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 			_lock_folio_scope(folios=[folio])
 			locked_prop = frappe.db.get_value("Folio", folio, "property") or prop
 			locked_row = _load_charge(for_update=True) if locked_prop else None
-			locked_audited = (
-				stay_window.is_audited_night_charge(locked_row, get_business_date(locked_prop))
+			locked_doc, locked_bundle = (
+				_resolve_pkg_bundle(locked_row, for_update=True)
 				if (locked_prop and locked_row)
-				else None
+				else (None, [])
+			)
+			locked_audited, locked_gross = (
+				_bundle_audited_and_gross(locked_prop, locked_bundle)
+				if (locked_prop and locked_row)
+				else (None, None)
 			)
 			# Re-verify under lock if the business date rolled between pre-check and lock acquisition.
 			if locked_audited is not None and approver is None:
@@ -2965,6 +3004,7 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 					reason=str(reason_text),
 					supervisor_user=supervisor_user,
 					supervisor_pin=supervisor_pin,
+					amount_home=locked_gross,
 				)
 			if waiver and locked_audited is not None:
 				from kamra import approval_policy
@@ -2980,6 +3020,18 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 					amount=waiver["amount"],
 					after={"approver": waiver["approver"], "charge_row": charge_row, "stay_date": str(locked_audited)},
 				)
+			if locked_doc is not None and len(locked_bundle) > 1:
+				from kamra.folio import void_charges
+
+				out = void_charges(
+					locked_doc,
+					[r.name for r in locked_bundle],
+					str(reason_text),
+					approver=approver,
+					strict_log=bool(locked_audited is not None),
+				)
+				first = out["reversals"][0]
+				return {**out, "removed": first["removed"], "reversal": first["reversal"]}
 			return void_charge(
 				folio,
 				charge_row,
@@ -6642,6 +6694,8 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 		package_names=pkg_names,
 		unit=unit,
 		include_voided=True,
+		target_charges=Decimal(str(folio_dict["charges_total"])) if (currency_rounded or acct_tax["by_head"] is not None) else None,
+		target_tax=Decimal(str(folio_dict["tax_total"])) if (currency_rounded or acct_tax["by_head"] is not None) else None,
 	)
 	row_bundles = pkg_proj["row_bundle_map"]
 	for line in lines:

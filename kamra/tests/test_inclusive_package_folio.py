@@ -372,7 +372,7 @@ class TestBundleAtomicControls(unittest.TestCase):
 		self.assertIn('"Package Element"', pkg_src)
 
 		# P2 #2: api.void_folio_charge must inspect bundle context, block included children, and void full bundle
-		self.assertIn("_package_bundle_context", api_src)
+		self.assertIn("_resolve_pkg_bundle", api_src)
 		self.assertIn("void_charges(", api_src)
 
 		# P3 #1: Refusal strings in folio.py & corrections.py must match kamra/translations/fr.csv verbatim

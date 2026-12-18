@@ -214,6 +214,8 @@ def build_commercial_folio_projection(
 	package_names: dict[tuple[str, str], str] | None = None,
 	unit: Decimal = Decimal("0.01"),
 	include_voided: bool = False,
+	target_charges: Decimal | None = None,
+	target_tax: Decimal | None = None,
 ) -> dict[str, Any]:
 	"""Build commercial guest-facing lines & summary without altering GL/tax truth."""
 	mode = display_mode if display_mode in DISPLAY_MODES else "Inclusive"
@@ -351,12 +353,33 @@ def build_commercial_folio_projection(
 		slot["total"] += _dec(ln["total"])
 		slot["lines"] += 1
 
+	for slot in by_head.values():
+		slot["amount"] = _quantize(slot["amount"], unit)
+		slot["tax"] = Decimal(0) if abs(slot["tax"]) <= Decimal("1e-9") else _quantize(slot["tax"], unit)
+
+	if by_head and target_charges is not None:
+		target_c = _quantize(_dec(target_charges), unit)
+		amt_residual = target_c - sum((s["amount"] for s in by_head.values()), Decimal(0))
+		if amt_residual:
+			taxed_slots = [s for s in by_head.values() if abs(s["tax"]) > Decimal("1e-9")]
+			amt_pool = taxed_slots or list(by_head.values())
+			dom_amt = max(amt_pool, key=lambda h: (abs(h["amount"]), abs(h["tax"]), h["head"]))
+			dom_amt["amount"] += amt_residual
+	if by_head and target_tax is not None:
+		target_t = _quantize(_dec(target_tax), unit)
+		tax_residual = target_t - sum((s["tax"] for s in by_head.values()), Decimal(0))
+		if tax_residual:
+			taxed_slots = [s for s in by_head.values() if abs(s["tax"]) > Decimal("1e-9")]
+			if taxed_slots:
+				dom_tax = max(taxed_slots, key=lambda h: (abs(h["tax"]), abs(h["amount"]), h["head"]))
+				dom_tax["tax"] += tax_residual
+
 	summary_list = [
 		{
 			"head": slot["head"],
-			"amount": float(_quantize(slot["amount"], unit)),
-			"tax": float(_quantize(slot["tax"], unit)),
-			"total": float(_quantize(slot["total"], unit)),
+			"amount": float(slot["amount"]),
+			"tax": float(slot["tax"]),
+			"total": float(slot["amount"] + slot["tax"]),
 			"lines": slot["lines"],
 			"service_code": slot["service_code"],
 		}

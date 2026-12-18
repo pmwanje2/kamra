@@ -3333,7 +3333,9 @@ def _split_line(src, charge_row: str, credit: bool):
 
 	parsed_pkg = parse_package_charge_key(row.get("idempotency_key") or "")
 	if parsed_pkg and parsed_pkg[1] != "room":
-		frappe.throw(frappe._("A package element line can't be split."))
+		frappe.throw(frappe._(
+			"Package night lines can't be split apart. Move the full room night together or adjust the stay's rate."
+		))
 	if parsed_pkg:
 		_mode, allow_inc, el_inc, _pkg_names = folio_package_inclusion_maps(src)
 		missing_sibs, _ = inclusive_bundle_sibling_rows(
@@ -3341,7 +3343,7 @@ def _split_line(src, charge_row: str, credit: bool):
 		)
 		if missing_sibs:
 			frappe.throw(frappe._(
-				"An inclusive package night can't be split; move the bundled night whole or post an allowance."
+				"Package night lines can't be split apart. Move the full room night together or adjust the stay's rate."
 			))
 	sign = -1 if credit else 1
 	base = Decimal(str(row.amount or 0)) * sign

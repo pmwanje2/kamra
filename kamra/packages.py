@@ -1339,6 +1339,7 @@ def folio_package_inclusion_maps(
 	package_names: dict[tuple[str, str], str] = {}
 	res_cache: dict[str, object] = {res.name: res} if res else {}
 	hp_cache: dict[str, str | None] = {}
+	hp_elements_cache: dict[str, list[dict]] = {}
 	for rname, days in pkg_dates_by_res.items():
 		origin = res_cache.get(rname)
 		if origin is None and frappe.db.get_value("Reservation", rname, "property") == prop_name:
@@ -1355,6 +1356,14 @@ def folio_package_inclusion_maps(
 						{"name": pkg_id, "property": prop_name},
 						"package_name",
 					)
+				if pkg_id not in hp_elements_cache:
+					hp_elements_cache[pkg_id] = frappe.get_all(
+						"Package Element",
+						filters={"parent": pkg_id, "parenttype": "Holiday Package"},
+						fields=["name", "included_in_rate"],
+					)
+				for el in hp_elements_cache[pkg_id]:
+					element_included.setdefault(el.name, 1 if cint(el.get("included_in_rate")) else 0)
 				if hp_cache[pkg_id]:
 					package_names[(rname, day)] = hp_cache[pkg_id]
 					continue
