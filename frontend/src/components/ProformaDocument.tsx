@@ -13,6 +13,7 @@ interface EstimateLine {
   description?: string | null
   charge_type?: string
   total: number
+  included_elements?: string[]
 }
 
 export interface Proforma {
@@ -30,7 +31,9 @@ export interface Proforma {
       room_type_name?: string | null; check_in?: string; check_out?: string; nights?: number }
     document?: { date: string }
     projected_lines: EstimateLine[]
+    commercial_projected_lines?: EstimateLine[]
     lines?: EstimateLine[]
+    commercial_lines?: EstimateLine[]
     estimate: { grand_total: number; balance: number }
     payments?: Array<{ row: string; posting_date: string; amount: number; mode: string; mode_label?: string
       reference?: string | null; receipt_no?: string; payment_entry?: string }>
@@ -65,8 +68,9 @@ export function ProformaDocument({ payload, canDeliver = payload.invoice.can_del
     const [, scale] = decimalRatio(n)
     return fmtMoney(n, property, scale.toString().length - 1)
   }
-  const posted = payload.invoice.lines ?? folio.charges
-  const lines = [...posted, ...payload.invoice.projected_lines]
+  const posted = payload.invoice.commercial_lines ?? payload.invoice.lines ?? folio.charges
+  const projected = payload.invoice.commercial_projected_lines ?? payload.invoice.projected_lines
+  const lines = [...posted, ...projected]
   return <article className="space-y-5 rounded-lg bg-surface p-4 text-ink sm:p-6 print:p-0">
     {canDeliver && <div className="flex flex-wrap items-center gap-3 print:hidden">
       <a className="font-medium text-accent-ink underline" download
@@ -88,7 +92,7 @@ export function ProformaDocument({ payload, canDeliver = payload.invoice.can_del
     <table className="w-full text-start text-sm">
       <thead><tr><th className="text-start">{t("Date")}</th><th className="text-start">{t("Description")}</th><th className="text-end">{t("Amount")}</th></tr></thead>
       <tbody>{lines.map((line, i) => <tr key={i} className="border-t border-line"><td>{formatDate(line.stay_date || line.posting_date)}</td>
-        <td>{line.description || line.charge_type}{i >= posted.length && <small className="ms-2 text-muted-ink">{t("Projected")}</small>}</td><td className="text-end tabular-nums">{amount(line.total)}</td></tr>)}</tbody>
+        <td>{line.description || line.charge_type}{line.included_elements?.length ? <small className="ms-2 text-muted-ink">{t("Includes {items}", { items: line.included_elements.join(", ") })}</small> : null}{i >= posted.length && <small className="ms-2 text-muted-ink">{t("Projected")}</small>}</td><td className="text-end tabular-nums">{amount(line.total)}</td></tr>)}</tbody>
     </table>
     <section><h2 className="font-semibold">{t("Deposits and payments received")}</h2>
       <ul>{payments?.map(p => <li key={p.row || p.receipt_no || p.payment_entry} className="flex flex-wrap justify-between gap-2 border-b border-line py-1 text-sm">

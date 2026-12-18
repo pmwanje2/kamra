@@ -8767,5 +8767,11 @@
   "Only some unmatched vouchers are shown. Review the full ledger in Accounting.": "Seules certaines pièces non rapprochées sont affichées. Consultez le grand livre complet dans Comptabilité.",
   "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.": "Si un encaissement est sans lien avec un folio, annulez-le et enregistrez-le sur le folio du client, affectez-le à une facture ouverte ou reclassez-le dans un compte d’avances hors hôtellerie.",
   "Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.": "Comparez chaque pièce au folio. Demandez au service financier de corriger l’écriture d’origine et de relancer le rapprochement.",
-  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "Au {date}, {n} groupes de contrôle du grand livre présentent un écart inexpliqué de {amount}. Examinez les pièces non rapprochées {vouchers} et expliquez comment rapprocher chacune."
+  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "Au {date}, {n} groupes de contrôle du grand livre présentent un écart inexpliqué de {amount}. Examinez les pièces non rapprochées {vouchers} et expliquez comment rapprocher chacune.",
+  "Itemized": "Détaillé",
+  "Includes {items}": "Inclut {items}",
+  "Show package breakdown": "Afficher le détail du forfait",
+  "Hide package breakdown": "Masquer le détail du forfait",
+  "Included in room rate": "Inclus dans le tarif de la chambre",
+  "Package breakdown": "Détail du forfait"
 }

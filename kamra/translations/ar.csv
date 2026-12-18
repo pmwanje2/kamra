@@ -3447,3 +3447,9 @@ Only some unmatched vouchers are shown. Review the full ledger in Accounting.,ت
 "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.",إذا لم ترتبط الدفعة بحساب النزيل، فألغها وسجّلها في حسابه، أو خصصها لفاتورة مفتوحة، أو أعد تصنيفها في حساب دفعات مقدمة خارج نطاق الفندق.
 Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,قارن كل مستند بحساب النزيل. اطلب من المالية تصحيح القيد الأصلي وإعادة المطابقة.
 "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.",في {date}، يوجد فرق غير مفسر قدره {amount} في {n} من مجموعات حسابات المراقبة بدفتر الأستاذ العام. افحص المستندات غير المطابقة {vouchers} واشرح كيفية تسوية كل منها.
+Includes {0},يشمل {0}
+Package night lines must move together with their room charge so the bundle and allowance stay intact.,يجب نقل بنود ليلة الباقة مع رسوم الغرفة معاً للحفاظ على سلامة الباقة والرصيد.
+Voiding an inclusive package night must reverse the room charge and its included package elements together.,يجب أن يعكس إلغاء ليلة الباقة الشاملة رسوم الغرفة وعناصر الباقة المشمولة معاً.
+Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,لا يمكن تصحيح رسوم الباقة المشمولة بشكل منفصل. عدّل سعر الإقامة أو ألغِ ليلة الغرفة كاملة.
+Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,لا يمكن تقسيم بنود ليلة الباقة. انقل ليلة الغرفة كاملة معاً أو عدّل سعر الإقامة.
+Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,لا يمكن إلغاء عناصر الباقة المشمولة بشكل منفصل. ألغِ ليلة الغرفة الأصلية بدلاً من ذلك للحفاظ على سلامة الباقة.

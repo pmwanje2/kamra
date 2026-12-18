@@ -1286,22 +1286,23 @@ def package_allowance_summary(reservation: str) -> dict:
 	}
 
 
-@frappe.whitelist()
-@require_roles("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "Kamra Agent")
-def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
-	"""Guest-facing projection of a folio in Inclusive or Separate Add-on mode without mutating GL rows."""
-	if not frappe.db.exists("Folio", folio):
-		frappe.throw(_("Folio {0} not found.").format(folio), frappe.DoesNotExistError)
-	fdoc = frappe.get_doc("Folio", folio)
-	assert_property_access(fdoc.property)
+def folio_package_inclusion_maps(
+	fdoc,
+	res=None,
+	extra_lines=None,
+) -> tuple[str, dict[str, int], dict[str, int], dict[tuple[str, str], str]]:
+	"""Resolve `(default_display_mode, allowance_included, element_included, package_names)` for a Folio."""
+	from kamra.package_folio import parse_package_charge_key
 
-	res = frappe.get_doc("Reservation", fdoc.reservation) if fdoc.get("reservation") else None
+	prop_name = fdoc.get("property")
+	folio_res = fdoc.get("reservation")
+	if res is None and folio_res and frappe.db.exists("Reservation", folio_res):
+		res = frappe.get_doc("Reservation", folio_res)
+		if res.property != prop_name:
+			res = None
 	pkg_doc = active_package_for_reservation(res) if res else None
-	package_names = {}
 
-	if display_mode and display_mode in DISPLAY_MODES:
-		mode = display_mode
-	elif res and res.get("package_display_mode") in DISPLAY_MODES:
+	if res and res.get("package_display_mode") in DISPLAY_MODES:
 		mode = res.package_display_mode
 	elif pkg_doc and pkg_doc.get("folio_display_mode") in DISPLAY_MODES:
 		mode = pkg_doc.folio_display_mode
@@ -1312,113 +1313,113 @@ def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
 	if pkg_doc:
 		for el in pkg_doc.get("elements") or []:
 			element_included[el.name] = 1 if cint(el.get("included_in_rate")) else 0
-	allowance_included: dict[str, int] = {}
+
+	res_names: set[str] = set()
 	if res:
+		res_names.add(res.name)
+	pkg_dates_by_res: dict[str, set[str]] = {}
+	for c in [*(fdoc.get("charges") or []), *(extra_lines or [])]:
+		parsed = parse_package_charge_key(c.get("idempotency_key") or "")
+		if parsed:
+			rname, _part_id, scope = parsed
+			res_names.add(rname)
+			stay_day = str(c.get("stay_date") or c.get("posting_date") or ("" if scope == "stay" else scope))
+			pkg_dates_by_res.setdefault(rname, set()).add(stay_day)
+
+	allowance_included: dict[str, int] = {}
+	if res_names:
 		for rpa in frappe.get_all(
 			"Reservation Package Allowance",
-			filters={"reservation": res.name, "property": fdoc.property},
+			filters={"reservation": ("in", sorted(res_names)), "property": prop_name},
 			fields=["idempotency_key", "included_in_rate"],
 		):
 			if rpa.get("idempotency_key"):
 				allowance_included[rpa.idempotency_key] = 1 if cint(rpa.get("included_in_rate")) else 0
 
-	voided = {c.reversal_of for c in fdoc.charges if c.get("reversal_of")}
-	live_charges = [
-		c for c in fdoc.charges
-		if not c.get("reversal_of") and c.name not in voided
-	]
+	package_names: dict[tuple[str, str], str] = {}
+	res_cache: dict[str, object] = {res.name: res} if res else {}
+	hp_cache: dict[str, str | None] = {}
+	for rname, days in pkg_dates_by_res.items():
+		origin = res_cache.get(rname)
+		if origin is None and frappe.db.get_value("Reservation", rname, "property") == prop_name:
+			origin = frappe.get_doc("Reservation", rname)
+			res_cache[rname] = origin
+		if not origin:
+			continue
+		for day in days:
+			pkg_id = reservation_package_id(origin, day)
+			if pkg_id:
+				if pkg_id not in hp_cache:
+					hp_cache[pkg_id] = frappe.db.get_value(
+						"Holiday Package",
+						{"name": pkg_id, "property": prop_name},
+						"package_name",
+					)
+				if hp_cache[pkg_id]:
+					package_names[(rname, day)] = hp_cache[pkg_id]
+					continue
+			active = active_package_for_reservation(origin, day)
+			if active and active.get("package_name"):
+				package_names[(rname, day)] = active.package_name
+			if active:
+				for el in active.get("elements") or []:
+					element_included.setdefault(el.name, 1 if cint(el.get("included_in_rate")) else 0)
 
+	return mode, allowance_included, element_included, package_names
+
+
+def assert_bundle_atomic_selection(fdoc, row_names, *, action: str = "move") -> tuple[list[str], dict[str, list[str]]]:
+	"""Fail closed if a move/void selection splits a live inclusive package night."""
+	from kamra.package_folio import inclusive_bundle_sibling_rows
+
+	_mode, allowance_included, element_included, _pkg_names = folio_package_inclusion_maps(fdoc)
+	missing, touched = inclusive_bundle_sibling_rows(
+		fdoc.get("charges") or [],
+		row_names,
+		allowance_included=allowance_included,
+		element_included=element_included,
+	)
+	if missing:
+		if action == "void":
+			frappe.throw(_(
+				"Voiding an inclusive package night must reverse the room charge and its included package elements together."
+			))
+		frappe.throw(_(
+			"Package night lines must move together with their room charge so the bundle and allowance stay intact."
+		))
+	return missing, touched
+
+
+@frappe.whitelist()
+@require_roles("Front Desk", "Finance", "Night Auditor", "Hotel Admin", "Kamra Agent")
+def package_folio_view(folio: str, display_mode: str | None = None) -> dict:
+	"""Guest-facing projection of a folio in Inclusive or Separate Add-on mode without mutating GL rows."""
+	from kamra.package_folio import build_commercial_folio_projection
+
+	if not frappe.db.exists("Folio", folio):
+		frappe.throw(_("Folio {0} not found.").format(folio), frappe.DoesNotExistError)
+	fdoc = frappe.get_doc("Folio", folio)
+	assert_property_access(fdoc.property)
+
+	default_mode, allowance_included, element_included, package_names = folio_package_inclusion_maps(fdoc)
+	mode = display_mode if display_mode in DISPLAY_MODES else default_mode
 	unit = minor_unit(fdoc.property)
-
-	def _line_dict(c) -> dict:
-		return {
-			"name": c.name,
-			"posting_date": str(c.posting_date or ""),
-			"stay_date": str(c.get("stay_date") or c.posting_date or ""),
-			"charge_type": c.charge_type,
-			"transaction_code": c.transaction_code,
-			"description": c.description,
-			"qty": flt(c.qty or 1),
-			"rate": float(_quantize(c.rate or 0, unit)),
-			"amount": float(_quantize(c.amount or 0, unit)),
-			"gst_amount": float(_quantize(c.gst_amount or 0, unit)),
-			"total": float(_quantize(c.total or c.amount or 0, unit)),
-			"idempotency_key": c.get("idempotency_key") or "",
-			"bundled": False,
-		}
-
-	if mode == "Separate Add-on":
-		return {
-			"folio": fdoc.name,
-			"currency": home_currency(fdoc.property),
-			"display_mode": mode,
-			"lines": [_line_dict(c) for c in live_charges],
-		}
-
-	# Inclusive mode: roll up room + included package elements for each (reservation, stay_date)
-	bundles: dict[tuple[str, str], dict] = {}
-	ordered_lines: list[dict] = []
-	for c in live_charges:
-		key = c.get("idempotency_key") or ""
-		parts = key.split(":")
-		is_pkg = len(parts) == 4 and parts[0] == "pkg"
-		part_id = parts[2] if is_pkg else ""
-		include_in_bundle = is_pkg and (
-			part_id == "room"
-			or allowance_included.get(key, element_included.get(part_id, 1)) == 1
-		)
-		if include_in_bundle:
-			bkey = (parts[1], str(c.get("stay_date") or c.posting_date))
-			if bkey not in bundles:
-				origin = res if res and res.name == bkey[0] else None
-				if not origin and frappe.db.get_value("Reservation", bkey[0], "property") == fdoc.property:
-					origin = frappe.get_doc("Reservation", bkey[0])
-				pkg_id = reservation_package_id(origin, bkey[1]) if origin else None
-				if pkg_id not in package_names:
-					package_names[pkg_id] = frappe.db.get_value("Holiday Package",
-						{"name": pkg_id, "property": fdoc.property}, "package_name") if pkg_id else None
-				pkg_name = package_names[pkg_id] or _("Package")
-				bundle = {
-					"name": f"bundle:{bkey[0]}:{bkey[1]}",
-					"posting_date": str(c.posting_date),
-					"stay_date": bkey[1],
-					"charge_type": "Room",
-					"transaction_code": "1000",
-					"description": f"Package Stay — {pkg_name} ({bkey[1]})",
-					"qty": 1,
-					"rate": Decimal(0),
-					"amount": Decimal(0),
-					"gst_amount": Decimal(0),
-					"total": Decimal(0),
-					"bundled": True,
-					"breakdown": [],
-				}
-				bundles[bkey] = bundle
-				ordered_lines.append(bundle)
-			bundle = bundles[bkey]
-			amt = _quantize(c.amount or 0, unit)
-			gst = _quantize(c.gst_amount or 0, unit)
-			tot = _quantize(c.total or (amt + gst), unit)
-			bundle["amount"] += amt
-			bundle["rate"] += amt
-			bundle["gst_amount"] += gst
-			bundle["total"] += tot
-			bundle["breakdown"].append(_line_dict(c))
-		else:
-			ordered_lines.append(_line_dict(c))
-
-	for line in ordered_lines:
-		if line.get("bundled"):
-			line["rate"] = float(_quantize(line["rate"], unit))
-			line["amount"] = float(_quantize(line["amount"], unit))
-			line["gst_amount"] = float(_quantize(line["gst_amount"], unit))
-			line["total"] = float(_quantize(line["total"], unit))
-
+	proj = build_commercial_folio_projection(
+		fdoc.charges,
+		display_mode=mode,
+		allowance_included=allowance_included,
+		element_included=element_included,
+		package_names=package_names,
+		unit=unit,
+		include_voided=False,
+	)
 	return {
 		"folio": fdoc.name,
 		"currency": home_currency(fdoc.property),
-		"display_mode": mode,
-		"lines": ordered_lines,
+		"display_mode": proj["display_mode"],
+		"has_inclusive_packages": proj["has_inclusive_packages"],
+		"lines": proj["commercial_lines"],
+		"summary_by_head": proj["commercial_summary_by_head"],
 	}
 
 

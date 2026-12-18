@@ -8265,5 +8265,11 @@
   "Only some unmatched vouchers are shown. Review the full ledger in Accounting.": "仅显示部分未匹配的凭证。请在会计模块查看完整总账。",
   "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.": "对于未关联客账的收款，请撤销后重新记入客账、分配到未结发票，或重分类到非酒店预收款科目。",
   "Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.": "逐一将凭证与客账核对。请财务部门更正原始过账并重新对账。",
-  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "{date} 有 {n} 个总账统驭科目组存在未解释差额 {amount}。请检查未匹配的凭证 {vouchers} 并说明如何逐一对账。"
+  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "{date} 有 {n} 个总账统驭科目组存在未解释差额 {amount}。请检查未匹配的凭证 {vouchers} 并说明如何逐一对账。",
+  "Itemized": "分项显示",
+  "Includes {items}": "包含 {items}",
+  "Show package breakdown": "显示套餐明细",
+  "Hide package breakdown": "隐藏套餐明细",
+  "Included in room rate": "包含在房价内",
+  "Package breakdown": "套餐明细"
 }

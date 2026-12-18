@@ -201,16 +201,16 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
         mode = (params?.display_mode as "Inclusive" | "Separate Add-on") || "Inclusive"
         return { ok: true, package_display_mode: mode }
       }
-      if (method === "kamra.api.list_folios") {
-        return {
-          folios: [
-            { name: "FOLIO-2026-02896", status: "Open", folio_type: "Guest", window_no: 1, balance: 373892, grand_total: 373892 },
-            { name: "FOLIO-2026-02897", status: "Open", folio_type: "Company", window_no: 2, balance: 0, grand_total: 0 },
-          ],
-        }
+      if (method === "kamra.api.reservation_folios") {
+        return [
+          { name: "FOLIO-2026-02896", status: "Open", folio_type: "Guest", window_no: 1, balance: 373892, grand_total: 373892 },
+          { name: "FOLIO-2026-02897", status: "Open", folio_type: "Company", window_no: 2, balance: 0, grand_total: 0 },
+        ]
       }
       if (method === "kamra.packages.package_allowance_summary") return { rows: [], totals: { allocated: 38000, used: 38000, remaining: 0, breakage: 0 }, ledger_in_sync: true }
       if (method === "kamra.api.transfer_folio_charges") return { ok: true }
+      if (method === "kamra.api.linked_records") return null
+      if (method === "kamra.api.list_allowance_requests") return { requests: [] }
       return {}
     })
   }

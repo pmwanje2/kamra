@@ -8295,5 +8295,11 @@
   "Only some unmatched vouchers are shown. Review the full ledger in Accounting.": "تظهر بعض المستندات غير المطابقة فقط. راجع دفتر الأستاذ بالكامل في المحاسبة.",
   "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.": "إذا لم ترتبط الدفعة بحساب النزيل، فألغها وسجّلها في حسابه، أو خصصها لفاتورة مفتوحة، أو أعد تصنيفها في حساب دفعات مقدمة خارج نطاق الفندق.",
   "Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.": "قارن كل مستند بحساب النزيل. اطلب من المالية تصحيح القيد الأصلي وإعادة المطابقة.",
-  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "في {date}، يوجد فرق غير مفسر قدره {amount} في {n} من مجموعات حسابات المراقبة بدفتر الأستاذ العام. افحص المستندات غير المطابقة {vouchers} واشرح كيفية تسوية كل منها."
+  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "في {date}، يوجد فرق غير مفسر قدره {amount} في {n} من مجموعات حسابات المراقبة بدفتر الأستاذ العام. افحص المستندات غير المطابقة {vouchers} واشرح كيفية تسوية كل منها.",
+  "Itemized": "مفصّل",
+  "Includes {items}": "يشمل {items}",
+  "Show package breakdown": "عرض تفاصيل الباقة",
+  "Hide package breakdown": "إخفاء تفاصيل الباقة",
+  "Included in room rate": "مشمول في سعر الغرفة",
+  "Package breakdown": "تفاصيل الباقة"
 }

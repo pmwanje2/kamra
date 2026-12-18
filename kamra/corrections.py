@@ -63,6 +63,22 @@ def posted_payment_action(row, posted_reference=None):
 	return None
 
 
+def _package_bundle_context(doc, row):
+	"""Return `(bundle_rows, is_included_child)` for a charge row on `doc`."""
+	from kamra.package_folio import inclusive_bundle_sibling_rows, parse_package_charge_key
+	from kamra.packages import folio_package_inclusion_maps
+
+	_mode, allow_inc, el_inc, _pkg_names = folio_package_inclusion_maps(doc)
+	_missing, touched = inclusive_bundle_sibling_rows(
+		doc.charges, [row.name], allowance_included=allow_inc, element_included=el_inc,
+	)
+	bnames = touched.get(row.name) or [row.name]
+	parsed = parse_package_charge_key(row.get("idempotency_key") or "")
+	is_child = bool(len(bnames) > 1 and parsed and parsed[1] != "room")
+	by_name = {c.name: c for c in doc.charges}
+	return [by_name[n] for n in bnames if n in by_name], is_child
+
+
 def _block(doc, row, charge, entry):
 	if (
 		doc.status != "Open"
@@ -78,6 +94,9 @@ def _block(doc, row, charge, entry):
 	if charge:
 		if row.get("reversal_of") or any(c.get("reversal_of") == row.name for c in doc.charges):
 			return "This charge is a reversal or has already been voided."
+		_bundle_rows, is_included_child = _package_bundle_context(doc, row)
+		if is_included_child:
+			return "Included package elements cannot be voided separately; correct or void the bundled room night instead."
 	elif row.get("payment_entry") or row.get("reversal_of"):
 		return "ERP-booked receipt. Ask Finance to review the Payment Entry and its allocations. " + JOURNAL
 	elif row.payment_kind == "Security Deposit":
@@ -145,9 +164,16 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 
 	balance = settlement_balance(doc)
 	blocked = _block(doc, row, charge, entry)
-	prior = _prior_posting(doc, row)
+	bundle_rows = _package_bundle_context(doc, row)[0] if charge else [row]
+	prior = any(_prior_posting(doc, r) for r in bundle_rows) if charge else _prior_posting(doc, row)
 	audited_night = (
-		stay_window.is_audited_night_charge(row, get_business_date(doc.property))
+		next(
+			(
+				d for d in (stay_window.is_audited_night_charge(r, get_business_date(doc.property)) for r in bundle_rows)
+				if d is not None
+			),
+			None,
+		)
 		if charge
 		else None
 	)
@@ -181,7 +207,11 @@ def _options(doc, row, charge, entry, session, refund_amount=None):
 		else:
 			category = "Void" if charge else "Refund" if action == "partial_refund" else "Payment Reversal"
 			codes = list_reason_codes(category)
-			amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else float(residual)
+			amount_home = (
+				sum(abs(r.amount + (r.gst_amount or 0)) for r in bundle_rows)
+				if charge
+				else float(residual)
+			)
 			if action == "partial_refund":
 				amount_home = refund_cap if refund_amount is None else refund_amount
 			if charge and audited_night is not None:
@@ -244,7 +274,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	from kamra.api import _refund_folio_payment
 	from kamra.authz import require_cashier_pin, verify_supervisor
 	from kamra.cashier import authorized_posting_mode, record_cashier_txn, require_open_session
-	from kamra.folio import _recalculate, reconcile_reservation_advance, settlement_balance, void_charge
+	from kamra.folio import _recalculate, reconcile_reservation_advance, settlement_balance, void_charge, void_charges
 	from kamra.ledger import home_currency, record_payment_ledger
 	from kamra.localization import assert_payment_mode
 	from kamra.pricing import _minor_unit
@@ -296,11 +326,30 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	from kamra.folio import payment_savepoint
 
 	why = f"{code}: {note.strip()}"
+	bundle_rows = _package_bundle_context(doc, row)[0] if charge else [row]
+	bundle_row_names = [r.name for r in bundle_rows]
 	audited_night = (
-		stay_window.is_audited_night_charge(row, get_business_date(doc.property))
+		next(
+			(
+				d for d in (stay_window.is_audited_night_charge(r, get_business_date(doc.property)) for r in bundle_rows)
+				if d is not None
+			),
+			None,
+		)
 		if charge
 		else None
 	)
+
+	def _exec_void(metadata, *, approver=None, strict_log=False):
+		if len(bundle_row_names) > 1:
+			out = void_charges(
+				doc, bundle_row_names, why, correction=metadata,
+				approver=approver, strict_log=strict_log,
+			)
+			first = out["reversals"][0]
+			return {**out, "removed": first["removed"], "reversal": first["reversal"]}
+		return void_charge(folio, name, why, correction=metadata, approver=approver, strict_log=strict_log)
+
 	if charge and audited_night is not None:
 		# Verify audited-night sign-off (manager_resign gate, Finance/Hotel Admin ONLY,
 		# agent refused with KMR-STAY-002) BEFORE entering a savepoint so wrong supervisor
@@ -328,11 +377,15 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 					amount=audited_waiver["amount"],
 					after={"row": name, "approver": audited_waiver["approver"], "stay_date": str(audited_night)},
 				)
-			return void_charge(folio, name, why, correction=metadata, approver=approved, strict_log=True)
+			return _exec_void(metadata, approver=approved, strict_log=True)
 
-	amount_home = abs(row.amount + (row.gst_amount or 0)) if charge else amount or opts["residual"]
+	amount_home = (
+		sum(abs(r.amount + (r.gst_amount or 0)) for r in bundle_rows)
+		if charge
+		else amount or opts["residual"]
+	)
 	g = approval_policy.gate(doc.property, "corrections",
-		legacy_required=bool(not charge or reason.requires_supervisor or _prior_posting(doc, row)),
+		legacy_required=bool(not charge or reason.requires_supervisor or any(_prior_posting(doc, r) for r in bundle_rows)),
 		amount_home=amount_home)
 	if g.reason == "agent_origin" or ((supervisor_user or supervisor_pin) and approval_policy.is_agent_origin()):
 		frappe.throw(frappe._("This folio correction needs a manager at the hotel screen."), frappe.PermissionError)
@@ -352,7 +405,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 			after={"row": name, "approver": approved})
 	metadata = dict(idempotency_key=key, correction_signature=signature, correction_approved_by=approved)
 	if charge:
-		return void_charge(folio, name, why, correction=metadata)
+		return _exec_void(metadata)
 	amount = amount or opts["residual"]
 	repost = action == "reclassify_tender"
 	from kamra.masters import default_mode_for_tender, payment_tender_type

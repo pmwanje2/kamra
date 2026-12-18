@@ -2993,7 +2993,7 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 
 # lines a correction may not touch: a room night and its levy change through
 # the stay's rate (Kamra posts the rate adjustment), the rest are adjustments
-_UNCORRECTABLE = ("Room", "Room Levy", "Rate Adjustment", "Allowance",
+_UNCORRECTABLE = ("Room", "Meal Plan", "Room Levy", "Rate Adjustment", "Allowance",
                   "Discount", "Opening Balance", "Exchange Difference", "Payment Difference")
 
 
@@ -3239,10 +3239,16 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 	if any(c.corrects_row == orig.name for c in doc.charges):
 		frappe.throw(_("This line was already corrected. Correct the "
 		               "reposted line instead."))
+	from kamra.package_folio import parse_package_charge_key
+	parsed_pkg = parse_package_charge_key(orig.get("idempotency_key") or "")
+	if parsed_pkg and parsed_pkg[1] != "room":
+		frappe.throw(_(
+			"Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night."
+		))
 	if orig.charge_type in _UNCORRECTABLE or float(orig.amount or 0) <= 0:
 		message = _("A {0} line can't be corrected here. Room nights change through the stay's rate; "
 		            "reverse an allowance or discount with a charge.").format(_(orig.charge_type))
-		if orig.charge_type in ("Room", "Room Levy", "Rate Adjustment"):
+		if orig.charge_type in ("Room", "Meal Plan", "Room Levy", "Rate Adjustment"):
 			message += " " + _(_ROOM_RATE_GUIDANCE)
 		frappe.throw(message)
 	from kamra.ledger import (
@@ -4138,7 +4144,7 @@ def change_stay_company(reservation: str, reason: str,
 		if back:
 			if not guest:
 				frappe.throw(_("The guest has no open folio to take these charges."))
-			transfer_charges(doc.name, back, guest)
+			transfer_charges(doc.name, back, guest, allow_partial_package=True)
 			moved += len(back)
 		if out_total > 0:
 			from kamra.folio import split_charge
@@ -4156,7 +4162,7 @@ def change_stay_company(reservation: str, reason: str,
 		inbound = [c.name for c in live(gdoc)
 		           if c.charge_type != "Allowance" and company_pays(c)]
 		if inbound:
-			transfer_charges(guest, inbound, open_company_folio(res))
+			transfer_charges(guest, inbound, open_company_folio(res), allow_partial_package=True)
 			moved += len(inbound)
 	credit = None
 	if company and credit_applies(company):
@@ -6389,6 +6395,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 			"split_of": c.get("split_of"),
 			"reservation": c.get("reservation"),
 			"stay_date": str(c.stay_date) if c.get("stay_date") else None,
+			"idempotency_key": c.get("idempotency_key") or "",
 			"is_outlet_transfer": bool(c.get("source_ref") or (orig_charge and orig_charge.get("source_ref"))),
 		})
 		c_amount = Decimal(str(c.amount or 0))
@@ -6624,6 +6631,30 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 		is_void = is_void or sum(map(_money, notes)) >= _money(doc.grand_total)
 	guest = _invoice_guest(res) if res else {"name": doc.guest_name}
 	party, _recipient = _proforma_party(doc, res, bill_company, guest.get("email"))
+	from kamra.package_folio import build_commercial_folio_projection
+	from kamra.packages import folio_package_inclusion_maps
+	pkg_mode, allow_inc, el_inc, pkg_names = folio_package_inclusion_maps(doc, res)
+	pkg_proj = build_commercial_folio_projection(
+		lines,
+		display_mode=pkg_mode,
+		allowance_included=allow_inc,
+		element_included=el_inc,
+		package_names=pkg_names,
+		unit=unit,
+		include_voided=True,
+	)
+	row_bundles = pkg_proj["row_bundle_map"]
+	for line in lines:
+		meta = row_bundles.get(line["row"])
+		line["bundle_key"] = meta["bundle_key"] if meta else None
+		line["bundle_rows"] = list(meta["bundle_rows"]) if meta else [line["row"]]
+		line["package_included_child"] = bool(meta["package_included_child"]) if meta else False
+	summary_by_head_sorted = sorted(by_head.values(), key=lambda h: -h["total"])
+	commercial_summary_by_head = (
+		pkg_proj["commercial_summary_by_head"]
+		if pkg_proj["has_inclusive_packages"] and pkg_proj["display_mode"] == "Inclusive"
+		else summary_by_head_sorted
+	)
 	return {
 		"pending_refunds": pending_status(doc) if res and res.status == "Checked Out" else [],
 		"business_date": str(get_business_date(doc.property)),
@@ -6633,6 +6664,10 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 		**credit,
 		"currency_decimals": _settlement_places(raw_places, credit.get("settlement_balance", doc.balance)),
 		"lines": lines,
+		"commercial_lines": pkg_proj["commercial_lines"],
+		"commercial_summary_by_head": commercial_summary_by_head,
+		"package_display_mode": pkg_proj["display_mode"],
+		"has_inclusive_packages": pkg_proj["has_inclusive_packages"],
 		"payments": payments,
 		"statement": _folio_statement(lines, payments, places=places),
 		"allocations": _folio_allocations(doc.name, property=doc.property),
@@ -6736,7 +6771,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 			"booked_by_phone": res.get("booked_by_phone"),
 			"contact_preference": res.get("contact_preference"),
 		},
-		"summary_by_head": sorted(by_head.values(), key=lambda h: -h["total"]),
+		"summary_by_head": summary_by_head_sorted,
 		"tax_summary": tax_summary,
 		# kept for callers written against the pre-v2 shape
 		"gst_summary": gst_summary,
@@ -16660,9 +16695,14 @@ def _proforma_pdf(doc):
 		f"<p>{addressee}</p><p>{text(' · '.join(str(v) for v in stay_details if v))}</p>",
 		f"<table><thead><tr><th>{text(_('Date'))}</th><th>{text(_('Description'))}</th>",
 		f"<th>{text(_('Amount'))}</th></tr></thead><tbody>"]
-	posted = invoice.get("lines", folio.get("charges") or [])
-	for index, line in enumerate([*posted, *(invoice.get("projected_lines") or [])]):
+	posted = invoice.get("commercial_lines") or invoice.get("lines", folio.get("charges") or [])
+	projected = invoice.get("commercial_projected_lines")
+	if projected is None:
+		projected = invoice.get("projected_lines") or []
+	for index, line in enumerate([*posted, *projected]):
 		description = text(line.get("description") or line.get("charge_type"))
+		if line.get("included_elements"):
+			description += f" ({text(_('Includes {0}').format(', '.join(str(el) for el in line['included_elements'])))})"
 		if index >= len(posted):
 			description += f" ({text(_('Projected'))})"
 		body.append(f"<tr><td>{text(line.get('stay_date') or line.get('posting_date'))}</td><td>{description}</td><td>{money(line['total'])}</td></tr>")
