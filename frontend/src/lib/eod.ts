@@ -803,6 +803,7 @@ export interface PackResponse {
   pack: Pack | null
   message?: string
   can_rebuild?: boolean
+  default_print_orientation?: "auto" | "landscape" | "portrait"
 }
 
 export const eodOverview = () =>

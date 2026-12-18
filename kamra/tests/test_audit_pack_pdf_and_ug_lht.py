@@ -119,10 +119,32 @@ def _install_frappe_stub():
 	sys.modules["frappe.core.doctype"] = doctype_mod
 	sys.modules["frappe.core.doctype.user_permission"] = up_pkg
 	sys.modules["frappe.core.doctype.user_permission.user_permission"] = up_mod
-	return ("frappe",)
+	return (
+		"frappe",
+		"frappe.utils",
+		"frappe.utils.pdf",
+		"frappe.core",
+		"frappe.core.doctype",
+		"frappe.core.doctype.user_permission",
+		"frappe.core.doctype.user_permission.user_permission",
+	)
 
 
+_PRE_EXISTING_KAMRA = {k for k in sys.modules if k == "kamra" or k.startswith("kamra.")}
 _INSTALLED = _install_frappe_stub()
+
+
+def tearDownModule():
+	if _INSTALLED:
+		for key in _INSTALLED:
+			sys.modules.pop(key, None)
+		kamra_pkg = sys.modules.get("kamra")
+		for key in list(sys.modules):
+			if key.startswith("kamra.") and key not in _PRE_EXISTING_KAMRA and not key.startswith("kamra.tests"):
+				sys.modules.pop(key, None)
+				sub = key.split(".", 2)[1]
+				if kamra_pkg is not None and hasattr(kamra_pkg, sub):
+					delattr(kamra_pkg, sub)
 
 import frappe  # noqa: E402
 from kamra import crs, dashboards, erp_bridge, hooks, localization, night_audit, settings  # noqa: E402

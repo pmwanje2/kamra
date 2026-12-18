@@ -20,6 +20,15 @@ DEFAULT_TIMEZONE = "Africa/Kampala"
 DEFAULT_NATIONALITY = "Ugandan"
 HOME_COUNTRY_ISO3 = "UGA"
 ROOM_LEVY_LABEL = "Local Hotel Tax"
+# Uganda Local Governments Act (Hotel Tax): UGX 2,000 per occupied room-night,
+# non-VATable and carved inside VAT-inclusive tariffs. On ERP bridge sites
+# `room_levy_per_night` is applied once ERPNext Transaction Code 1310 ->
+# Liability Item Default is seeded (TAX-CODE-002).
+DEFAULT_ROOM_LEVY_PER_NIGHT = 2000.0
+SETTING_DEFAULTS = {
+	"room_levy_taxable": 0,
+	"room_levy_inclusive": 1,
+}
 VAT_INVOICE_TITLE = "Tax Invoice"
 PAYMENT_MODES = ["Cash", "Card", "Bank Transfer", "Mobile Money"]
 INSTANT_PAYMENT_MODES = ["Mobile Money"]

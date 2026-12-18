@@ -28,6 +28,7 @@ vi.mock("../../lib/auth", () => ({
 
 import { AuditPackView } from "../AuditPack"
 import { sheetPrintWidth } from "../../components/audit-pack/StructuredPack"
+import indexCss from "../../index.css?raw"
 
 describe("AuditPack Print all width measurement on v1 packs (P3-5)", () => {
   let host: HTMLDivElement
@@ -114,10 +115,10 @@ describe("AuditPack Print all width measurement on v1 packs (P3-5)", () => {
     }
   })
 
-  it("treats all 4 structured audit sheets including Manager's Report as wide (landscape)", () => {
+  it("keeps wide sheets landscape in Auto while leaving Manager's Report narrow for Auto picker parity", () => {
     expect(sheetPrintWidth["Night Audit"]).toBe("wide")
     expect(sheetPrintWidth["POS & Outlets"]).toBe("wide")
-    expect(sheetPrintWidth["Manager's Report"]).toBe("wide")
+    expect(sheetPrintWidth["Manager's Report"]).toBe("narrow")
     expect(sheetPrintWidth["Reconciliation Proof"]).toBe("wide")
   })
 
@@ -187,50 +188,9 @@ describe("AuditPack Print all width measurement on v1 packs (P3-5)", () => {
     }
   })
 
-  it("applies compact density attribute for 9-13 column tables so wide audit tables auto-fit in print", async () => {
-    auditPackMock.mockResolvedValue({
-      audit: "AUDIT-2026-12-17-THI",
-      has_pack: true,
-      can_rebuild: false,
-      run: { status: "Completed" },
-      pack: {
-        version: 1,
-        figures_hidden: false,
-        property: "Prop A",
-        business_date: "2026-12-17",
-        currency: "UGX",
-        currency_symbol: "UGX ",
-        reports: [{ key: "cashier_summary" }],
-        cashier_sessions: [
-          {
-            cashier_id: "Nampomba",
-            outlet: "Front desk",
-            status: "Closed",
-            opening_float: 0,
-            cash: 100000,
-            card: 0,
-            paid_outs: 0,
-            expected_cash: 100000,
-            counted_cash: 100000,
-            variance: 0,
-          },
-        ],
-      },
-    })
-
-    const root = createRoot(host)
-    try {
-      await act(async () => {
-        root.render(<AuditPackView audit="AUDIT-2026-12-17-THI" embedded />)
-      })
-      await act(async () => {
-        await Promise.resolve()
-      })
-      const table = host.querySelector("table")
-      expect(table).not.toBeNull()
-      expect(table!.getAttribute("data-density")).toBe("compact")
-    } finally {
-      await act(async () => root.unmount())
-    }
+  it("applies tiered print auto-fit CSS for 9+ column tables in index.css without mutating historical table DOM", () => {
+    expect(indexCss).toContain("table:not([data-dense]):has(> thead > tr:first-child > th:nth-child(9))")
+    expect(indexCss).toContain("font-size: 8.5pt")
+    expect(indexCss).toContain("table[data-dense] { font-size: 8pt; }")
   })
 })

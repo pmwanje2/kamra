@@ -32,15 +32,18 @@ export function orientationCss(o: "landscape" | "portrait" | null): string {
   return ""
 }
 
-export function storedOrientation(reportKey: string): PrintOrientation {
+export function storedOrientation(
+  reportKey: string,
+  defaultChoice: PrintOrientation = "auto",
+): PrintOrientation {
   try {
-    if (typeof window === "undefined") return "auto"
+    if (typeof window === "undefined") return defaultChoice
     const value = window.localStorage.getItem(`${STORAGE_PREFIX}.${reportKey}`)
     if (value === "auto" || value === "landscape" || value === "portrait") return value
   } catch {
     // Ignore storage errors in restricted browsing contexts.
   }
-  return "auto"
+  return defaultChoice
 }
 
 export function storeOrientation(reportKey: string, o: PrintOrientation): void {
@@ -80,9 +83,10 @@ export function printWithOrientation(opts: {
   width?: PrintWidth
   root?: ParentNode
   choice?: PrintOrientation
+  defaultChoice?: PrintOrientation
   delayMs?: number
 }): void {
-  const choice = opts.choice ?? storedOrientation(opts.reportKey)
+  const choice = opts.choice ?? storedOrientation(opts.reportKey, opts.defaultChoice ?? "auto")
   const width =
     opts.width ??
     (opts.root ? measureWidth(opts.root) : typeof document !== "undefined" ? measureWidth(document) : "narrow")
