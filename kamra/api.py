@@ -2895,10 +2895,13 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 	_pin_guard(folio, pin)
 	prop = frappe.db.get_value("Folio", folio, "property")
 
+	from decimal import Decimal
+
 	from kamra import stay_window
 	from kamra.business_date import get_business_date
-	from kamra.folio import payment_savepoint, void_charge
+	from kamra.folio import _line_tax, payment_savepoint, void_charge
 	from kamra.ledger import require_reason
+	from kamra.package_folio import inclusive_bundle_sibling_rows, parse_package_charge_key
 
 	charge_fields = [
 		"name", "charge_type", "stay_date", "posting_date", "amount",
@@ -2918,16 +2921,46 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 			for_update=for_update,
 		)
 
+	def _resolve_pkg_bundle(row, *, for_update: bool = False):
+		parsed = parse_package_charge_key((row or {}).get("idempotency_key") or "")
+		if not parsed:
+			return None, [row] if row else []
+		from kamra.packages import folio_package_inclusion_maps
+
+		fdoc = frappe.get_doc("Folio", folio, for_update=for_update)
+		_mode, allow_inc, el_inc, _pkg_names = folio_package_inclusion_maps(fdoc)
+		_, touched = inclusive_bundle_sibling_rows(
+			fdoc.charges, [row["name"]], allowance_included=allow_inc, element_included=el_inc,
+		)
+		bnames = touched.get(row["name"]) or [row["name"]]
+		if len(bnames) > 1 and parsed[1] != "room":
+			frappe.throw(_(
+				"Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact."
+			))
+		by_name = {c.name: c for c in fdoc.charges}
+		rows = [by_name[n] for n in bnames if n in by_name]
+		return fdoc, (rows or [row])
+
+	def _bundle_audited_and_gross(prop_name: str, rows):
+		if not prop_name or not rows:
+			return None, None
+		bdate = get_business_date(prop_name)
+		audited = next(
+			(d for d in (stay_window.is_audited_night_charge(r, bdate) for r in rows) if d is not None),
+			None,
+		)
+		gross = float(
+			sum(abs(Decimal(str(r.get("amount") or 0)) + _line_tax(r, Decimal(str(r.get("amount") or 0)))) for r in rows)
+		)
+		return audited, gross
+
 	# Pre-check audited-night sign-off BEFORE snapshot retry / savepoint so wrong
 	# supervisor PIN attempts persist and are never retried.
 	approver = None
 	waiver = None
 	pre_row = _load_charge(for_update=False) if prop else None
-	pre_audited = (
-		stay_window.is_audited_night_charge(pre_row, get_business_date(prop))
-		if (prop and pre_row)
-		else None
-	)
+	_pre_doc, pre_bundle = _resolve_pkg_bundle(pre_row, for_update=False) if (prop and pre_row) else (None, [])
+	pre_audited, bundle_amount_home = _bundle_audited_and_gross(prop, pre_bundle) if (prop and pre_row) else (None, None)
 	if pre_audited is not None:
 		effective_reason = (reason or "").strip() or (reason_code or "").strip()
 		approver, waiver = stay_window.verify_audited_void_signoff(
@@ -2938,6 +2971,7 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 			reason=effective_reason,
 			supervisor_user=supervisor_user,
 			supervisor_pin=supervisor_pin,
+			amount_home=bundle_amount_home,
 		)
 
 	reason_text = require_reason(
@@ -2950,10 +2984,15 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 			_lock_folio_scope(folios=[folio])
 			locked_prop = frappe.db.get_value("Folio", folio, "property") or prop
 			locked_row = _load_charge(for_update=True) if locked_prop else None
-			locked_audited = (
-				stay_window.is_audited_night_charge(locked_row, get_business_date(locked_prop))
+			locked_doc, locked_bundle = (
+				_resolve_pkg_bundle(locked_row, for_update=True)
 				if (locked_prop and locked_row)
-				else None
+				else (None, [])
+			)
+			locked_audited, locked_gross = (
+				_bundle_audited_and_gross(locked_prop, locked_bundle)
+				if (locked_prop and locked_row)
+				else (None, None)
 			)
 			# Re-verify under lock if the business date rolled between pre-check and lock acquisition.
 			if locked_audited is not None and approver is None:
@@ -2965,6 +3004,7 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 					reason=str(reason_text),
 					supervisor_user=supervisor_user,
 					supervisor_pin=supervisor_pin,
+					amount_home=locked_gross,
 				)
 			if waiver and locked_audited is not None:
 				from kamra import approval_policy
@@ -2980,6 +3020,18 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 					amount=waiver["amount"],
 					after={"approver": waiver["approver"], "charge_row": charge_row, "stay_date": str(locked_audited)},
 				)
+			if locked_doc is not None and len(locked_bundle) > 1:
+				from kamra.folio import void_charges
+
+				out = void_charges(
+					locked_doc,
+					[r.name for r in locked_bundle],
+					str(reason_text),
+					approver=approver,
+					strict_log=bool(locked_audited is not None),
+				)
+				first = out["reversals"][0]
+				return {**out, "removed": first["removed"], "reversal": first["reversal"]}
 			return void_charge(
 				folio,
 				charge_row,
@@ -2993,7 +3045,7 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 
 # lines a correction may not touch: a room night and its levy change through
 # the stay's rate (Kamra posts the rate adjustment), the rest are adjustments
-_UNCORRECTABLE = ("Room", "Room Levy", "Rate Adjustment", "Allowance",
+_UNCORRECTABLE = ("Room", "Meal Plan", "Room Levy", "Rate Adjustment", "Allowance",
                   "Discount", "Opening Balance", "Exchange Difference", "Payment Difference")
 
 
@@ -3239,10 +3291,16 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 	if any(c.corrects_row == orig.name for c in doc.charges):
 		frappe.throw(_("This line was already corrected. Correct the "
 		               "reposted line instead."))
+	from kamra.package_folio import parse_package_charge_key
+	parsed_pkg = parse_package_charge_key(orig.get("idempotency_key") or "")
+	if parsed_pkg and parsed_pkg[1] != "room":
+		frappe.throw(_(
+			"Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night."
+		))
 	if orig.charge_type in _UNCORRECTABLE or float(orig.amount or 0) <= 0:
 		message = _("A {0} line can't be corrected here. Room nights change through the stay's rate; "
 		            "reverse an allowance or discount with a charge.").format(_(orig.charge_type))
-		if orig.charge_type in ("Room", "Room Levy", "Rate Adjustment"):
+		if orig.charge_type in ("Room", "Meal Plan", "Room Levy", "Rate Adjustment"):
 			message += " " + _(_ROOM_RATE_GUIDANCE)
 		frappe.throw(message)
 	from kamra.ledger import (
@@ -4138,7 +4196,7 @@ def change_stay_company(reservation: str, reason: str,
 		if back:
 			if not guest:
 				frappe.throw(_("The guest has no open folio to take these charges."))
-			transfer_charges(doc.name, back, guest)
+			transfer_charges(doc.name, back, guest, allow_partial_package=True)
 			moved += len(back)
 		if out_total > 0:
 			from kamra.folio import split_charge
@@ -4156,7 +4214,7 @@ def change_stay_company(reservation: str, reason: str,
 		inbound = [c.name for c in live(gdoc)
 		           if c.charge_type != "Allowance" and company_pays(c)]
 		if inbound:
-			transfer_charges(guest, inbound, open_company_folio(res))
+			transfer_charges(guest, inbound, open_company_folio(res), allow_partial_package=True)
 			moved += len(inbound)
 	credit = None
 	if company and credit_applies(company):
@@ -6389,6 +6447,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 			"split_of": c.get("split_of"),
 			"reservation": c.get("reservation"),
 			"stay_date": str(c.stay_date) if c.get("stay_date") else None,
+			"idempotency_key": c.get("idempotency_key") or "",
 			"is_outlet_transfer": bool(c.get("source_ref") or (orig_charge and orig_charge.get("source_ref"))),
 		})
 		c_amount = Decimal(str(c.amount or 0))
@@ -6624,6 +6683,32 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 		is_void = is_void or sum(map(_money, notes)) >= _money(doc.grand_total)
 	guest = _invoice_guest(res) if res else {"name": doc.guest_name}
 	party, _recipient = _proforma_party(doc, res, bill_company, guest.get("email"))
+	from kamra.package_folio import build_commercial_folio_projection
+	from kamra.packages import folio_package_inclusion_maps
+	pkg_mode, allow_inc, el_inc, pkg_names = folio_package_inclusion_maps(doc, res)
+	pkg_proj = build_commercial_folio_projection(
+		lines,
+		display_mode=pkg_mode,
+		allowance_included=allow_inc,
+		element_included=el_inc,
+		package_names=pkg_names,
+		unit=unit,
+		include_voided=True,
+		target_charges=Decimal(str(folio_dict["charges_total"])) if (currency_rounded or acct_tax["by_head"] is not None) else None,
+		target_tax=Decimal(str(folio_dict["tax_total"])) if (currency_rounded or acct_tax["by_head"] is not None) else None,
+	)
+	row_bundles = pkg_proj["row_bundle_map"]
+	for line in lines:
+		meta = row_bundles.get(line["row"])
+		line["bundle_key"] = meta["bundle_key"] if meta else None
+		line["bundle_rows"] = list(meta["bundle_rows"]) if meta else [line["row"]]
+		line["package_included_child"] = bool(meta["package_included_child"]) if meta else False
+	summary_by_head_sorted = sorted(by_head.values(), key=lambda h: -h["total"])
+	commercial_summary_by_head = (
+		pkg_proj["commercial_summary_by_head"]
+		if pkg_proj["has_inclusive_packages"] and pkg_proj["display_mode"] == "Inclusive"
+		else summary_by_head_sorted
+	)
 	return {
 		"pending_refunds": pending_status(doc) if res and res.status == "Checked Out" else [],
 		"business_date": str(get_business_date(doc.property)),
@@ -6633,6 +6718,10 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 		**credit,
 		"currency_decimals": _settlement_places(raw_places, credit.get("settlement_balance", doc.balance)),
 		"lines": lines,
+		"commercial_lines": pkg_proj["commercial_lines"],
+		"commercial_summary_by_head": commercial_summary_by_head,
+		"package_display_mode": pkg_proj["display_mode"],
+		"has_inclusive_packages": pkg_proj["has_inclusive_packages"],
 		"payments": payments,
 		"statement": _folio_statement(lines, payments, places=places),
 		"allocations": _folio_allocations(doc.name, property=doc.property),
@@ -6736,7 +6825,7 @@ def folio_invoice(folio: str, allow_proforma_fallback: bool = False):
 			"booked_by_phone": res.get("booked_by_phone"),
 			"contact_preference": res.get("contact_preference"),
 		},
-		"summary_by_head": sorted(by_head.values(), key=lambda h: -h["total"]),
+		"summary_by_head": summary_by_head_sorted,
 		"tax_summary": tax_summary,
 		# kept for callers written against the pre-v2 shape
 		"gst_summary": gst_summary,
@@ -16660,9 +16749,14 @@ def _proforma_pdf(doc):
 		f"<p>{addressee}</p><p>{text(' · '.join(str(v) for v in stay_details if v))}</p>",
 		f"<table><thead><tr><th>{text(_('Date'))}</th><th>{text(_('Description'))}</th>",
 		f"<th>{text(_('Amount'))}</th></tr></thead><tbody>"]
-	posted = invoice.get("lines", folio.get("charges") or [])
-	for index, line in enumerate([*posted, *(invoice.get("projected_lines") or [])]):
+	posted = invoice.get("commercial_lines") or invoice.get("lines", folio.get("charges") or [])
+	projected = invoice.get("commercial_projected_lines")
+	if projected is None:
+		projected = invoice.get("projected_lines") or []
+	for index, line in enumerate([*posted, *projected]):
 		description = text(line.get("description") or line.get("charge_type"))
+		if line.get("included_elements"):
+			description += f" ({text(_('Includes {0}').format(', '.join(str(el) for el in line['included_elements'])))})"
 		if index >= len(posted):
 			description += f" ({text(_('Projected'))})"
 		body.append(f"<tr><td>{text(line.get('stay_date') or line.get('posting_date'))}</td><td>{description}</td><td>{money(line['total'])}</td></tr>")

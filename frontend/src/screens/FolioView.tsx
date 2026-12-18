@@ -17,7 +17,7 @@ import CreditRebillDialog from "../components/CreditRebillDialog"
 import { ResponsiveList, Popin } from "../components/ui/responsive-list"
 import { flushSync } from "react-dom"
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft, ArrowRightLeft, Printer, TriangleAlert } from "lucide-react"
+import { ArrowLeft, ArrowRightLeft, ChevronDown, ChevronRight, Printer, TriangleAlert } from "lucide-react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { formatDate, roomLabel } from "../lib/utils"
 import { printWithOrientation } from "../lib/print"
@@ -73,6 +73,43 @@ import {
 interface ChargedNightPreview {
   nights: { date: string; charged: number; new: number }[]
   requires_pin?: boolean
+}
+
+interface CommercialLine {
+  row: string
+  posting_date: string
+  stay_date?: string | null
+  charge_type: string
+  description: string | null
+  qty?: number
+  rate?: number
+  amount: number
+  gst_rate: number | null
+  gst_rates?: number[]
+  gst_amount: number
+  total: number
+  service_code?: string | null
+  transaction_code?: string | null
+  idempotency_key?: string | null
+  reversal_of?: string | null
+  split_of?: string | null
+  bundled?: boolean
+  bundle_key?: string | null
+  bundle_rows?: string[]
+  package_included_child?: boolean
+  included_elements?: string[]
+  breakdown?: {
+    row: string
+    posting_date?: string
+    stay_date?: string | null
+    charge_type: string
+    transaction_code?: string | null
+    description: string | null
+    amount: number
+    gst_rate: number | null
+    gst_amount: number
+    total: number
+  }[]
 }
 
 interface InvoiceData {
@@ -258,7 +295,25 @@ interface InvoiceData {
     gst_amount: number
     total: number
     service_code: string | null
+    transaction_code?: string | null
+    idempotency_key?: string | null
+    reversal_of?: string | null
+    split_of?: string | null
+    bundle_key?: string | null
+    bundle_rows?: string[]
+    package_included_child?: boolean
   }[]
+  commercial_lines?: CommercialLine[]
+  commercial_summary_by_head?: {
+    head: string
+    amount: number
+    tax: number
+    total: number
+    lines: number
+    service_code?: string | null
+  }[]
+  package_display_mode?: "Inclusive" | "Separate Add-on"
+  has_inclusive_packages?: boolean
   guest: {
     guest_id?: string
     name: string
@@ -515,6 +570,8 @@ function LiveFolioView() {
   })
   const taxPicked = useRef(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [expandedBundles, setExpandedBundles] = useState<Set<string>>(new Set())
+  const [displayModeBusy, setDisplayModeBusy] = useState(false)
   const [splitMode, setSplitMode] = useState<"auto" | "qty">("auto")
   const [partVal, setPartVal] = useState("")
   const [qtyVal, setQtyVal] = useState("1")
@@ -1708,16 +1765,110 @@ function LiveFolioView() {
               .filter((s) => s.status === "Open" && s.name !== folio.name)
               .map((s) => ({ ...s, balance: windowBalance(s) }))
             const editable = open
+            const activePkgMode: "Inclusive" | "Separate Add-on" =
+              data.package_display_mode === "Separate Add-on" ? "Separate Add-on" : "Inclusive"
+            const setPackageDisplayMode = async (mode: "Inclusive" | "Separate Add-on") => {
+              if (!stay.reservation || displayModeBusy || mode === activePkgMode) return
+              setDisplayModeBusy(true)
+              setError(null)
+              try {
+                await call("kamra.packages.set_reservation_package_display_mode", {
+                  reservation: stay.reservation,
+                  display_mode: mode,
+                })
+                setSelected(new Set())
+                setExpandedBundles(new Set())
+                load()
+              } catch (e) {
+                setError(serverError(e))
+              } finally {
+                setDisplayModeBusy(false)
+              }
+            }
+            const chargeByName = new Map(folio.charges.map((c) => [c.name, c]))
+            const displayLines: CommercialLine[] = data.commercial_lines ?? folio.charges.map((c) => {
+              const ln = lineByRow.get(c.name)
+              return {
+                row: c.name,
+                posting_date: c.posting_date,
+                stay_date: c.stay_date ?? ln?.stay_date ?? null,
+                charge_type: c.charge_type,
+                description: c.description,
+                qty: ln?.qty ?? c.qty ?? 1,
+                rate: ln?.rate ?? c.rate ?? c.amount,
+                amount: ln ? ln.amount : c.amount,
+                gst_rate: ln ? ln.gst_rate : c.gst_rate,
+                gst_amount: ln ? ln.gst_amount : c.gst_amount,
+                total: ln ? ln.total : c.total,
+                service_code: ln?.service_code ?? null,
+                transaction_code: c.transaction_code ?? ln?.transaction_code ?? null,
+                idempotency_key: c.idempotency_key ?? ln?.idempotency_key ?? null,
+                reversal_of: c.reversal_of ?? ln?.reversal_of ?? null,
+                split_of: c.split_of ?? ln?.split_of ?? null,
+                bundled: false,
+                bundle_key: ln?.bundle_key ?? null,
+                bundle_rows: ln?.bundle_rows ?? [c.name],
+                package_included_child: ln?.package_included_child ?? false,
+                included_elements: [],
+                breakdown: [],
+              }
+            })
             return (
               <>
+                {data.has_inclusive_packages && stay.reservation && canRequestCorrection && (
+                  <div className="mb-3 flex flex-wrap items-center justify-end gap-2 print:hidden">
+                    <span className="text-xs text-muted-ink">{t("Package breakdown")}:</span>
+                    <div
+                      role="group"
+                      aria-label={t("Package breakdown")}
+                      className="inline-flex rounded-lg border border-control bg-canvas p-0.5 text-xs"
+                    >
+                      <button
+                        type="button"
+                        data-package-display-mode="Inclusive"
+                        aria-pressed={activePkgMode === "Inclusive"}
+                        disabled={displayModeBusy}
+                        onClick={() => void setPackageDisplayMode("Inclusive")}
+                        className={
+                          "rounded-md px-2.5 py-1 transition-colors disabled:opacity-50 " +
+                          (activePkgMode === "Inclusive"
+                            ? "bg-surface font-medium text-ink shadow-xs"
+                            : "text-muted-ink hover:text-ink")
+                        }
+                      >
+                        {t("Inclusive")}
+                      </button>
+                      <button
+                        type="button"
+                        data-package-display-mode="Separate Add-on"
+                        aria-pressed={activePkgMode === "Separate Add-on"}
+                        disabled={displayModeBusy}
+                        onClick={() => void setPackageDisplayMode("Separate Add-on")}
+                        className={
+                          "rounded-md px-2.5 py-1 transition-colors disabled:opacity-50 " +
+                          (activePkgMode === "Separate Add-on"
+                            ? "bg-surface font-medium text-ink shadow-xs"
+                            : "text-muted-ink hover:text-ink")
+                        }
+                      >
+                        {t("Itemized")}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {open && selected.size > 0 && (() => {
                   const sel = folio.charges.filter((c) => selected.has(c.name))
                   const selTotal = sel.reduce((s, c) => s + (c.total || 0), 0)
                   const one = sel.length === 1 ? sel[0] : null
                   const oneLine = one ? lineByRow.get(one.name) : null
                   const rowQty = Number(oneLine?.qty ?? one?.qty ?? 1)
+                  const hasBundleRow = sel.some((c) => {
+                    const ln = lineByRow.get(c.name)
+                    const idem = c.idempotency_key ?? ln?.idempotency_key ?? ""
+                    return (ln?.bundle_rows?.length ?? 1) > 1 || Boolean(ln?.package_included_child) || idem.startsWith("pkg:")
+                  })
                   const canSplit =
-                    !!one && !one.source_ref && one.charge_type !== "Meal Plan" && (one.amount || 0) > 0
+                    !!one && !hasBundleRow && !one.source_ref && one.charge_type !== "Meal Plan" && (one.amount || 0) > 0
                   const canQtySplit = canSplit && rowQty > 1
                   const activeMode = splitMode === "qty" && canQtySplit ? "qty" : "auto"
 
@@ -2054,30 +2205,48 @@ function LiveFolioView() {
                           .map((l) => l.name as string),
                       )
                       const openBusinessDate = data.business_date || unusedPlan?.business_date || null
-                      return folio.charges.map((c, i) => {
-                      const voided = !!c.reversal_of || folio.charges.some((r) => r.reversal_of === c.name)
-                      const split = voided && (c.reversal_of
-                        ? !!c.split_of
-                        : folio.charges.some((r) => r.reversal_of === c.name && !!r.split_of))
-                      const isOrphanRow = !voided && orphanRowNames.has(c.name)
-                      const rowStayDate = c.stay_date ?? lineByRow.get(c.name)?.stay_date ?? null
-                      const auditedNightRow = !voided && isAuditedNightCharge(c, rowStayDate, openBusinessDate)
+                      return displayLines.map((rowLine, i) => {
+                      const c = chargeByName.get(rowLine.row)
+                      const bundleRows = rowLine.bundle_rows && rowLine.bundle_rows.length ? rowLine.bundle_rows : [rowLine.row]
+                      const isBundled = Boolean(rowLine.bundled && rowLine.bundle_key && (rowLine.breakdown?.length ?? 0) > 1)
+                      const isIncludedChild = Boolean(!isBundled && rowLine.package_included_child)
+                      const isExpanded = Boolean(isBundled && rowLine.bundle_key && expandedBundles.has(rowLine.bundle_key))
+                      const voided = Boolean(rowLine.reversal_of || c?.reversal_of || folio.charges.some((r) => r.reversal_of === rowLine.row))
+                      const split = voided && ((rowLine.reversal_of || c?.reversal_of)
+                        ? Boolean(rowLine.split_of || c?.split_of)
+                        : folio.charges.some((r) => r.reversal_of === rowLine.row && !!r.split_of))
+                      const isOrphanRow = !voided && bundleRows.some((rn) => orphanRowNames.has(rn))
+                      const rowStayDate = rowLine.stay_date ?? c?.stay_date ?? lineByRow.get(rowLine.row)?.stay_date ?? null
+                      const auditedNightRow = !voided && bundleRows.some((rn) => {
+                        const ch = chargeByName.get(rn)
+                        return ch ? isAuditedNightCharge(ch, ch.stay_date ?? lineByRow.get(rn)?.stay_date ?? null, openBusinessDate) : false
+                      })
+                      const allBundleSelected = bundleRows.every((rn) => selected.has(rn))
+                      const rateText = rowLine.gst_rate != null
+                        ? `${rowLine.gst_rate}%`
+                        : (rowLine.gst_rates ?? []).map((r) => `${r}%`).join(" / ")
                       return (
-                      <Fragment key={c.name ?? i}>
-                        <tr className={[voided && "text-muted-ink", isOrphanRow && "bg-warning-subtle/40", split && "print:hidden"]
-                          .filter(Boolean).join(" ") || undefined}>
+                      <Fragment key={rowLine.bundle_key && isBundled ? rowLine.bundle_key : (rowLine.row ?? i)}>
+                        <tr
+                          data-package-bundle-row={isBundled ? (rowLine.bundle_key ?? undefined) : undefined}
+                          data-package-included-child={isIncludedChild ? rowLine.row : undefined}
+                          className={[voided && "text-muted-ink", isOrphanRow && "bg-warning-subtle/40", split && "print:hidden"]
+                            .filter(Boolean).join(" ") || undefined}
+                        >
                           {open && (
                             <Popin label={t("Select")} importance="medium" className="py-2 pe-2 print:hidden">
-                              {!voided && <input
+                              {!voided && !isIncludedChild && <input
                                 type="checkbox"
                                 className="size-3.5 accent-focus"
                                 aria-label={t("Select charge")}
-                                checked={selected.has(c.name)}
+                                checked={allBundleSelected}
                                 onChange={(e) =>
                                   setSelected((prev) => {
                                     const next = new Set(prev)
-                                    if (e.target.checked) next.add(c.name)
-                                    else next.delete(c.name)
+                                    for (const rn of bundleRows) {
+                                      if (e.target.checked) next.add(rn)
+                                      else next.delete(rn)
+                                    }
                                     return next
                                   })
                                 }
@@ -2088,21 +2257,48 @@ function LiveFolioView() {
                             label={t("Date")}
                             importance="medium"
                             className="py-2 pe-3 text-muted-ink"
-                            title={rowStayDate && rowStayDate !== c.posting_date
+                            title={rowStayDate && rowStayDate !== rowLine.posting_date
                               ? t("Night of {stay} · posted {posted}", {
                                   stay: formatDate(rowStayDate),
-                                  posted: formatDate(c.posting_date),
+                                  posted: formatDate(rowLine.posting_date),
                                 })
                               : undefined}
                           >
-                            {rowStayDate && rowStayDate !== c.posting_date
+                            {rowStayDate && rowStayDate !== rowLine.posting_date
                               ? formatDate(rowStayDate)
-                              : formatDate(c.posting_date)}
+                              : formatDate(rowLine.posting_date)}
                           </Popin>
                           <Popin label={t("Item")} importance="high" className="py-2 pe-3">
-                            <span className="font-medium">{translate(c.charge_type === "Allowance" ? "Discount" : c.charge_type)}</span>
-                            {c.description && (
-                              <span className="text-muted-ink"> - {c.description === "Early Check-In Fee" ? translate("Early Check-In Fee") : c.description}</span>
+                            <span className="font-medium">{translate(rowLine.charge_type === "Allowance" ? "Discount" : rowLine.charge_type)}</span>
+                            {rowLine.description && (
+                              <span className="text-muted-ink"> - {rowLine.description === "Early Check-In Fee" ? translate("Early Check-In Fee") : rowLine.description}</span>
+                            )}
+                            {isBundled && rowLine.included_elements && rowLine.included_elements.length > 0 && (
+                              <span className="ms-1.5 inline-flex items-center rounded-full border border-line bg-canvas px-2 py-0.5 text-xs font-medium text-secondary-ink">
+                                {t("Includes {items}", { items: rowLine.included_elements.join(", ") })}
+                              </span>
+                            )}
+                            {isBundled && rowLine.bundle_key && (
+                              <button
+                                type="button"
+                                data-package-breakdown-toggle={rowLine.bundle_key}
+                                aria-expanded={isExpanded}
+                                aria-label={isExpanded ? t("Hide package breakdown") : t("Show package breakdown")}
+                                title={isExpanded ? t("Hide package breakdown") : t("Show package breakdown")}
+                                className="ms-1 inline-flex items-center rounded px-1 py-0.5 align-middle text-xs text-muted-ink hover:bg-subtle hover:text-ink print:hidden"
+                                onClick={() =>
+                                  setExpandedBundles((prev) => {
+                                    const next = new Set(prev)
+                                    if (rowLine.bundle_key) {
+                                      if (next.has(rowLine.bundle_key)) next.delete(rowLine.bundle_key)
+                                      else next.add(rowLine.bundle_key)
+                                    }
+                                    return next
+                                  })
+                                }
+                              >
+                                {isExpanded ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
+                              </button>
                             )}
                             {isOrphanRow && (
                               <span
@@ -2118,7 +2314,7 @@ function LiveFolioView() {
                                 {split ? t("status|Split") : t("Voided")}
                               </span>
                             )}
-                            {c.allowance_serial && (
+                            {c?.allowance_serial && (
                               <Link to={`/allowance-voucher/${encodeURIComponent(c.allowance_serial)}`}
                                 className="ms-1 font-mono text-xs text-accent-ink hover:underline print:text-muted-ink print:no-underline"
                                 title={t("Print voucher")}>
@@ -2128,40 +2324,58 @@ function LiveFolioView() {
                           </Popin>
                           {hasServiceCode && (
                             <td className="hidden py-2 pe-3 font-mono text-xs text-muted-ink print:table-cell">
-                              {lineByRow.get(c.name)?.service_code ?? ""}
+                              {rowLine.service_code ?? lineByRow.get(rowLine.row)?.service_code ?? ""}
                             </td>
                           )}
-                          {(() => {
-                            const ln = lineByRow.get(c.name)
-                            const amt = ln ? ln.amount : c.amount
-                            const rate = ln ? ln.gst_rate : c.gst_rate
-                            const tax = ln ? ln.gst_amount : c.gst_amount
-                            const tot = ln ? ln.total : c.total
-                            return (
-                              <>
-                                <Popin label={t("Amount")} importance="medium" className="py-2 pe-3 text-end">{fmt(amt)}</Popin>
-                                {showLineTax && <Popin label={`${docTaxLabel} %`} importance="medium" className="py-2 pe-3 text-end">{rate}%</Popin>}
-                                {showLineTax && <Popin label={docTaxLabel} importance="medium" className="py-2 pe-3 text-end">{fmt(tax)}</Popin>}
-                                <Popin label={t("Total")} importance="medium" className="py-2 text-end font-medium">{fmt(tot)}</Popin>
-                              </>
-                            )
-                          })()}
+                          <Popin label={t("Amount")} importance="medium" className="py-2 pe-3 text-end">{fmt(rowLine.amount)}</Popin>
+                          {showLineTax && <Popin label={`${docTaxLabel} %`} importance="medium" className="py-2 pe-3 text-end">{rateText}</Popin>}
+                          {showLineTax && <Popin label={docTaxLabel} importance="medium" className="py-2 pe-3 text-end">{fmt(rowLine.gst_amount)}</Popin>}
+                          <Popin label={t("Total")} importance="medium" className="py-2 text-end font-medium">{fmt(rowLine.total)}</Popin>
                           {editable && (
                             <Popin label={t("Actions")} importance="medium" className="relative whitespace-nowrap py-2 ps-3 text-end print:hidden">
-                              <ChargeActions
-                                folio={folio.name}
-                                row={c.name}
-                                property={folioProperty}
-                                businessDate={openBusinessDate}
-                                auditedNight={auditedNightRow}
-                                act={act}
-                                correct={canRequestCorrection && c.charge_type !== "Allowance" && !voided}
-                                onMove={open && !voided && !selected.has(c.name)
-                                  ? () => setSelected((prev) => new Set(prev).add(c.name)) : null}
-                              />
+                              {isIncludedChild ? (
+                                <span className="text-xs text-muted-ink">{t("Included in room rate")}</span>
+                              ) : (
+                                <ChargeActions
+                                  folio={folio.name}
+                                  row={rowLine.row}
+                                  property={folioProperty}
+                                  businessDate={openBusinessDate}
+                                  auditedNight={auditedNightRow}
+                                  act={act}
+                                  correct={canRequestCorrection && rowLine.charge_type !== "Allowance" && !voided}
+                                  onMove={open && !voided && !allBundleSelected
+                                    ? () => setSelected((prev) => {
+                                        const next = new Set(prev)
+                                        for (const rn of bundleRows) next.add(rn)
+                                        return next
+                                      })
+                                    : null}
+                                />
+                              )}
                             </Popin>
                           )}
                         </tr>
+                        {isExpanded && (rowLine.breakdown ?? []).map((part, pIdx) => (
+                          <tr
+                            key={`${rowLine.bundle_key}-${part.row || pIdx}`}
+                            data-package-breakdown-row="true"
+                            className="bg-canvas/70 text-xs text-muted-ink print:hidden"
+                          >
+                            {open && <td className="py-1.5 pe-2" />}
+                            <td className="py-1.5 pe-3 font-mono text-[11px]">{part.transaction_code ?? ""}</td>
+                            <td className="py-1.5 pe-3 ps-4">
+                              <span className="font-medium text-secondary-ink">{translate(part.charge_type)}</span>
+                              {part.description && <span> - {part.description}</span>}
+                            </td>
+                            {hasServiceCode && <td className="hidden py-1.5 pe-3 print:table-cell" />}
+                            <td className="py-1.5 pe-3 text-end tabular-nums">{fmt(part.amount)}</td>
+                            {showLineTax && <td className="py-1.5 pe-3 text-end tabular-nums">{part.gst_rate ?? 0}%</td>}
+                            {showLineTax && <td className="py-1.5 pe-3 text-end tabular-nums">{fmt(part.gst_amount)}</td>}
+                            <td className="py-1.5 text-end tabular-nums font-medium">{fmt(part.total)}</td>
+                            {editable && <td className="py-1.5 ps-3" />}
+                          </tr>
+                        ))}
                       </Fragment>
                       )
                     })})()}
@@ -2171,38 +2385,42 @@ function LiveFolioView() {
             )
           })()}
 
-          {(data.summary_by_head?.length ?? 0) > 1 && (
-            <div className="mb-6 break-inside-avoid rounded-xl bg-canvas px-4 py-3">
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-ink">
-                {t("Summary")}
-              </h3>
-              <table className="w-full text-sm">
-                <tbody>
-                  {data.summary_by_head.map((h) => (
-                    <tr key={h.head}>
-                      <td className="py-1">
-                        {translate(h.head)}
-                        <span className="ms-1.5 text-xs text-muted-ink">
-                          {t("{n} line{s}", { n: h.lines, s: h.lines === 1 ? "" : "s" })}
-                        </span>
-                      </td>
-                      <td className="py-1 text-end text-muted-ink">
-                        {amount(h.amount)}
-                      </td>
-                      {showLineTax && (
-                        <td className="py-1 text-end text-muted-ink">
-                          + {amount(h.tax)} {docTaxLabel.toLowerCase()}
+          {(() => {
+            const summaryHeads = data.commercial_summary_by_head ?? data.summary_by_head
+            if ((summaryHeads?.length ?? 0) <= 1) return null
+            return (
+              <div className="mb-6 break-inside-avoid rounded-xl bg-canvas px-4 py-3">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-ink">
+                  {t("Summary")}
+                </h3>
+                <table className="w-full text-sm">
+                  <tbody>
+                    {summaryHeads.map((h) => (
+                      <tr key={h.head}>
+                        <td className="py-1">
+                          {translate(h.head)}
+                          <span className="ms-1.5 text-xs text-muted-ink">
+                            {t("{n} line{s}", { n: h.lines, s: h.lines === 1 ? "" : "s" })}
+                          </span>
                         </td>
-                      )}
-                      <td className="py-1 text-end font-medium">
-                        {amount(h.total)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                        <td className="py-1 text-end text-muted-ink">
+                          {amount(h.amount)}
+                        </td>
+                        {showLineTax && (
+                          <td className="py-1 text-end text-muted-ink">
+                            + {amount(h.tax)} {docTaxLabel.toLowerCase()}
+                          </td>
+                        )}
+                        <td className="py-1 text-end font-medium">
+                          {amount(h.total)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          })()}
 
           <div className="mb-6 grid gap-6 sm:grid-cols-2">
             {taxed ? <div>

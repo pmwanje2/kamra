@@ -2628,3 +2628,9 @@ Only some unmatched vouchers are shown. Review the full ledger in Accounting.,�
 "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.",对于未关联客账的收款，请撤销后重新记入客账、分配到未结发票，或重分类到非酒店预收款科目。
 Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,逐一将凭证与客账核对。请财务部门更正原始过账并重新对账。
 "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.",{date} 有 {n} 个总账统驭科目组存在未解释差额 {amount}。请检查未匹配的凭证 {vouchers} 并说明如何逐一对账。
+Includes {0},包含 {0}
+Package night lines must move together with their room charge so the bundle and allowance stay intact.,套餐房晚明细必须与房费一并转移，以保持套餐组合与额度完整。
+Voiding an inclusive package night must reverse the room charge and its included package elements together.,作废含套餐房晚时，必须同时冲销房费及其包含的套餐项目。
+Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,包含在套餐内的费用不能单独更正。请调整住宿房价或作废整晚房费。
+Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,套餐房晚明细不可拆分。请整晚一并转移或调整住宿房价。
+Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,包含在套餐内的项目不能单独作废。请作废对应的主房晚以保持套餐组合完整。

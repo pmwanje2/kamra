@@ -3085,7 +3085,7 @@ def _assert_same_stay(src, dst):
 		frappe.throw("Folios belong to different stays.")
 
 
-def transfer_charges(from_folio: str, charge_rows: list, to_folio: str):
+def transfer_charges(from_folio: str, charge_rows: list, to_folio: str, *, allow_partial_package: bool = False):
 	"""Move several charge lines at once - one save per folio, so a
 	corporate re-bill of a whole stay is a single operation."""
 	from kamra.api import _lock_folio_scope
@@ -3093,7 +3093,7 @@ def transfer_charges(from_folio: str, charge_rows: list, to_folio: str):
 	src = frappe.get_doc("Folio", from_folio)
 	dst = frappe.get_doc("Folio", to_folio)
 	_assert_same_stay(src, dst)
-	move_charges(src, dst, charge_rows)
+	move_charges(src, dst, charge_rows, allow_partial_package=allow_partial_package)
 
 
 SHARE_CHARGE_FIELDS = ("share_room", "share_group", "share_snapshot")
@@ -3113,7 +3113,8 @@ def _require_movable_charge(row):
 
 @payment_savepoint()
 def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
-                 key: str | None = None, routing_instruction: str | None = None):
+                 key: str | None = None, routing_instruction: str | None = None,
+                 allow_partial_package: bool = False):
 	"""Take charge lines off one open folio and put them on another, ledger
 	and all. Callers decide whose bill a line may move to: transfer_charges
 	keeps it within a stay or group, pos.move_room_bill to the right room.
@@ -3129,6 +3130,19 @@ def move_charges(src, dst, charge_rows: list, reservation: str | None = None,
 	pairs = void_pairs(src)
 	if charge_rows and all(r in pairs for r in charge_rows):
 		frappe.throw("A voided line and its reversal stay on the folio they were posted to.")
+	if not allow_partial_package:
+		from kamra.package_folio import inclusive_bundle_sibling_rows
+		from kamra.packages import folio_package_inclusion_maps
+
+		live_selection = [r for r in charge_rows if r not in pairs]
+		_mode, allow_inc, el_inc, _pkg_names = folio_package_inclusion_maps(src)
+		missing, _ = inclusive_bundle_sibling_rows(
+			src.charges, live_selection, allowance_included=allow_inc, element_included=el_inc,
+		)
+		if missing:
+			frappe.throw(frappe._(
+				"Package night lines must move together with their room charge so the bundle and allowance stay intact."
+			))
 	batch = {}
 	if key:
 		from kamra.charge_transfer_receipts import selection_digest
@@ -3314,6 +3328,23 @@ def _split_line(src, charge_row: str, credit: bool):
 	if row.charge_type == "Meal Plan":
 		frappe.throw(frappe._("A package line (the meal plan posted with the room) "
 		                      "can't be split."))
+	from kamra.package_folio import inclusive_bundle_sibling_rows, parse_package_charge_key
+	from kamra.packages import folio_package_inclusion_maps
+
+	parsed_pkg = parse_package_charge_key(row.get("idempotency_key") or "")
+	if parsed_pkg and parsed_pkg[1] != "room":
+		frappe.throw(frappe._(
+			"Package night lines can't be split apart. Move the full room night together or adjust the stay's rate."
+		))
+	if parsed_pkg:
+		_mode, allow_inc, el_inc, _pkg_names = folio_package_inclusion_maps(src)
+		missing_sibs, _ = inclusive_bundle_sibling_rows(
+			src.charges, [row.name], allowance_included=allow_inc, element_included=el_inc,
+		)
+		if missing_sibs:
+			frappe.throw(frappe._(
+				"Package night lines can't be split apart. Move the full room night together or adjust the stay's rate."
+			))
 	sign = -1 if credit else 1
 	base = Decimal(str(row.amount or 0)) * sign
 	if base <= 0 or (credit and row.charge_type != "Allowance"):
@@ -3899,16 +3930,31 @@ def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None
 		seen.add(row_name)
 		targets.append(row)
 
+	from kamra.package_folio import inclusive_bundle_sibling_rows
+	from kamra.packages import folio_package_inclusion_maps
+
+	_mode, allow_inc, el_inc, _pkg_names = folio_package_inclusion_maps(folio)
+	missing_void_sibs, _ = inclusive_bundle_sibling_rows(
+		folio.charges, [r.name for r in targets], allowance_included=allow_inc, element_included=el_inc,
+	)
+	if missing_void_sibs:
+		frappe.throw(frappe._(
+			"Voiding an inclusive package night must reverse the room charge and its included package elements together."
+		))
+
 	from kamra.business_date import get_business_date
 	from kamra.ledger import _original_charge_entry, code_for_charge_type, record_charge_ledger
 
 	bd = get_business_date(folio.property)
 	appended = []
-	for row in targets:
+	for idx, row in enumerate(targets):
 		removed = {"charge_type": row.charge_type, "description": row.description,
 		           "amount": row.amount}
 		line = {**removed, "row": row.name, "posting_date": row.posting_date,
 		        "gst_rate": row.gst_rate, "reservation": row.get("reservation")}
+		row_correction = dict(correction or {})
+		if idx > 0 and row_correction.get("idempotency_key"):
+			row_correction["idempotency_key"] = f"{row_correction['idempotency_key']}:{idx}"[:140]
 		folio.append("charges", {
 			"posting_date": bd,
 			"stay_date": row.get("stay_date"),
@@ -3935,7 +3981,7 @@ def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None
 			"voided_by": frappe.session.user,
 			**{field: row.get(field) for field in SHARE_CHARGE_FIELDS},
 			**_contract_fx_trail(row),
-			**(correction or {}),
+			**row_correction,
 		})
 		rev_row = folio.charges[-1]
 		if row.get("transaction_code") in SETTLEMENT_CHARGE_TYPES:

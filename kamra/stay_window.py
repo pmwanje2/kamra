@@ -1602,13 +1602,17 @@ def verify_audited_void_signoff(
 	reason: str = "",
 	supervisor_user: str | None = None,
 	supervisor_pin: str | None = None,
+	amount_home: float | None = None,
 ) -> tuple[str, dict | None]:
 	"""Verify Finance or Hotel Admin sign-off for voiding an audited night charge (§9.2 / K3-08)."""
 	import kamra.folio as folio_mod
 
-	_line_tax = getattr(folio_mod, "_line_tax", _fallback_line_tax)
-	amt = _dec(row.get("amount"))
-	gross = float(abs(amt + _line_tax(row, amt)))
+	if amount_home is None:
+		_line_tax = getattr(folio_mod, "_line_tax", _fallback_line_tax)
+		amt = _dec(row.get("amount"))
+		gross = float(abs(amt + _line_tax(row, amt)))
+	else:
+		gross = float(abs(_dec(amount_home)))
 	return _verify_manager_signoff_core(
 		prop,
 		reference_doctype="Folio",

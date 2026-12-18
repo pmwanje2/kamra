@@ -8331,5 +8331,11 @@
   "Only some unmatched vouchers are shown. Review the full ledger in Accounting.": "Solo se muestran algunos comprobantes sin conciliar. Revise el mayor completo en Contabilidad.",
   "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.": "Si el cobro no está vinculado a un folio, anúlelo y regístrelo en el folio del huésped, asígnelo a una factura pendiente o reclasifíquelo en una cuenta de anticipos ajena al hotel.",
   "Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.": "Compare cada comprobante con el folio. Pida a Finanzas que corrija el asiento original y repita la conciliación.",
-  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "El {date}, hay una diferencia sin explicar de {amount} en {n} grupos de control del mayor. Revise los comprobantes pendientes {vouchers} e indique cómo conciliar cada uno."
+  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "El {date}, hay una diferencia sin explicar de {amount} en {n} grupos de control del mayor. Revise los comprobantes pendientes {vouchers} e indique cómo conciliar cada uno.",
+  "Itemized": "Desglosado",
+  "Includes {items}": "Incluye {items}",
+  "Show package breakdown": "Mostrar desglose del paquete",
+  "Hide package breakdown": "Ocultar desglose del paquete",
+  "Included in room rate": "Incluido en la tarifa de habitación",
+  "Package breakdown": "Desglose del paquete"
 }

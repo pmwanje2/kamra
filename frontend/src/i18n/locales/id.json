@@ -1801,5 +1801,12 @@
   "Only some unmatched vouchers are shown. Review the full ledger in Accounting.": "Hanya sebagian bukti yang belum cocok ditampilkan. Tinjau seluruh buku besar di Akuntansi.",
   "For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.": "Jika penerimaan tidak tertaut ke folio, batalkan dan catat di folio tamu, alokasikan ke faktur terbuka, atau klasifikasikan ulang ke akun uang muka nonhotel.",
   "Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.": "Bandingkan setiap bukti dengan folio. Minta bagian Keuangan memperbaiki posting asal dan mengulangi rekonsiliasi.",
-  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "Pada {date}, ada {n} kelompok akun kontrol buku besar dengan selisih yang belum terjelaskan sebesar {amount}. Periksa bukti yang belum cocok {vouchers} dan jelaskan cara merekonsiliasi masing-masing."
+  "For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.": "Pada {date}, ada {n} kelompok akun kontrol buku besar dengan selisih yang belum terjelaskan sebesar {amount}. Periksa bukti yang belum cocok {vouchers} dan jelaskan cara merekonsiliasi masing-masing.",
+  "Inclusive": "Inklusif",
+  "Itemized": "Terperinci",
+  "Includes {items}": "Termasuk {items}",
+  "Show package breakdown": "Tampilkan rincian paket",
+  "Hide package breakdown": "Sembunyikan rincian paket",
+  "Included in room rate": "Termasuk dalam tarif kamar",
+  "Package breakdown": "Rincian paket"
 }

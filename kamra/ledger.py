@@ -3363,6 +3363,23 @@ def generate_proforma(folio: str, notes: str | None = None,
 	ledger_balance = _money(f.get("balance"))
 	adjustment = settlement - ledger_balance
 	inv["projected_lines"] = _projected_lines(f) if cint(include_projected) else []
+	if inv["projected_lines"]:
+		from kamra.package_folio import build_commercial_folio_projection
+		from kamra.packages import folio_package_inclusion_maps
+		_p_mode, p_allow, p_el, p_names = folio_package_inclusion_maps(f, extra_lines=inv["projected_lines"])
+		p_places = _currency_places(f.get("property"))
+		p_unit = Decimal(1).scaleb(-p_places)
+		inv["commercial_projected_lines"] = build_commercial_folio_projection(
+			inv["projected_lines"],
+			display_mode=inv.get("package_display_mode") or _p_mode,
+			allowance_included=p_allow,
+			element_included=p_el,
+			package_names=p_names,
+			unit=p_unit,
+			include_voided=False,
+		)["commercial_lines"]
+	else:
+		inv["commercial_projected_lines"] = []
 	places = max(_currency_places(f.get("property")), 2)
 	posted_dec = _money(f.get("grand_total"))
 	ahead_dec = sum((_money(l["total"]) for l in inv["projected_lines"]), Decimal(0))
@@ -3448,6 +3465,8 @@ def _projected_lines(f) -> list[dict]:
 			service_day = str(c.get("stay_date") or c.posting_date)
 			lines.append({
 				"posting_date": service_day, "stay_date": service_day, "charge_type": c.charge_type,
+				"transaction_code": c.get("transaction_code"),
+				"idempotency_key": c.get("idempotency_key") or "",
 				"description": c.description, "qty": c.qty, "rate": c.rate,
 				"amount": c.amount, "gst_rate": c.gst_rate,
 				"gst_amount": c.gst_amount, "total": c.total, "projected": True,
