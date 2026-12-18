@@ -485,6 +485,198 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		self.assertNotIn("2,415,000", desk_html)
 		self.assertNotIn("Daniel Kaze", desk_html)
 
+	def test_r3_p1_real_build_pack_field_shapes_render_zero_em_dashes_or_dict_reprs(self):
+		# Exact 100% authentic runtime schemas produced by build_pack(), audit_pack_details.py,
+		# manager_period.outlet_reconciliation(), _revenue_centres(), journal_by_cashier(),
+		# and _verified_gl_controls() — zero synthetic aliases (no pms_balance, amount, gross,
+		# levy, pos_total, folio_total, counted, variance, detail, or list revenue_centres).
+		pack = {
+			"version": 3,
+			"property": "Tankhill Inn By SEB",
+			"property_name": "Tankhill Inn By SEB",
+			"business_date": "2026-12-17",
+			"currency": "UGX",
+			"manager_flash": {
+				"today": {"occupancy_pct": 72.0, "adr": 320000, "revpar": 230400, "total_revenue": 1920000},
+				"collections": {
+					"grand_total": 1500000,
+					"modes": [{"mode": "Cash", "front_desk": 1200000, "outlets": 300000, "total": 1500000, "txns": 4}],
+				},
+			},
+			"audit_report": {
+				"periods": [
+					{
+						"label": "Day",
+						# Real manager_period.outlet_reconciliation() shape
+						"outlet_reconciliation": [
+							{
+								"outlet": "Grill Room",
+								"gross": 412000,
+								"allowance": -12000,
+								"direct_tenders": 240000,
+								"room_postings": 145000,
+								"house_postings": 10000,
+								"difference": 5000,
+								"status": "Out of Balance",
+							}
+						],
+					}
+				]
+			},
+			# Real audit_pack_details.room_charges() shape (no gross, no levy)
+			"room_charges": [
+				{
+					"stay_date": "2026-12-17",
+					"room": "106",
+					"guest_name": "Daniel Kaze",
+					"folio": "FOLIO-2026-01403",
+					"posted_rate": 380000,
+					"adjustment": -20000,
+					"net": 305085,
+					"tax": 54915,
+					"total": 360000,
+					"billed_today": 360000,
+				}
+			],
+			# Real audit_pack_details.room_charges(billed_ahead=True) shape
+			"billed_ahead_room_charges": [
+				{
+					"stay_date": "2026-12-19",
+					"room": "108",
+					"guest_name": "Sarah Namono",
+					"folio": "FOLIO-2026-01999",
+					"posted_rate": 425000,
+					"adjustment": 0,
+					"net": 360169,
+					"tax": 64831,
+					"total": 425000,
+					"billed_today": 425000,
+				}
+			],
+			# Real _revenue_centres() dict shape (day + mtd -> outlets)
+			"revenue_centres": {
+				"day": {
+					"outlets": [
+						{"outlet": "OUT-GRILL", "name": "Grill Room", "total": 338983, "tax": 61017, "gross_total": 400000}
+					]
+				},
+				"mtd": {
+					"outlets": [
+						{"outlet": "OUT-GRILL", "name": "Grill Room", "total": 5084746, "tax": 915254, "gross_total": 6000000}
+					]
+				},
+			},
+			# Real audit_pack_details.pos_audit() shape (native bill_no/total, structured mismatches, till direct_tenders/difference)
+			"pos_audit": {
+				"till_reconciliation": [
+					{
+						"outlet": "Grill Room",
+						"mode": "Cash",
+						"direct_tenders": 240000,
+						"expected": 235000,
+						"difference": 5000,
+					}
+				],
+				"room_postings": [
+					{
+						"bill_no": "POS-BILL-771",
+						"order": "POS-BILL-771",
+						"folio": "FOLIO-2026-01403",
+						"room": "106",
+						"total": 145000,
+					}
+				],
+				"mismatches": [
+					{
+						"reference": "POS-BILL-771",
+						"outlet": "Grill Room",
+						"folio": "FOLIO-2026-01403",
+						"reason": "folio_mismatch",
+						"difference": 5000,
+					}
+				],
+			},
+			# Real _verified_gl_controls() shape (subledger_balance, no pms_balance)
+			"gl_control_tieout": {
+				"status": "out_of_balance",
+				"total_variance": 7500,
+				"currency": "UGX",
+				"controls": [
+					{
+						"label": "Guest Ledger",
+						"subledger_balance": 987500,
+						"gl_balance": 980000,
+						"variance": 7500,
+					}
+				],
+			},
+			# Real journal_by_cashier() shape (debit/credit, no amount/total)
+			"journal": {
+				"business_date": "2026-12-17",
+				"lines": [
+					{
+						"date": "2026-12-17",
+						"time": "21:15",
+						"room": "106",
+						"guest_name": "Daniel Kaze",
+						"folio": "FOLIO-2026-01403",
+						"ledger": "Guest",
+						"transaction_code": "1000",
+						"cashier": "Grace",
+						"debit": 360000,
+						"credit": 0,
+					},
+					{
+						"date": "2026-12-17",
+						"time": "21:20",
+						"room": "106",
+						"guest_name": "Daniel Kaze",
+						"folio": "FOLIO-2026-01403",
+						"ledger": "Guest",
+						"transaction_code": "9000",
+						"cashier": "Grace",
+						"debit": 0,
+						"credit": 240000,
+					},
+				],
+			},
+		}
+		html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, pack, "landscape")
+		# 1. GL control subledger_balance rendered (not em-dash)
+		self.assertIn("987,500", html)
+		# 2. Journal debit & credit rendered (not em-dash)
+		self.assertIn('<th class="num">Debit</th>', html)
+		self.assertIn('<th class="num">Credit</th>', html)
+		self.assertIn("360,000", html)
+		self.assertIn("240,000", html)
+		# 3. Room charges & billed-ahead totals/posted_rate/adjustment/billed_today rendered
+		self.assertIn("380,000", html)
+		self.assertIn("-20,000", html)
+		self.assertIn("425,000", html)
+		self.assertIn("Sarah Namono", html)
+		# 4. Revenue centres dict (Day + MTD outlets) rendered
+		self.assertIn("Revenue centres — Day", html)
+		self.assertIn("Revenue centres — MTD", html)
+		self.assertIn("338,983", html)
+		self.assertIn("400,000", html)
+		self.assertIn("5,084,746", html)
+		self.assertIn("6,000,000", html)
+		# 5. Outlet reconciliation real fields rendered (gross, allowance, direct_tenders, room_postings, house_postings, difference, status)
+		self.assertIn("412,000", html)
+		self.assertIn("-12,000", html)
+		self.assertIn("145,000", html)
+		self.assertIn("10,000", html)
+		self.assertIn("Out of Balance", html)
+		# 6. Till reconciliation real fields (mode, direct_tenders, expected, difference)
+		self.assertIn("235,000", html)
+		# 7. POS room_postings (bill_no + total) and structured mismatches (zero Python dict repr!)
+		self.assertIn("POS-BILL-771", html)
+		self.assertIn("folio_mismatch", html)
+		self.assertNotIn("&#x27;reference&#x27;", html)
+		self.assertNotIn("{'reference'", html)
+		# Zero em-dashes anywhere in these populated tables!
+		self.assertNotIn(">—<", html)
+
 	def test_r2_p1_uganda_property_insert_not_masked_by_property_json_schema_defaults(self):
 		# Simulate real Frappe ORM insert where super()._set_defaults() populates
 		# property.json defaults (room_levy_per_night=0, room_levy_taxable=1, room_levy_inclusive=0)
