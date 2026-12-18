@@ -2256,14 +2256,22 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 		collections = (pack.get("manager_flash") or {}).get("collections") or {}
 		if collections.get("grand_total") is not None:
 			kpis.append((_("Collections"), _pdf_money(collections.get("grand_total"), currency)))
-		parts.append(
-			'<div class="kpis">'
-			+ "".join(
-				f'<div class="kpi"><div class="lbl">{_pdf_escape(lbl)}</div><div class="val">{val}</div></div>'
-				for lbl, val in kpis
-			)
-			+ "</div>"
+		kpi_cells = "".join(
+			f'<td class="kpi"><div class="lbl">{_pdf_escape(lbl)}</div>'
+			f'<div class="val">{_pdf_escape(val)}</div></td>'
+			for lbl, val in kpis
 		)
+		parts.append(f'<table class="kpi-grid"><tbody><tr>{kpi_cells}</tr></tbody></table>')
+
+		room_status = pack.get("room_status") or {}
+		if isinstance(room_status, dict) and room_status:
+			status_rows = [
+				[_pdf_escape(k.replace("_", " ").title()), _pdf_escape(v)]
+				for k, v in room_status.items()
+				if not isinstance(v, (dict, list))
+			]
+			if status_rows:
+				parts.append(_pdf_table(_("Room status"), [_("Metric"), _("Count")], status_rows, numeric_cols={1}))
 
 		periods = (pack.get("audit_report") or {}).get("periods") or []
 		for period in periods:
@@ -2288,36 +2296,383 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 			if ledgers:
 				parts.append(_pdf_table(
 					f"{_('Ledger continuity')} — {label}",
-					[_("Ledger"), _("Opening"), _("Debits"), _("Credits"), _("Closing")],
+					[_("Ledger"), _("Opening"), _("Closing"), _("Unexplained"), _("Status")],
 					[
 						[
 							_pdf_escape(r.get("ledger") or r.get("name")),
 							_pdf_money(r.get("opening"), currency),
-							_pdf_money(r.get("debits"), currency),
-							_pdf_money(r.get("credits"), currency),
 							_pdf_money(r.get("closing"), currency),
+							_pdf_money(r.get("unexplained"), currency),
+							_pdf_escape(r.get("status") or ""),
 						]
 						for r in ledgers
 					],
-					numeric_cols={1, 2, 3, 4},
+					numeric_cols={1, 2, 3},
 				))
+			outlet_rec = period.get("outlet_reconciliation") or []
+			if outlet_rec:
+				parts.append(_pdf_table(
+					f"{_('Outlet reconciliation')} — {label}",
+					[_("Outlet"), _("POS total"), _("Folio total"), _("Variance")],
+					[
+						[
+							_pdf_escape(o.get("outlet") or o.get("name")),
+							_pdf_money(o.get("pos_total"), currency),
+							_pdf_money(o.get("folio_total"), currency),
+							_pdf_money(o.get("variance"), currency),
+						]
+						for o in outlet_rec
+					],
+					numeric_cols={1, 2, 3},
+				))
+
+		pms_sales = pack.get("pms_sales_by_type") or []
+		if isinstance(pms_sales, list) and pms_sales:
+			parts.append(_pdf_table(
+				_("PMS sales by type"),
+				[_("Type"), _("Net"), _("Tax"), _("Levy"), _("Gross")],
+				[
+					[
+						_pdf_escape(s.get("type") or s.get("label")),
+						_pdf_money(s.get("net"), currency),
+						_pdf_money(s.get("vat") if s.get("vat") is not None else s.get("tax"), currency),
+						_pdf_money(s.get("levy"), currency),
+						_pdf_money(s.get("gross"), currency),
+					]
+					for s in pms_sales
+				],
+				numeric_cols={1, 2, 3, 4},
+			))
 
 		modes = collections.get("modes") or []
 		if modes:
 			parts.append(_pdf_table(
 				_("Collections by mode"),
-				[_("Mode"), _("Amount")],
-				[[_pdf_escape(m.get("mode")), _pdf_money(m.get("amount"), currency)] for m in modes],
-				numeric_cols={1},
+				[_("Mode"), _("Front desk"), _("Outlets"), _("Txns"), _("Total")],
+				[
+					[
+						_pdf_escape(m.get("mode")),
+						_pdf_money(m.get("front_desk"), currency),
+						_pdf_money(m.get("outlets"), currency),
+						_pdf_escape(m.get("txns") if m.get("txns") is not None else "—"),
+						_pdf_money(m.get("total") if m.get("total") is not None else m.get("amount"), currency),
+					]
+					for m in modes
+				],
+				numeric_cols={1, 2, 3, 4},
+			))
+
+		room_charges = list(pack.get("room_charges") or [])
+		billed_ahead = list(pack.get("billed_ahead_room_charges") or pack.get("billed_ahead_charges") or [])
+		if room_charges:
+			parts.append(_pdf_table(
+				_("Room charges posted"),
+				[_("Room"), _("Guest"), _("Net"), _("Tax"), _("Levy"), _("Gross")],
+				[
+					[
+						_pdf_escape(rc.get("room")),
+						_pdf_escape(rc.get("guest_name") or rc.get("folio")),
+						_pdf_money(rc.get("net") if rc.get("net") is not None else rc.get("standard_rate"), currency),
+						_pdf_money(rc.get("tax"), currency),
+						_pdf_money(rc.get("levy"), currency),
+						_pdf_money(rc.get("gross") if rc.get("gross") is not None else rc.get("amount"), currency),
+					]
+					for rc in room_charges
+				],
+				numeric_cols={2, 3, 4, 5},
+			))
+		if billed_ahead:
+			parts.append(_pdf_table(
+				_("Billed-ahead room charges"),
+				[_("Room"), _("Guest"), _("Amount")],
+				[
+					[
+						_pdf_escape(rc.get("room")),
+						_pdf_escape(rc.get("guest_name") or rc.get("folio")),
+						_pdf_money(rc.get("gross") if rc.get("gross") is not None else rc.get("amount"), currency),
+					]
+					for rc in billed_ahead
+				],
+				numeric_cols={2},
+			))
+
+		settlements = pack.get("checked_out_settlements") or []
+		if settlements:
+			parts.append(_pdf_table(
+				_("Checked-out folios"),
+				[_("Folio"), _("Room"), _("Guest"), _("Payment"), _("Balance")],
+				[
+					[
+						_pdf_escape(s.get("name") or s.get("folio")),
+						_pdf_escape(s.get("room")),
+						_pdf_escape(s.get("guest_name")),
+						_pdf_money(s.get("payment"), currency),
+						_pdf_money(s.get("balance"), currency),
+					]
+					for s in settlements
+				],
+				numeric_cols={3, 4},
+			))
+
+		pos_audit = pack.get("pos_audit") or {}
+		if isinstance(pos_audit, dict):
+			pos_outlets = pos_audit.get("outlets") or []
+			if pos_outlets:
+				parts.append(_pdf_table(
+					_("POS & Outlets"),
+					[_("Outlet"), _("Net"), _("Tax"), _("Gross")],
+					[
+						[
+							_pdf_escape(o.get("name") or o.get("outlet")),
+							_pdf_money(o.get("total") if o.get("total") is not None else o.get("net"), currency),
+							_pdf_money(o.get("tax"), currency),
+							_pdf_money(o.get("gross_total") if o.get("gross_total") is not None else o.get("gross"), currency),
+						]
+						for o in pos_outlets
+					],
+					numeric_cols={1, 2, 3},
+				))
+			pos_modes = pos_audit.get("payments_by_mode") or []
+			if pos_modes:
+				parts.append(_pdf_table(
+					_("Outlet payments by mode"),
+					[_("Outlet"), _("Mode"), _("Amount")],
+					[
+						[
+							_pdf_escape(pm.get("outlet")),
+							_pdf_escape(pm.get("mode")),
+							_pdf_money(pm.get("amount") if pm.get("amount") is not None else pm.get("total"), currency),
+						]
+						for pm in pos_modes
+					],
+					numeric_cols={2},
+				))
+			room_postings = pos_audit.get("room_postings") or []
+			if room_postings:
+				parts.append(_pdf_table(
+					_("POS room postings"),
+					[_("Folio"), _("Room"), _("Reference"), _("Amount")],
+					[
+						[
+							_pdf_escape(rp.get("folio")),
+							_pdf_escape(rp.get("room")),
+							_pdf_escape(rp.get("reference") or rp.get("invoice")),
+							_pdf_money(rp.get("amount"), currency),
+						]
+						for rp in room_postings
+					],
+					numeric_cols={3},
+				))
+			mismatches = pos_audit.get("mismatches") or []
+			if mismatches:
+				parts.append(_pdf_table(
+					_("POS reconciliation mismatches"),
+					[_("Detail")],
+					[
+						[_pdf_escape(mm.get("detail") or mm.get("message") or str(mm)) if isinstance(mm, dict) else _pdf_escape(mm)]
+						for mm in mismatches
+					],
+				))
+			till_rec = pos_audit.get("till_reconciliation") or []
+			if till_rec:
+				parts.append(_pdf_table(
+					_("Till reconciliation"),
+					[_("Till"), _("Expected"), _("Counted"), _("Variance")],
+					[
+						[
+							_pdf_escape(t.get("outlet") or t.get("pos_profile") or t.get("name")),
+							_pdf_money(t.get("expected"), currency),
+							_pdf_money(t.get("counted"), currency),
+							_pdf_money(t.get("variance"), currency),
+						]
+						for t in till_rec
+					],
+					numeric_cols={1, 2, 3},
+				))
+
+		rev_centres = pack.get("revenue_centres") or []
+		if isinstance(rev_centres, list) and rev_centres:
+			parts.append(_pdf_table(
+				_("Revenue centres"),
+				[_("Centre"), _("Net"), _("Tax"), _("Gross")],
+				[
+					[
+						_pdf_escape(rc.get("name") or rc.get("centre") or rc.get("department")),
+						_pdf_money(rc.get("net"), currency),
+						_pdf_money(rc.get("tax"), currency),
+						_pdf_money(rc.get("gross"), currency),
+					]
+					for rc in rev_centres
+				],
+				numeric_cols={1, 2, 3},
+			))
+
+		receipt_detail = pack.get("receipt_detail") or {}
+		receipts = receipt_detail.get("receipts") if isinstance(receipt_detail, dict) else (receipt_detail if isinstance(receipt_detail, list) else [])
+		if receipts:
+			parts.append(_pdf_table(
+				_("Receipt detail"),
+				[_("Receipt"), _("Folio"), _("Mode"), _("Amount")],
+				[
+					[
+						_pdf_escape(r.get("receipt") or r.get("name")),
+						_pdf_escape(r.get("folio")),
+						_pdf_escape(r.get("mode")),
+						_pdf_money(r.get("home_amount") if r.get("home_amount") is not None else r.get("amount"), currency),
+					]
+					for r in receipts
+				],
+				numeric_cols={3},
+			))
+
+		dept_rec = pack.get("departmental_reconciliation") or {}
+		if isinstance(dept_rec, dict) and dept_rec:
+			parts.append(_pdf_table(
+				_("Departmental reconciliation"),
+				[_("Status"), _("Charges (LHS)"), _("Settlements (RHS)"), _("Variance")],
+				[[
+					_pdf_escape(dept_rec.get("status")),
+					_pdf_money(dept_rec.get("lhs"), currency),
+					_pdf_money(dept_rec.get("rhs"), currency),
+					_pdf_money(dept_rec.get("variance"), currency),
+				]],
+				numeric_cols={1, 2, 3},
 			))
 
 		gl = pack.get("gl_control_tieout") or {}
 		if gl:
+			gl_cur = gl.get("currency") or currency
 			parts.append(_pdf_table(
 				_("GL control tie-out"),
 				[_("Status"), _("Total variance")],
-				[[_pdf_escape(gl.get("status")), _pdf_money(gl.get("total_variance"), gl.get("currency") or currency)]],
+				[[_pdf_escape(gl.get("status")), _pdf_money(gl.get("total_variance"), gl_cur)]],
 				numeric_cols={1},
+			))
+			gl_controls = gl.get("controls") or []
+			if gl_controls:
+				parts.append(_pdf_table(
+					_("GL control accounts"),
+					[_("Control"), _("PMS balance"), _("GL balance"), _("Variance")],
+					[
+						[
+							_pdf_escape(c.get("label") or c.get("account")),
+							_pdf_money(c.get("pms_balance"), gl_cur),
+							_pdf_money(c.get("gl_balance"), gl_cur),
+							_pdf_money(c.get("variance"), gl_cur),
+						]
+						for c in gl_controls
+					],
+					numeric_cols={1, 2, 3},
+				))
+			unmatched = gl.get("unmatched_vouchers") or []
+			if unmatched:
+				parts.append(_pdf_table(
+					_("Unmatched GL vouchers"),
+					[_("Voucher type"), _("Voucher"), _("Reason"), _("Amount")],
+					[
+						[
+							_pdf_escape(v.get("voucher_type")),
+							_pdf_escape(v.get("voucher_no")),
+							_pdf_escape(v.get("reason")),
+							_pdf_money(v.get("amount"), gl_cur),
+						]
+						for v in unmatched
+					],
+					numeric_cols={3},
+				))
+
+	# Operational sections (preserved for both Finance and Front Desk figures_hidden=True)
+	prechecks = pack.get("prechecks") or []
+	if isinstance(prechecks, list) and prechecks:
+		parts.append(_pdf_table(
+			_("Pre-checks"),
+			[_("Check"), _("Severity"), _("Count")],
+			[
+				[
+					_pdf_escape(p.get("title") or p.get("name") or p.get("label") or p.get("key")),
+					_pdf_escape(p.get("severity") or p.get("status") or ""),
+					_pdf_escape(p.get("count") if p.get("count") is not None else "—"),
+				]
+				for p in prechecks
+				if isinstance(p, dict)
+			],
+			numeric_cols={2},
+		))
+
+	cashier_sessions = pack.get("cashier_sessions") or []
+	if isinstance(cashier_sessions, list) and cashier_sessions:
+		if figures_hidden:
+			parts.append(_pdf_table(
+				_("Cashier sessions"),
+				[_("Cashier"), _("Outlet"), _("Status")],
+				[
+					[
+						_pdf_escape(cs.get("cashier_id") or cs.get("user")),
+						_pdf_escape(cs.get("outlet")),
+						_pdf_escape(cs.get("status")),
+					]
+					for cs in cashier_sessions
+				],
+			))
+		else:
+			parts.append(_pdf_table(
+				_("Cashier sessions"),
+				[_("Cashier"), _("Outlet"), _("Status"), _("Expected"), _("Counted"), _("Variance")],
+				[
+					[
+						_pdf_escape(cs.get("cashier_id") or cs.get("user")),
+						_pdf_escape(cs.get("outlet")),
+						_pdf_escape(cs.get("status")),
+						_pdf_money(cs.get("expected_cash"), currency),
+						_pdf_money(cs.get("counted_cash"), currency),
+						_pdf_money(cs.get("variance"), currency),
+					]
+					for cs in cashier_sessions
+				],
+				numeric_cols={3, 4, 5},
+			))
+
+	journal_raw = pack.get("journal")
+	journal_lines = (
+		journal_raw.get("lines") if isinstance(journal_raw, dict)
+		else (journal_raw if isinstance(journal_raw, list) else [])
+	) or []
+	if journal_lines:
+		if figures_hidden:
+			parts.append(_pdf_table(
+				_("Cashier journal"),
+				[_("Time"), _("Room"), _("Guest"), _("Folio"), _("Code"), _("Cashier")],
+				[
+					[
+						_pdf_escape(j.get("time") or j.get("date") or ""),
+						_pdf_escape(j.get("room") or ""),
+						_pdf_escape(j.get("guest_name") or ""),
+						_pdf_escape(j.get("folio") or ""),
+						_pdf_escape(j.get("transaction_code") or ""),
+						_pdf_escape(j.get("cashier") or j.get("user") or ""),
+					]
+					for j in journal_lines
+					if isinstance(j, dict)
+				],
+			))
+		else:
+			parts.append(_pdf_table(
+				_("Cashier journal"),
+				[_("Time"), _("Room"), _("Guest"), _("Folio"), _("Code"), _("Cashier"), _("Amount")],
+				[
+					[
+						_pdf_escape(j.get("time") or j.get("date") or ""),
+						_pdf_escape(j.get("room") or ""),
+						_pdf_escape(j.get("guest_name") or ""),
+						_pdf_escape(j.get("folio") or ""),
+						_pdf_escape(j.get("transaction_code") or ""),
+						_pdf_escape(j.get("cashier") or j.get("user") or ""),
+						_pdf_money(j.get("amount") if j.get("amount") is not None else j.get("total"), currency),
+					]
+					for j in journal_lines
+					if isinstance(j, dict)
+				],
+				numeric_cols={6},
 			))
 
 	no_shows = pack.get("no_shows") or []
@@ -2360,17 +2715,17 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 		f"@page {{ size: {page_size}; margin: 10mm; }}\n"
 		"body{font-family:system-ui,sans-serif;font-size:10px;color:#18181b;margin:0}\n"
 		"h1{font-size:16px;margin:0 0 4px}\n"
-		"h2{font-size:12px;margin:14px 0 6px;break-after:avoid}\n"
+		"h2{font-size:12px;margin:14px 0 6px;page-break-after:avoid;break-after:avoid}\n"
 		".meta{color:#52525b;font-size:9px;margin-bottom:12px}\n"
-		".kpis{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}\n"
-		".kpi{border:1px solid #d4d4d8;padding:6px 10px;min-width:110px}\n"
+		"table.kpi-grid{border-collapse:separate;border-spacing:6px 0;width:100%;margin:0 -6px 10px}\n"
+		"td.kpi{border:1px solid #d4d4d8;padding:6px 10px;vertical-align:top}\n"
 		".kpi .lbl{font-size:8px;text-transform:uppercase;letter-spacing:.04em;color:#52525b}\n"
 		".kpi .val{font-size:13px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}\n"
 		"table{border-collapse:collapse;width:100%;margin-bottom:10px}\n"
 		f"th,td{{border:1px solid #d4d4d8;padding:4px 6px;text-align:{align};overflow-wrap:break-word}}\n"
 		"th{background:#f4f4f5;font-size:8.5px;text-transform:uppercase;letter-spacing:.03em}\n"
 		"thead{display:table-header-group}\n"
-		"tr{break-inside:avoid}\n"
+		"tr{page-break-inside:avoid;break-inside:avoid}\n"
 		"td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}\n"
 		"</style></head>\n<body>\n"
 		f"<h1>{_pdf_escape(title)}</h1>\n"
@@ -2410,7 +2765,7 @@ def download_audit_pack_pdf(audit: str, orientation: str | None = None):
 			"margin-left": "10mm",
 		},
 	)
-	safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(audit or "night-audit-pack")).strip("_") or "night-audit-pack"
+	safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(audit or "night-audit-pack")).strip("._") or "night-audit-pack"
 	frappe.local.response.update(filename=f"{safe_name}.pdf", filecontent=pdf_bytes, type="download")
 
 

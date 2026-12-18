@@ -298,8 +298,8 @@ MODULES: tuple[Module, ...] = (
 				S("night_audit_time", "Run at", "time", "03:00",
 				  hint="Property local time. Checked every 15 minutes, so the audit starts "
 				       "within 15 minutes of this time."),
-				S("default_audit_print_orientation", "Default audit pack print orientation", "select", "landscape",
-				  options=("landscape", "auto", "portrait"),
+				S("default_audit_print_orientation", "Default audit pack print orientation", "select", "Landscape",
+				  options=("Landscape", "Auto", "Portrait"),
 				  hint="Page orientation used when printing or downloading Night Audit PDFs. "
 				       "Staff can still switch orientation per report."),
 				S("night_audit_grace_minutes", "Wait after that time", "number", 0,

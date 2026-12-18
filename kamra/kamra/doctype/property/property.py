@@ -32,22 +32,39 @@ def default_short_code(name: str, exclude: str | None = None) -> str:
 	raise  # frappe.throw always raises; CodeQL does not treat it as noreturn
 
 
+_COUNTRY_DEFERRED_LEVY_DEFAULTS = (
+	("room_levy_per_night", 0.0),
+	("room_levy_taxable", 1),
+	("room_levy_inclusive", 0),
+)
+
+
 class Property(Document):
 	def _set_defaults(self):
 		# Frappe's _set_defaults copies Global Defaults.currency (which ERPNext
-		# seeds to INR on fresh sites) onto blank Link-to-Currency fields before
-		# before_insert runs, masking the country pack's currency (e.g. UGX/KWD)
-		# or a neutral blank fallback. Explicit operator values always win.
+		# seeds to INR on fresh sites) and DocField defaults (e.g. room_levy_per_night=0,
+		# room_levy_taxable=1, room_levy_inclusive=0) onto blank fields before
+		# before_insert runs, masking the country pack's defaults (e.g. UGX / UG LHT).
+		# Explicit operator values always win.
 		had_currency = bool((self.currency or "").strip())
+		unprovided_levy = [
+			field for field, _ in _COUNTRY_DEFERRED_LEVY_DEFAULTS
+			if self.get(field) in (None, "")
+		]
 		super()._set_defaults()
 		if not had_currency:
 			self.currency = None
+		for field in unprovided_levy:
+			self.set(field, None)
 
 	def before_insert(self):
 		# currency, clock, tax slab and money amounts come from the country
 		# pack, never an Indian default; what the operator typed wins
 		from kamra.localization import fill_property_defaults
 		fill_property_defaults(self)
+		for field, fallback in _COUNTRY_DEFERRED_LEVY_DEFAULTS:
+			if self.get(field) in (None, ""):
+				self.set(field, fallback)
 
 	def validate(self):
 		if not self.is_new() and (self.has_value_changed("house_overbooking_limit")

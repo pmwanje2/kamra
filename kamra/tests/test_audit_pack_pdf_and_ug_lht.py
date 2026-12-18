@@ -278,8 +278,8 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 							found = item
 		self.assertIsNotNone(found, "default_audit_print_orientation must be registered in nightaudit settings")
 		self.assertEqual(found.type, "select")
-		self.assertEqual(found.default, "landscape")
-		self.assertEqual(found.options, ("landscape", "auto", "portrait"))
+		self.assertEqual(found.default, "Landscape")
+		self.assertEqual(found.options, ("Landscape", "Auto", "Portrait"))
 
 	def test_night_audit_pack_returns_property_default_print_orientation(self):
 		pack = self._sample_pack()
@@ -445,8 +445,13 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			"receipt_detail": {"receipts": [{"receipt": "FP-2026-00912", "folio": "FOLIO-2026-02556", "mode": "Mobile Money", "home_amount": 2165000}]},
 			"pms_sales_by_type": [{"type": "room", "net": 1906779, "vat": 343221, "levy": 10000, "gross": 2260000}],
 			"room_status": {"occupied": 5, "vacant": 7, "out_of_order": 0},
-			"journal": [{"cashier": "Grace", "entries": 4, "total": 2165000}],
-			"prechecks": [{"name": "Open outlet tills", "status": "ok", "count": 0}],
+			"journal": {
+				"business_date": "2026-12-17",
+				"lines": [
+					{"date": "2026-12-17", "time": "14:22", "room": "107", "guest_name": "David Okello", "folio": "FOLIO-2026-02556", "transaction_code": "9000", "cashier": "Grace", "amount": 2165000}
+				],
+			},
+			"prechecks": [{"key": "open_tills", "title": "Open outlet tills", "severity": "ok", "count": 0}],
 		}
 		html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, real_pack, "landscape")
 		# Real collection total (not 'amount' -> '—'), ledger continuity unexplained/status, and XSS escaped occupancy_pct
@@ -472,7 +477,8 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		self.assertNotIn("display:flex;flex-wrap:wrap;gap:8px", html)
 
 		# Front Desk (figures_hidden=True): operational sections (prechecks, cashier_sessions, journal) preserved; financial figures stripped
-		desk_pack = night_audit._strip_figures(real_pack)
+		with patch("kamra.dashboards.sees_figures", return_value=False):
+			desk_pack = night_audit._strip_figures(real_pack)
 		desk_html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, desk_pack, "landscape")
 		self.assertIn("Open outlet tills", desk_html)
 		self.assertIn("Grace", desk_html)
