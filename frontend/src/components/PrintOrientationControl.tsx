@@ -19,21 +19,23 @@ const OPTIONS: { value: PrintOrientation; label: string }[] = [
 export function PrintOrientationControl({
   reportKey,
   width,
+  defaultChoice = "auto",
   className,
 }: {
   reportKey: string
   width: PrintWidth
+  defaultChoice?: PrintOrientation
   className?: string
 }) {
   const { t } = useT()
   const labelId = useId()
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
-  const [choice, setChoice] = useState<PrintOrientation>(() => storedOrientation(reportKey))
+  const [choice, setChoice] = useState<PrintOrientation>(() => storedOrientation(reportKey, defaultChoice))
 
   useEffect(() => {
-    setChoice(storedOrientation(reportKey))
-    return subscribeOrientation(reportKey, () => setChoice(storedOrientation(reportKey)))
-  }, [reportKey])
+    setChoice(storedOrientation(reportKey, defaultChoice))
+    return subscribeOrientation(reportKey, () => setChoice(storedOrientation(reportKey, defaultChoice)))
+  }, [reportKey, defaultChoice])
 
   const select = (next: PrintOrientation) => {
     setChoice(next)

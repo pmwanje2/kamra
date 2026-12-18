@@ -18,7 +18,7 @@ import { useT, t as translate, useUILanguage, uiDateLocale } from "../lib/i18n"
 import { UnmatchedVoucherTable, StructuredPack as PackSheets, structuredTitles, structuredPrintWidth, chargeGroups, PackRevenue, PackOutlets, ProofBridge, OpeningReceiptWarning, RevisionBanner, revisionPack, OriginalCloseBadge } from "../components/audit-pack/StructuredPack"
 import { RevenueBasisBadge } from "../components/analytics"
 import { PrintOrientationControl } from "../components/PrintOrientationControl"
-import { measureWidth, printWithOrientation, type PrintWidth } from "../lib/print"
+import { effectiveOrientation, measureWidth, printWithOrientation, storedOrientation, subscribeOrientation, type PrintOrientation, type PrintWidth } from "../lib/print"
 export function StructuredPack(props: Omit<React.ComponentProps<typeof PackSheets>, "renderGL">) {
   const p = printablePack(props.p)
   return <>
@@ -1506,6 +1506,17 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   const [rebuildError, setRebuildError] = useState<string | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const [measuredWidth, setMeasuredWidth] = useState<PrintWidth>("narrow")
+  const defaultOrientation: PrintOrientation = data?.default_print_orientation ?? "landscape"
+  const [orientationChoice, setOrientationChoice] = useState<PrintOrientation>(() =>
+    storedOrientation("audit-pack", "landscape"),
+  )
+
+  useEffect(() => {
+    setOrientationChoice(storedOrientation("audit-pack", defaultOrientation))
+    return subscribeOrientation("audit-pack", () =>
+      setOrientationChoice(storedOrientation("audit-pack", defaultOrientation)),
+    )
+  }, [defaultOrientation])
 
   useEffect(() => {
     auditPack(audit).then(setData).catch((e) => setErr(serverError(e)))
@@ -1542,7 +1553,7 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
       : contentRef.current
         ? measureWidth(contentRef.current)
         : "narrow"
-    printWithOrientation({ reportKey: "audit-pack", width })
+    printWithOrientation({ reportKey: "audit-pack", width, defaultChoice: defaultOrientation })
   }
 
   async function rebuild() {
@@ -1654,7 +1665,7 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
             <span className="text-xs text-muted-ink">{data.audit}</span>
           </div>
           <div className="flex flex-wrap items-start gap-2">
-            <PrintOrientationControl reportKey="audit-pack" width={currentPrintWidth} />
+            <PrintOrientationControl reportKey="audit-pack" width={currentPrintWidth} defaultChoice={defaultOrientation} />
             {data.can_rebuild && (
               <Button variant="outline" disabled={busy} onClick={rebuild}>
                 {busy ? t("Building…") : t("Rebuild pack")}
@@ -1664,10 +1675,14 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
               <Printer className="size-4" aria-hidden />
               {t("Print")}
             </Button>
-            <Button variant="outline" onClick={() => print(structured && selected != null)} title={t("Choose Save as PDF in the print dialog")}>
+            <a
+              download={`${audit}.pdf`}
+              href={`/api/method/kamra.night_audit.download_audit_pack_pdf?audit=${encodeURIComponent(audit)}&orientation=${encodeURIComponent(effectiveOrientation(orientationChoice, currentPrintWidth) ?? "landscape")}`}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-control bg-surface px-3 text-sm font-medium text-ink shadow-xs transition-colors hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            >
               <Download className="size-4" aria-hidden />
               {t("Download PDF")}
-            </Button>
+            </a>
           </div>
         </div>
         {rebuildFeedback}

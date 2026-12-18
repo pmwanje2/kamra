@@ -27,6 +27,8 @@ vi.mock("../../lib/auth", () => ({
 }))
 
 import { AuditPackView } from "../AuditPack"
+import { sheetPrintWidth } from "../../components/audit-pack/StructuredPack"
+import indexCss from "../../index.css?raw"
 
 describe("AuditPack Print all width measurement on v1 packs (P3-5)", () => {
   let host: HTMLDivElement
@@ -111,5 +113,84 @@ describe("AuditPack Print all width measurement on v1 packs (P3-5)", () => {
     } finally {
       await act(async () => root.unmount())
     }
+  })
+
+  it("keeps wide sheets landscape in Auto while leaving Manager's Report narrow for Auto picker parity", () => {
+    expect(sheetPrintWidth["Night Audit"]).toBe("wide")
+    expect(sheetPrintWidth["POS & Outlets"]).toBe("wide")
+    expect(sheetPrintWidth["Manager's Report"]).toBe("narrow")
+    expect(sheetPrintWidth["Reconciliation Proof"]).toBe("wide")
+  })
+
+  it("defaults AuditPack orientation to Landscape and wires Download PDF to server endpoint with active orientation", async () => {
+    localStorage.clear()
+    auditPackMock.mockResolvedValue({
+      audit: "AUDIT-2026-12-17-THI",
+      has_pack: true,
+      can_rebuild: false,
+      default_print_orientation: "landscape",
+      run: { status: "Completed" },
+      pack: {
+        version: 3,
+        figures_hidden: false,
+        property: "Tankhill Inn By SEB",
+        property_name: "Tankhill Inn By SEB",
+        business_date: "2026-12-17",
+        currency: "UGX",
+        currency_symbol: "UGX ",
+        reports: [{ key: "cashier_summary" }],
+        cashier_sessions: [
+          {
+            cashier_id: "Nampomba",
+            outlet: "Front desk",
+            status: "Closed",
+            opening_float: 0,
+            cash: 100000,
+            card: 0,
+            paid_outs: 0,
+            expected_cash: 100000,
+            counted_cash: 100000,
+            variance: 0,
+          },
+        ],
+      },
+    })
+
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<AuditPackView audit="AUDIT-2026-12-17-THI" embedded />)
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      // Default orientation is Landscape when no localStorage override exists
+      const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false"])
+
+      // Download PDF is a direct anchor/download link to server endpoint (NOT window.print)
+      const pdfLink = host.querySelector<HTMLAnchorElement>('a[href*="download_audit_pack_pdf"]')
+      expect(pdfLink).not.toBeNull()
+      expect(pdfLink!.getAttribute("href")).toContain("audit=AUDIT-2026-12-17-THI")
+      expect(pdfLink!.getAttribute("href")).toContain("orientation=landscape")
+
+      // Switching orientation to Portrait updates Download PDF link orientation
+      await act(async () => {
+        radios[2].click()
+      })
+      const updatedLink = host.querySelector<HTMLAnchorElement>('a[href*="download_audit_pack_pdf"]')
+      expect(updatedLink!.getAttribute("href")).toContain("orientation=portrait")
+      expect(printWithOrientationSpy).not.toHaveBeenCalled()
+    } finally {
+      localStorage.clear()
+      await act(async () => root.unmount())
+    }
+  })
+
+  it("applies tiered print auto-fit CSS for 9+ column tables in index.css without mutating historical table DOM", () => {
+    expect(indexCss).toContain("table:not([data-dense]):has(> thead > tr:first-child > th:nth-child(9))")
+    expect(indexCss).toContain("font-size: 8.5pt")
+    expect(indexCss).toContain("table[data-dense] { font-size: 8pt; }")
   })
 })

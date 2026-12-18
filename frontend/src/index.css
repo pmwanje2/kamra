@@ -259,11 +259,15 @@ select:disabled {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
+  table:not([data-dense]):has(> thead > tr:first-child > th:nth-child(9)) { font-size: 8.5pt; }
+  table:not([data-dense]):has(> thead > tr:first-child > th:nth-child(9)) :is(td, th) { padding: .18rem .25rem; }
+  table:not([data-dense]):has(> thead > tr:first-child > th:nth-child(9)) th { white-space: normal; }
   table[data-dense] { font-size: 8pt; }
   table[data-dense] :is(td, th) { padding: .15rem .25rem; }
   table[data-dense] th { white-space: normal; }
 }
 @media print and (orientation: portrait) {
+  table:not([data-dense]):has(> thead > tr:first-child > th:nth-child(9)) :is(td, th) { padding: .14rem .15rem; letter-spacing: -0.015em; }
   table[data-dense] :is(td, th) { padding: .12rem .1rem; letter-spacing: -0.025em; }
 }
 

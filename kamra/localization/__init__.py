@@ -280,6 +280,8 @@ def property_country_defaults(country: str | None, *, prop_doc=None) -> dict:
 		out["room_levy_label"] = pack.ROOM_LEVY_LABEL
 	if getattr(pack, "DEFAULT_VAT", None) and not is_bridge_active():
 		out["gst_rate_low"] = float(pack.DEFAULT_VAT)
+	if getattr(pack, "DEFAULT_ROOM_LEVY_PER_NIGHT", None) and not is_bridge_active():
+		out["room_levy_per_night"] = float(pack.DEFAULT_ROOM_LEVY_PER_NIGHT)
 	out.update(getattr(pack, "SETTING_DEFAULTS", None) or {})
 	meta = frappe.get_meta("Property")
 	return {k: v for k, v in out.items() if meta.has_field(k)}

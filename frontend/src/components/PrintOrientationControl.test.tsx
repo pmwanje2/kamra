@@ -133,4 +133,18 @@ describe("PrintOrientationControl", () => {
       await act(async () => root.unmount())
     }
   })
+
+  it("uses defaultChoice='landscape' when no saved preference exists in localStorage", async () => {
+    window.kamra_brand = { product: "Kamra", assistant: "Eve", white_label: false }
+    const root = createRoot(host)
+    try {
+      await act(async () =>
+        root.render(<PrintOrientationControl reportKey="audit-pack" width="wide" defaultChoice="landscape" />),
+      )
+      const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+      expect(radios.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false"])
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
 })
