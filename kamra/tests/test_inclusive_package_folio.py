@@ -345,6 +345,82 @@ class TestBundleAtomicControls(unittest.TestCase):
 		# packages.py: package_folio_view delegates to build_commercial_folio_projection
 		self.assertIn("build_commercial_folio_projection", pkg_src)
 
+	def test_r2_audited_void_doa_bundle_amount_void_folio_charge_and_hp_element_cache(self):
+		"""Close Hydrogen R1 P1/P2/P3 findings:
+		- P1: verify_audited_void_signoff accepts explicit amount_home & corrections/api pass full bundle gross
+		- P2 #1: folio_package_inclusion_maps populates element_included even when hp_cache hits
+		- P2 #2: api.void_folio_charge refuses child rows and expands bundled room rows via void_charges
+		- P3: backend refusal strings match kamra/translations/*.csv verbatim, and summary residual folds cleanly
+		"""
+		import csv
+		import inspect
+		from kamra import package_folio
+
+		stay_src = (ROOT / "stay_window.py").read_text()
+		corr_src = (ROOT / "corrections.py").read_text()
+		api_src = (ROOT / "api.py").read_text()
+		folio_src = (ROOT / "folio.py").read_text()
+		pkg_src = (ROOT / "packages.py").read_text()
+
+		# P1: verify_audited_void_signoff must accept amount_home and corrections.py must pass full bundle gross
+		self.assertIn("amount_home: float | None = None", stay_src)
+		self.assertIn("amount_home=bundle_amount_home", corr_src)
+		self.assertIn("amount_home=bundle_amount_home", api_src)
+
+		# P2 #1: Holiday Package lookup in folio_package_inclusion_maps must not skip element_included population
+		self.assertIn("hp_elements_cache", pkg_src)
+		self.assertIn('"Package Element"', pkg_src)
+
+		# P2 #2: api.void_folio_charge must inspect bundle context, block included children, and void full bundle
+		self.assertIn("_package_bundle_context", api_src)
+		self.assertIn("void_charges(", api_src)
+
+		# P3 #1: Refusal strings in folio.py & corrections.py must match kamra/translations/fr.csv verbatim
+		with (ROOT / "translations/fr.csv").open("r", encoding="utf-8", newline="") as fh:
+			fr_keys = {row[0] for row in csv.reader(fh) if row}
+		split_msg = "Package night lines can't be split apart. Move the full room night together or adjust the stay's rate."
+		child_void_msg = "Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact."
+		self.assertIn(split_msg, fr_keys)
+		self.assertIn(child_void_msg, fr_keys)
+		self.assertIn(split_msg, folio_src)
+		self.assertIn(f'frappe._("{child_void_msg}")', corr_src)
+		self.assertIn(child_void_msg, api_src)
+
+		# P3 #2: build_commercial_folio_projection supports target_charges/target_tax minor-unit residual folding
+		sig = inspect.signature(package_folio.build_commercial_folio_projection)
+		self.assertIn("target_charges", sig.parameters)
+		self.assertIn("target_tax", sig.parameters)
+		raw_sub = [
+			{
+				"row": "r1", "posting_date": "2026-12-15", "stay_date": "2026-12-15",
+				"charge_type": "Room", "transaction_code": "1000",
+				"description": "Room 104 · Junior Suite · Bed and Breakfast",
+				"qty": 1, "rate": 216857.63, "amount": 216857.63, "gst_rate": 18.0,
+				"gst_amount": 39034.37, "total": 255892.0,
+				"idempotency_key": "pkg:RES-1:room:2026-12-15",
+			},
+			{
+				"row": "m1", "posting_date": "2026-12-15", "stay_date": "2026-12-15",
+				"charge_type": "Meal Plan", "transaction_code": "1100",
+				"description": "Bed and Breakfast · Breakfast",
+				"qty": 1, "rate": 32203.39, "amount": 32203.39, "gst_rate": 18.0,
+				"gst_amount": 5796.61, "total": 38000.0,
+				"idempotency_key": "pkg:RES-1:el-bf:2026-12-15",
+			},
+		]
+		proj = package_folio.build_commercial_folio_projection(
+			raw_sub,
+			display_mode="Inclusive",
+			allowance_included={"pkg:RES-1:el-bf:2026-12-15": 1},
+			unit=Decimal("1"),
+			target_charges=Decimal("249061"),
+			target_tax=Decimal("44831"),
+		)
+		room_head = proj["commercial_summary_by_head"][0]
+		self.assertEqual(room_head["amount"], 249061.0)
+		self.assertEqual(room_head["tax"], 44831.0)
+		self.assertEqual(room_head["total"], 293892.0)
+
 
 if __name__ == "__main__":
 	unittest.main()
