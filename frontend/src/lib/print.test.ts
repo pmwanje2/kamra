@@ -109,4 +109,10 @@ describe("lib/print orientation helper", () => {
     expect(document.head.querySelectorAll("style[data-print-orientation]")).toHaveLength(0)
     expect(printSpy).toHaveBeenCalledOnce()
   })
+
+  it("supports an explicit defaultChoice when localStorage has no saved override", () => {
+    expect(storedOrientation("audit-pack", "landscape")).toBe("landscape")
+    storeOrientation("audit-pack", "portrait")
+    expect(storedOrientation("audit-pack", "landscape")).toBe("portrait")
+  })
 })
