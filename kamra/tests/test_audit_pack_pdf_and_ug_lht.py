@@ -109,9 +109,21 @@ def _install_frappe_stub():
 	up_mod = types.ModuleType("frappe.core.doctype.user_permission.user_permission")
 	up_mod.get_user_permissions = lambda *a, **kw: {}
 
+	model_mod = types.ModuleType("frappe.model")
+	doc_mod = types.ModuleType("frappe.model.document")
+
+	class _Document:
+		def _set_defaults(self):
+			if hasattr(super(), "_set_defaults"):
+				super()._set_defaults()
+
+	doc_mod.Document = _Document
+	model_mod.document = doc_mod
+
 	frappe_mod.__path__ = []
 	frappe_mod.utils = utils_mod
 	frappe_mod.core = core_mod
+	frappe_mod.model = model_mod
 	sys.modules["frappe"] = frappe_mod
 	sys.modules["frappe.utils"] = utils_mod
 	sys.modules["frappe.utils.pdf"] = pdf_mod
@@ -119,6 +131,8 @@ def _install_frappe_stub():
 	sys.modules["frappe.core.doctype"] = doctype_mod
 	sys.modules["frappe.core.doctype.user_permission"] = up_pkg
 	sys.modules["frappe.core.doctype.user_permission.user_permission"] = up_mod
+	sys.modules["frappe.model"] = model_mod
+	sys.modules["frappe.model.document"] = doc_mod
 	return (
 		"frappe",
 		"frappe.utils",
@@ -127,6 +141,8 @@ def _install_frappe_stub():
 		"frappe.core.doctype",
 		"frappe.core.doctype.user_permission",
 		"frappe.core.doctype.user_permission.user_permission",
+		"frappe.model",
+		"frappe.model.document",
 	)
 
 
@@ -374,6 +390,178 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		self.assertNotIn("1,450,000", captured["html"])
 		self.assertNotIn("290,000", captured["html"])
 		self.assertIn("Jane &lt;Doe&gt;", captured["html"])
+
+	def test_r2_p1_server_pdf_uses_real_pack_keys_and_renders_core_sections_plus_desk_sections(self):
+		# Real build_pack / audit_report / reports shapes (NOT synthetic amount/debits/credits):
+		real_pack = {
+			"version": 3,
+			"property": "Tankhill Inn By SEB",
+			"property_name": "Tankhill Inn By SEB",
+			"business_date": "2026-12-17",
+			"currency": "UGX",
+			"statistics": {"occupancy_pct": "<script>x</script>", "adr": 310000, "revpar": 210000, "total_revenue": 2250000},
+			"manager_flash": {
+				"today": {"occupancy_pct": "<script>x</script>", "adr": 310000, "revpar": 210000, "total_revenue": 2250000},
+				"collections": {
+					"grand_total": 2415000,
+					"modes": [{"mode": "Mobile Money", "front_desk": 2165000, "outlets": 250000, "total": 2415000, "txns": 3}],
+				},
+			},
+			"audit_report": {
+				"periods": [
+					{
+						"label": "Day",
+						"ledger_continuity": [
+							{
+								"ledger": "Guest",
+								"opening": 100000,
+								"closing": 150000,
+								"components": [{"key": "room", "amount": 50000}],
+								"unexplained": 0,
+								"status": "Balanced",
+							}
+						],
+						"outlet_reconciliation": [{"outlet": "Grill Room", "pos_total": 250000, "folio_total": 250000, "variance": 0}],
+					}
+				]
+			},
+			"room_charges": [{"room": "106", "guest_name": "Daniel Kaze", "net": 313204, "tax": 56377, "levy": 2000, "gross": 371581}],
+			"checked_out_settlements": [{"name": "FOLIO-2026-02556", "room": "107", "guest_name": "David Okello", "payment": 2165000, "balance": 0}],
+			"pos_audit": {
+				"outlets": [{"name": "Grill Room", "total": 211864, "tax": 38136, "gross_total": 250000}],
+				"payments_by_mode": [{"outlet": "Grill Room", "mode": "Cash", "amount": 250000}],
+				"room_postings": [{"folio": "FOLIO-2026-01403", "room": "106", "amount": 38000, "reference": "THI00006"}],
+				"mismatches": [{"detail": "No outlet variance"}],
+			},
+			"cashier_sessions": [{"cashier_id": "Grace", "outlet": "Front Desk", "status": "Closed", "opening_float": 0, "expected_cash": 100000, "counted_cash": 100000, "variance": 0}],
+			"departmental_reconciliation": {"status": "Balanced", "lhs": 2415000, "rhs": 2415000, "variance": 0},
+			"gl_control_tieout": {
+				"status": "out_of_balance",
+				"total_variance": 5000,
+				"currency": "UGX",
+				"controls": [{"label": "Guest Ledger", "pms_balance": 150000, "gl_balance": 145000, "variance": 5000}],
+				"unmatched_vouchers": [{"voucher_type": "Journal Entry", "voucher_no": "ACC-JV-2026-001", "amount": 5000, "reason": "manual_posting"}],
+			},
+			"receipt_detail": {"receipts": [{"receipt": "FP-2026-00912", "folio": "FOLIO-2026-02556", "mode": "Mobile Money", "home_amount": 2165000}]},
+			"pms_sales_by_type": [{"type": "room", "net": 1906779, "vat": 343221, "levy": 10000, "gross": 2260000}],
+			"room_status": {"occupied": 5, "vacant": 7, "out_of_order": 0},
+			"journal": [{"cashier": "Grace", "entries": 4, "total": 2165000}],
+			"prechecks": [{"name": "Open outlet tills", "status": "ok", "count": 0}],
+		}
+		html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, real_pack, "landscape")
+		# Real collection total (not 'amount' -> '—'), ledger continuity unexplained/status, and XSS escaped occupancy_pct
+		self.assertIn("2,415,000", html)
+		self.assertIn("2,165,000", html)
+		self.assertIn("Balanced", html)
+		self.assertNotIn("<script>x</script>", html)
+		self.assertIn("&lt;script&gt;x&lt;/script&gt;", html)
+		# Core sections rendered
+		for needle in (
+			"Daniel Kaze",
+			"FOLIO-2026-02556",
+			"Grill Room",
+			"THI00006",
+			"ACC-JV-2026-001",
+			"FP-2026-00912",
+			"Open outlet tills",
+			"Grace",
+		):
+			self.assertIn(needle, html, f"Expected real pack content {needle!r} in server PDF HTML")
+		# wkhtmltopdf-compatible print CSS
+		self.assertIn("page-break-inside:avoid", html)
+		self.assertNotIn("display:flex;flex-wrap:wrap;gap:8px", html)
+
+		# Front Desk (figures_hidden=True): operational sections (prechecks, cashier_sessions, journal) preserved; financial figures stripped
+		desk_pack = night_audit._strip_figures(real_pack)
+		desk_html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, desk_pack, "landscape")
+		self.assertIn("Open outlet tills", desk_html)
+		self.assertIn("Grace", desk_html)
+		self.assertNotIn("2,415,000", desk_html)
+		self.assertNotIn("Daniel Kaze", desk_html)
+
+	def test_r2_p1_uganda_property_insert_not_masked_by_property_json_schema_defaults(self):
+		# Simulate real Frappe ORM insert where super()._set_defaults() populates
+		# property.json defaults (room_levy_per_night=0, room_levy_taxable=1, room_levy_inclusive=0)
+		# BEFORE before_insert() calls fill_property_defaults(self).
+		from kamra.kamra.doctype.property.property import Property
+
+		class _DocBase:
+			def __init__(self, data):
+				self.__dict__.update(data)
+
+			def get(self, key, default=None):
+				return self.__dict__.get(key, default)
+
+			def set(self, key, value):
+				self.__dict__[key] = value
+
+			def _set_defaults(self):
+				# Exact defaults from kamra/kamra/doctype/property/property.json
+				for k, v in (
+					("currency", "INR"),
+					("room_levy_per_night", 0.0),
+					("room_levy_taxable", 1),
+					("room_levy_inclusive", 0),
+				):
+					if self.get(k) in (None, ""):
+						self.set(k, v)
+
+		class _TestProperty(Property, _DocBase):
+			def __init__(self, data):
+				_DocBase.__init__(self, data)
+
+		with (
+			patch.object(erp_bridge, "get_bridge_script", return_value=None),
+			patch("frappe.get_hooks", return_value=hooks.kamra_localization),
+			patch("frappe.db.exists", return_value=True),
+			patch("frappe.get_meta") as get_meta,
+		):
+			get_meta.return_value.has_field.return_value = True
+
+			# 1. Fresh Uganda property without explicit levy args -> Uganda defaults win!
+			ug = _TestProperty({"country": "Uganda", "currency": None})
+			ug._set_defaults()
+			ug.before_insert()
+			self.assertEqual(ug.get("currency"), "UGX")
+			self.assertEqual(ug.get("room_levy_per_night"), 2000.0)
+			self.assertEqual(ug.get("room_levy_taxable"), 0)
+			self.assertEqual(ug.get("room_levy_inclusive"), 1)
+
+			# 2. Explicit operator override on Uganda property -> caller value wins!
+			ug_explicit = _TestProperty({
+				"country": "Uganda",
+				"currency": "USD",
+				"room_levy_per_night": 0,
+				"room_levy_inclusive": 0,
+			})
+			ug_explicit._set_defaults()
+			ug_explicit.before_insert()
+			self.assertEqual(ug_explicit.get("currency"), "USD")
+			self.assertEqual(ug_explicit.get("room_levy_per_night"), 0)
+			self.assertEqual(ug_explicit.get("room_levy_inclusive"), 0)
+			self.assertEqual(ug_explicit.get("room_levy_taxable"), 0)
+
+			# 3. Non-Uganda property (e.g. Kenya) -> neutral schema defaults preserved!
+			ke = _TestProperty({"country": "Kenya", "currency": None})
+			ke._set_defaults()
+			ke.before_insert()
+			self.assertEqual(ke.get("room_levy_per_night"), 0.0)
+			self.assertEqual(ke.get("room_levy_taxable"), 1)
+			self.assertEqual(ke.get("room_levy_inclusive"), 0)
+
+	def test_r2_p3_dots_only_audit_name_sanitizes_to_safe_fallback_filename(self):
+		pack = self._sample_pack()
+		frappe.local.response = {}
+		with (
+			patch("frappe.db.exists", return_value=True),
+			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			patch("kamra.crs.assert_property_access"),
+			patch("kamra.dashboards.sees_figures", return_value=True),
+			patch("kamra.settings.get_setting", return_value="landscape"),
+			patch("frappe.utils.pdf.get_pdf", return_value=b"%PDF-1.4"),
+		):
+			night_audit.download_audit_pack_pdf("...")
+		self.assertEqual(frappe.local.response.get("filename"), "night-audit-pack.pdf")
 
 	def test_download_audit_pack_pdf_rejects_missing_pack(self):
 		with (
