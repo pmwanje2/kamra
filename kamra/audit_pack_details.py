@@ -281,7 +281,12 @@ def pack_warnings(property, bd, pack, inclusive):
 		                 "message": _("Checked-out folio totals do not reconcile")})
 	tax_det = pack.get("tax_determination") or {}
 	pms_rows = pack.get("pms_sales_by_type") or []
-	if tax_det.get("status") == "unresolved" or any(r.get("tax_status") == "unresolved" for r in pms_rows if isinstance(r, dict)):
+	pms_section_errored = bool((pack.get("errors") or {}).get("pms_sales_by_type"))
+	if (
+		pms_section_errored
+		or tax_det.get("status") == "unresolved"
+		or any(r.get("tax_status") == "unresolved" for r in pms_rows if isinstance(r, dict))
+	):
 		error_codes = [c for c in (tax_det.get("error_codes") or []) if c]
 		if not error_codes:
 			error_codes = ["KMR-NA-TAX-001"]
@@ -570,7 +575,7 @@ def pms_sales_by_type(
 		)
 		prop = frappe.get_cached_doc("Property", property)
 		levy_taxable = int(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 0)
-		levy_label = prop.get("room_levy_label") or _("Room levy")
+		levy_label = prop.get("room_levy_label") or audit_tax_basis._("Room levy")
 		breakdown = audit_tax_basis.fetch_tax_breakdown(
 			property, as_of, [str(r["name"]) for r in raw_rows]
 		)
@@ -612,22 +617,6 @@ def pms_sales_by_type(
 		if b.mode != net_basis.STANDALONE:
 			for col in ("net", "vat", "levy", "discount", "adjustment", "gross"):
 				row[col] = _round_currency(flt(row.get(col)), places)
-	closed_cns = credit_note_basis.closed_bill_allowances(property, start, end)
-	if closed_cns:
-		cn_net = _round_currency(sum(flt(c["net"]) for c in closed_cns), places)
-		cn_vat = _round_currency(sum(flt(c["vat"]) for c in closed_cns), places)
-		if cn_net or cn_vat:
-			rows.append(frappe._dict({
-				"type": "credit_note",
-				"tax_status": "standalone",
-				"net": cn_net,
-				"vat": cn_vat,
-				"levy": 0.0,
-				"discount": cn_net,
-				"adjustment": 0.0,
-				"gross": _round_currency(cn_net + cn_vat, places),
-			}))
-			rows.sort(key=lambda r: r["type"])
 	meta = {
 		"version": 2,
 		"as_of_date": str(as_of_date or end),
@@ -638,7 +627,7 @@ def pms_sales_by_type(
 		"property_tax_rate": None,
 		"inclusive": 0,
 		"room_levy_taxable": 0,
-		"room_levy_label": _("Room levy"),
+		"room_levy_label": audit_tax_basis._("Room levy"),
 		"posted_gross": 0.0,
 		"estimated_gross": 0.0,
 		"unresolved_gross": 0.0,

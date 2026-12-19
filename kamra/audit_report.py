@@ -666,30 +666,44 @@ def _build_period_taxes(sales: list[dict], tax_det: dict, taxes_by_account: list
 	"""Build period.taxes additively with posted/estimated split and fail-closed None on unresolved."""
 	from decimal import Decimal
 
+	from kamra.audit_tax_basis import _dec
 	from kamra.ledger import _round_currency
 
 	unresolved = any(
 		r.get("tax_status") == "unresolved" or r.get("vat") is None
 		for r in sales
 	) or tax_det.get("status") == "unresolved"
-	vat_pos = [
-		{"account": r.get("account") or r.get("description"), "amount": r["tax_amount"]}
-		for r in (taxes_by_account or [])
-	]
-	vat_pos_total = _round_currency(sum((Decimal(str(r["amount"] or 0)) for r in vat_pos), Decimal(0)), places)
-	levy = _round_currency(sum((Decimal(str(r.get("levy") or 0)) for r in sales), Decimal(0)), places)
-	vat_pms_posted = _round_currency(sum((Decimal(str(r.get("posted_vat") or 0)) for r in sales), Decimal(0)), places)
+	vat_pos = []
+	for r in taxes_by_account or []:
+		if not isinstance(r, dict):
+			continue
+		amt_dec = _dec(r.get("tax_amount"), Decimal(0)) or Decimal(0)
+		vat_pos.append({
+			"account": r.get("account") or r.get("description"),
+			"amount": _round_currency(amt_dec, places),
+		})
+	vat_pos_total = _round_currency(
+		sum((_dec(r.get("amount"), Decimal(0)) or Decimal(0) for r in vat_pos), Decimal(0)), places
+	)
+	levy = _round_currency(
+		sum((_dec(r.get("levy"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+	)
+	vat_pms_posted = _round_currency(
+		sum((_dec(r.get("posted_vat"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+	)
 	vat_pms_estimated = _round_currency(
-		sum((Decimal(str(r.get("estimated_vat") or 0)) for r in sales), Decimal(0)), places
+		sum((_dec(r.get("estimated_vat"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
 	)
 	vat_pms_unresolved_gross = _round_currency(
-		sum((Decimal(str(r.get("unresolved_gross") or 0)) for r in sales), Decimal(0)), places
+		sum((_dec(r.get("unresolved_gross"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
 	)
 	if unresolved:
 		vat_pms = None
 		vat_total = None
 	else:
-		vat_pms = _round_currency(sum((Decimal(str(r.get("vat") or 0)) for r in sales), Decimal(0)), places)
+		vat_pms = _round_currency(
+			sum((_dec(r.get("vat"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+		)
 		vat_total = _round_currency(Decimal(str(vat_pms)) + Decimal(str(vat_pos_total)), places)
 	return {
 		"status": "unresolved" if unresolved else (tax_det.get("status") or "standalone"),

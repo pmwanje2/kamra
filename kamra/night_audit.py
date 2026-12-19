@@ -2204,10 +2204,12 @@ def _pdf_money(value, currency: str = "") -> str:
 		num = float(value)
 	except (TypeError, ValueError):
 		return _pdf_escape(value)
-	zero_dec = (currency or "").upper() in {
+	cur = (currency or "").upper()
+	zero_dec = cur in {
 		"UGX", "KES", "TZS", "RWF", "BIF", "JPY", "KRW", "VND", "CLP", "XAF", "XOF",
 	}
-	formatted = f"{num:,.0f}" if zero_dec else f"{num:,.2f}"
+	three_dec = cur in {"BHD", "JOD", "KWD", "LYD", "OMR", "TND"}
+	formatted = f"{num:,.0f}" if zero_dec else (f"{num:,.3f}" if three_dec else f"{num:,.2f}")
 	prefix = f"{currency} " if currency else ""
 	return _pdf_escape(f"{prefix}{formatted}")
 
@@ -2369,13 +2371,22 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 				s.get("tax_status") == "unresolved" or s.get("net") is None or s.get("vat") is None
 				for s in pms_sales
 			)
-			total_net = None if any_unres else sum(float(s.get("net") or 0) for s in pms_sales)
-			total_vat = None if any_unres else sum(
-				float(s.get("vat") if s.get("vat") is not None else (s.get("tax") or 0))
-				for s in pms_sales
+			from decimal import Decimal
+
+			from kamra.audit_tax_basis import _dec
+
+			total_net = None if any_unres else sum(
+				(_dec(s.get("net"), Decimal(0)) or Decimal(0) for s in pms_sales), Decimal(0)
 			)
-			total_levy = sum(float(s.get("levy") or 0) for s in pms_sales)
-			total_gross = sum(float(s.get("gross") or 0) for s in pms_sales)
+			total_vat = None if any_unres else sum(
+				(
+					_dec(s.get("vat") if s.get("vat") is not None else s.get("tax"), Decimal(0)) or Decimal(0)
+					for s in pms_sales
+				),
+				Decimal(0),
+			)
+			total_levy = sum((_dec(s.get("levy"), Decimal(0)) or Decimal(0) for s in pms_sales), Decimal(0))
+			total_gross = sum((_dec(s.get("gross"), Decimal(0)) or Decimal(0) for s in pms_sales), Decimal(0))
 			foot_notes = []
 			if total_levy and not int(tax_det.get("room_levy_taxable") or 0):
 				foot_notes.append(
@@ -2420,7 +2431,7 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 			if isinstance(p, dict) and isinstance(p.get("taxes"), dict)
 		]
 		if tax_periods:
-			tax_headers = [_("Measure")] + [_pdf_escape(p.get("label") or "") for p in tax_periods]
+			tax_headers = [_("Measure")] + [str(p.get("label") or "") for p in tax_periods]
 			tax_num_cols = set(range(1, len(tax_headers)))
 			tax_rows = [
 				[_pdf_escape(_("PMS VAT — Posted"))]

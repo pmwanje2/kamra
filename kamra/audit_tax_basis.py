@@ -21,13 +21,20 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-import frappe
-from frappe import _
+try:
+	import frappe
+	from frappe import _
+except ImportError:  # pragma: no cover - siteless unit tests
+	frappe = None
+
+	def _(msg: str) -> str:
+		return msg
 
 from kamra import erp_bridge
 
 BRIDGE_METHOD = "hospitality_kamra.audit_tax_breakdown"
 CHUNK_SIZE = 500
+MAX_FOLIO_DRILLDOWN_ROWS = 200
 _ZERO = Decimal("0")
 _HUNDRED = Decimal("100")
 
@@ -110,6 +117,8 @@ def _unresolved_entry(folio: str | None = None, message: str | None = None, code
 
 
 def _request_cache() -> dict:
+	if frappe is None or not hasattr(frappe, "local"):
+		return {}
 	cache = getattr(frappe.local, "_kamra_audit_tax_cache", None)
 	if not isinstance(cache, dict):
 		cache = {}
@@ -221,7 +230,7 @@ def _make_resolved(
 
 
 def _find_same_day_void_pairs(raw_rows: list[dict]) -> dict[str, str]:
-	"""Map void_charge_name -> original_charge_name for exact same-day void pairs in batch."""
+	"""Map void_charge_name -> original_charge_name for direct 1-hop same-day void pairs."""
 	by_name = {str(r["name"]): r for r in raw_rows}
 	paired_originals: set[str] = set()
 	void_to_orig: dict[str, str] = {}
@@ -231,8 +240,13 @@ def _find_same_day_void_pairs(raw_rows: list[dict]) -> dict[str, str]:
 		if not ref:
 			continue
 		ref = str(ref)
+		if ref == name or ref in void_to_orig or name in paired_originals:
+			continue
 		orig = by_name.get(ref)
 		if orig is None or ref in paired_originals:
+			continue
+		# Only pair direct 1-hop voids of non-reversal originals (prevents chains and mutual cycles).
+		if orig.get("reversal_of") or orig.get("corrects_row"):
 			continue
 		orig_date = str(row.get("orig_posting_date") or orig.get("posting_date") or "")
 		if orig_date != str(row.get("posting_date") or ""):
@@ -363,14 +377,30 @@ def resolve_charge_lines(
 		folio_key = str(row.get("folio") or info.get("folio") or "")
 		tier2_groups[(folio_key, eff_rate, inc_flag)].append((row, info))
 
-	# Resolve Tier 1a Sales Invoice groups with Hamilton conservation
+	# Resolve Tier 1a Sales Invoice groups with Hamilton conservation.
+	# Fail closed across the entire Sales Invoice if any line is incomplete or non-finite.
 	for (_inv_name, inc_flag), items in tier1a_groups.items():
 		valid: list[tuple[dict, dict, Decimal, Decimal, Decimal]] = []
+		invoice_invalid = False
 		for row, info in items:
 			p_net = _dec(info.get("posted_net"), None)
 			p_vat = _dec(info.get("posted_vat"), None)
-			p_gross = _dec(info.get("posted_gross"), None)
+			raw_gross = info.get("posted_gross")
+			if raw_gross is not None and raw_gross != "":
+				p_gross = _dec(raw_gross, None)
+				if p_gross is None:
+					invoice_invalid = True
+					break
+			else:
+				p_gross = None
 			if p_net is None or p_vat is None:
+				invoice_invalid = True
+				break
+			gross_val = p_gross if p_gross is not None else (p_net + p_vat)
+			valid.append((row, info, p_net, p_vat, gross_val))
+
+		if invoice_invalid or not valid:
+			for row, info in items:
 				amt = _dec(row.get("amount"), _ZERO)
 				assert amt is not None
 				results[str(row["name"])] = _make_resolved(
@@ -382,13 +412,8 @@ def resolve_charge_lines(
 					levy=_ZERO,
 					gross=_quantize(amt, places),
 					error_code="KMR-NA-TAX-001",
-					error_message=_("Posted invoice line missing net or VAT amount."),
+					error_message=_("Posted invoice line missing or invalid net, VAT, or gross amount."),
 				)
-				continue
-			gross_val = p_gross if p_gross is not None else (p_net + p_vat)
-			valid.append((row, info, p_net, p_vat, gross_val))
-
-		if not valid:
 			continue
 		vat_target = _quantize(sum((v[3] for v in valid), _ZERO), places)
 		tie_keys = [str(v[0]["name"]) for v in valid]
@@ -618,7 +643,8 @@ def aggregate_pms_sales_by_type(
 			row_discount = discount_total
 			row_adjustment = adjustment_total
 
-		row = frappe._dict({
+		row_ctor = getattr(frappe, "_dict", dict)
+		row = row_ctor({
 			"type": sales_type,
 			"tax_status": row_status,
 			"net": _to_float(row_net, places),
@@ -635,13 +661,17 @@ def aggregate_pms_sales_by_type(
 			"unresolved_gross": _to_float(unres_gross, places),
 		})
 		if include_folios:
-			row["folios"] = _folio_drilldown(items, places)
+			folios, total_folios = _folio_drilldown(items, places)
+			row["folios"] = folios
+			if total_folios > len(folios):
+				row["folios_truncated"] = True
+				row["folios_total_count"] = total_folios
 		rows.append(row)
 
 	if total_unresolved_count > 0:
 		overall_status = "unresolved"
 	elif not seen_statuses:
-		overall_status = "posted"
+		overall_status = "no_activity"
 	elif seen_statuses == {"posted"}:
 		overall_status = "posted"
 	elif seen_statuses == {"estimated"}:
@@ -675,7 +705,9 @@ def aggregate_pms_sales_by_type(
 	return rows, meta
 
 
-def _folio_drilldown(items: list[dict], places: int) -> list[dict]:
+def _folio_drilldown(
+	items: list[dict], places: int, *, max_folios: int = MAX_FOLIO_DRILLDOWN_ROWS
+) -> tuple[list[dict], int]:
 	"""Group charge lines into bounded folio drill-down rows for interactive Day audit inspection."""
 	grouped: dict[tuple, list[dict]] = defaultdict(list)
 	for item in items:
@@ -689,18 +721,21 @@ def _folio_drilldown(items: list[dict], places: int) -> list[dict]:
 		)
 		grouped[key].append(item)
 
+	sorted_keys = sorted(grouped)
+	total_count = len(sorted_keys)
 	out: list[dict] = []
-	for key in sorted(grouped):
+	for key in sorted_keys[:max(0, int(max_folios))]:
 		group = grouped[key]
 		first = group[0]
 		is_unres = first["tax_status"] == "unresolved"
-		rates = sorted(
-			{
-				float(i["effective_rate"])
-				for i in group
-				if i.get("effective_rate") is not None and not i.get("is_levy_conduit")
-			}
-		)
+		rate_set: set[float] = set()
+		for i in group:
+			if i.get("is_levy_conduit"):
+				continue
+			parsed_rate = _dec(i.get("effective_rate"), None)
+			if parsed_rate is not None:
+				rate_set.add(float(parsed_rate))
+		rates = sorted(rate_set)
 		net_sum = None if is_unres else sum((i["net"] for i in group), _ZERO)
 		vat_sum = None if is_unres else sum((i["vat"] for i in group), _ZERO)
 		levy_sum = sum((i["levy"] for i in group), _ZERO)
@@ -724,4 +759,4 @@ def _folio_drilldown(items: list[dict], places: int) -> list[dict]:
 			"error_code": first.get("error_code"),
 			"error_message": first.get("error_message"),
 		})
-	return out
+	return out, total_count
