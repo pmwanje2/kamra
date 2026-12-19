@@ -662,6 +662,64 @@ def _exclude_opening_receipts(property, start, end, collections, currencies, pla
 	return _round_currency(total, places), sorted(unresolved)
 
 
+def _build_period_taxes(sales: list[dict], tax_det: dict, taxes_by_account: list[dict], places: int) -> dict:
+	"""Build period.taxes additively with posted/estimated split and fail-closed None on unresolved."""
+	from decimal import Decimal
+
+	from kamra.audit_tax_basis import _dec
+	from kamra.ledger import _round_currency
+
+	unresolved = any(
+		r.get("tax_status") == "unresolved" or r.get("vat") is None
+		for r in sales
+	) or tax_det.get("status") == "unresolved"
+	vat_pos = []
+	for r in taxes_by_account or []:
+		if not isinstance(r, dict):
+			continue
+		amt_dec = _dec(r.get("tax_amount"), Decimal(0)) or Decimal(0)
+		vat_pos.append({
+			"account": r.get("account") or r.get("description"),
+			"amount": _round_currency(amt_dec, places),
+		})
+	vat_pos_total = _round_currency(
+		sum((_dec(r.get("amount"), Decimal(0)) or Decimal(0) for r in vat_pos), Decimal(0)), places
+	)
+	levy = _round_currency(
+		sum((_dec(r.get("levy"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+	)
+	vat_pms_posted = _round_currency(
+		sum((_dec(r.get("posted_vat"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+	)
+	vat_pms_estimated = _round_currency(
+		sum((_dec(r.get("estimated_vat"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+	)
+	vat_pms_unresolved_gross = _round_currency(
+		sum((_dec(r.get("unresolved_gross"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+	)
+	if unresolved:
+		vat_pms = None
+		vat_total = None
+	else:
+		vat_pms = _round_currency(
+			sum((_dec(r.get("vat"), Decimal(0)) or Decimal(0) for r in sales), Decimal(0)), places
+		)
+		vat_total = _round_currency(Decimal(str(vat_pms)) + Decimal(str(vat_pos_total)), places)
+	return {
+		"status": "unresolved" if unresolved else (tax_det.get("status") or "standalone"),
+		"vat_pms": vat_pms,
+		"vat_pms_posted": vat_pms_posted,
+		"vat_pms_estimated": vat_pms_estimated,
+		"vat_pms_unresolved_gross": vat_pms_unresolved_gross,
+		"vat_pos": vat_pos,
+		"vat_pos_total": vat_pos_total,
+		"vat_total": vat_total,
+		"levy": levy,
+		"levy_label": tax_det.get("room_levy_label") or frappe._("Room levy"),
+		"levy_taxable": int(tax_det.get("room_levy_taxable") or 0),
+	}
+
+
 def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_data=None, balances_and_continuity=None) -> dict:
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.room_statistics import category_rules, posted_rooms, room_figures
@@ -711,7 +769,9 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 	pass_through = flt(folio_pass) + sum(o.get(k, 0) for o in outlets for k in ("tips","service_charge","round_off"))
 	from kamra import collection_basis
 	from kamra.manager_period import outlet_reconciliation, room_summary
-	sales = audit_pack_details.pms_sales_by_type(property, start, end, refs=refs)
+	sales, tax_det = audit_pack_details.pms_sales_by_type(
+		property, start, end, refs=refs, include_folios=(label == "Day"), as_of_date=end, return_meta=True
+	)
 	transfer_details = []
 	raw_collections = collection_basis.collections(
 		property, start, end, outlet_payments=summary, transfer_details=transfer_details
@@ -742,10 +802,8 @@ def _period(property: str, label: str, start, end, total_rooms: int, *, outlet_d
 		"label": label, "from_date": str(start), "to_date": str(end),
 		"rooms_sold": nights, "available_rooms": available,
 		"trevpar": trevpar, "compare": None, "pms_sales_by_type": sales,
-		"taxes": {"vat_pms": _round_currency(sum(r.vat for r in sales), places),
-		          "levy": _round_currency(sum(r.levy for r in sales), places),
-		          "vat_pos": [{"account": r.get("account") or r.get("description"),
-		                       "amount": r["tax_amount"]} for r in summary.get("taxes_by_account", [])]},
+		"tax_determination": tax_det,
+		"taxes": _build_period_taxes(sales, tax_det, summary.get("taxes_by_account", []), places),
 		"transfers": {"pos_to_pms": _round_currency(sum(r["room_postings"] for r in reconciliation), places),
 		              "pos_to_house": _round_currency(sum(r["house_postings"] for r in reconciliation), places),
 		              "allowance_applied": _round_currency(-sum(r["allowance"] for r in reconciliation), places)},

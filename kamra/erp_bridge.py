@@ -5,10 +5,15 @@ Callers own endpoint authorization; this module does not expose an RPC.
 
 from types import NoneType
 
-import frappe
+try:
+	import frappe
+except ImportError:  # pragma: no cover - siteless unit tests
+	frappe = None
 
 
 def get_bridge_script(api_method: str):
+	if not frappe:
+		return None
 	name = frappe.db.get_value(
 		"Server Script", {"script_type": "API", "api_method": api_method, "disabled": 0}
 	)
@@ -52,7 +57,11 @@ def erp_determines_tax() -> bool:
 
 def is_bridge_active() -> bool:
 	"""True when an ERP hospitality bridge script is installed and enabled."""
-	for method in ("hospitality_kamra.tax_basis", "hospitality_kamra.tender_modes"):
+	for method in (
+		"hospitality_kamra.audit_tax_breakdown",
+		"hospitality_kamra.tax_basis",
+		"hospitality_kamra.tender_modes",
+	):
 		if get_bridge_script(method) is not None:
 			return True
 	return False

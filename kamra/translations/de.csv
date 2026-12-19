@@ -305,3 +305,25 @@ Voiding an inclusive package night must reverse the room charge and its included
 Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,Enthaltene Paketpositionen können nicht einzeln korrigiert werden. Passen Sie den Aufenthaltspreis an oder stornieren Sie die gesamte Übernachtung.
 Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,Paket-Übernachtungspositionen können nicht aufgeteilt werden. Verschieben Sie die gesamte Übernachtung gemeinsam oder passen Sie den Aufenthaltspreis an.
 Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,"Enthaltene Paketbestandteile können nicht einzeln storniert werden. Stornieren Sie stattdessen die zugehörige Zimmernacht, damit das Paket konsistent bleibt."
+Posted + Estimated,Gebucht + Geschätzt
+Tax Unresolved,Steuer ungeklärt
+Estimated (Tax Rule),Geschätzt (Steuerregel)
+Taxes & levies,Steuern & Abgaben
+PMS VAT — Posted,Beherbergungs-MwSt. — Gebucht
+PMS VAT — Estimated,Beherbergungs-MwSt. — Geschätzt
+PMS VAT (Total),Beherbergungs-MwSt. (Gesamt)
+POS VAT,POS-MwSt.
+Total Property VAT,Gesamt-MwSt. der Unterkunft
+Local Hotel Tax (Room levy),Lokale Hotelsteuer (Zimmerabgabe)
+Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,Die lokale Hotelsteuer (Zimmerabgabe) ist ein nicht mehrwertsteuerpflichtiger durchlaufender Posten außerhalb der Bemessungsgrundlage.
+Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,Die Steueraufteilung konnte nicht für alle Beherbergungsbuchungen ermittelt werden; Netto und MwSt. werden zurückgehalten.
+Authoritative tax breakdown service is unavailable or incomplete.,Der verbindliche Dienst zur Steueraufteilung ist nicht verfügbar oder unvollständig.
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,Die geschätzte MwSt. ({0}%) wird bei der Abrechnung auf der steuerlichen Buchhaltungsrechnung ausgewiesen.
+Invalid effective tax rate.,Ungültiger effektiver Steuersatz.
+Measure,Kennzahl
+"Posted invoice line missing or invalid net, VAT, or gross amount.","Gebuchte Rechnungszeile hat fehlenden oder ungültigen Netto-, MwSt.- oder Bruttobetrag."
+Posted tax breakdown missing net or VAT amount.,Gebuchte Steueraufschlüsselung hat fehlenden Netto- oder MwSt.-Betrag.
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,Die Tarife enthalten geschätzte MwSt. ({0}%). Die endgültige Steueraufschlüsselung erfolgt auf der steuerlichen Buchhaltungsrechnung bei der Abrechnung.
+Room levy,Zimmerabgabe
+Tax breakdown could not be determined.,Die Steueraufschlüsselung konnte nicht ermittelt werden.
+Tax breakdown response omitted charge {0}.,Die Steueraufschlüsselung enthielt die Buchung {0} nicht.

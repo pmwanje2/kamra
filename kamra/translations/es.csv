@@ -3453,3 +3453,25 @@ Voiding an inclusive package night must reverse the room charge and its included
 Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,Los cargos incluidos en el paquete no pueden corregirse por separado. Ajuste la tarifa de la estancia o anule la noche completa.
 Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,Las líneas de noche del paquete no se pueden dividir. Mueva la noche completa junta o ajuste la tarifa de la estancia.
 Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,Los elementos incluidos del paquete no pueden anularse por separado. Anule la noche de habitación principal para mantener intacto el paquete.
+Posted + Estimated,Contabilizado + Estimado
+Tax Unresolved,Impuesto sin determinar
+Estimated (Tax Rule),Estimado (Regla fiscal)
+Taxes & levies,Impuestos y tasas
+PMS VAT — Posted,IVA de alojamiento — Contabilizado
+PMS VAT — Estimated,IVA de alojamiento — Estimado
+PMS VAT (Total),IVA de alojamiento (Total)
+POS VAT,IVA de puntos de venta
+Total Property VAT,IVA total del establecimiento
+Local Hotel Tax (Room levy),Impuesto hotelero local (Tasa de habitación)
+Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,El impuesto hotelero local (tasa de habitación) es un gravamen legal de transferencia excluido de la base imponible del IVA.
+Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,No se pudo determinar el desglose fiscal de todos los cargos de alojamiento; se omiten el neto y el IVA.
+Authoritative tax breakdown service is unavailable or incomplete.,El servicio autorizado de desglose fiscal no está disponible o está incompleto.
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,El IVA estimado ({0}%) se calcula en la factura fiscal contable al liquidar.
+Invalid effective tax rate.,Tasa impositiva efectiva no válida.
+Measure,Concepto
+"Posted invoice line missing or invalid net, VAT, or gross amount.","La línea de factura contabilizada no tiene un importe neto, de IVA o bruto válido."
+Posted tax breakdown missing net or VAT amount.,El desglose fiscal contabilizado no tiene importe neto o de IVA.
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,Las tarifas incluyen IVA estimado ({0}%). El desglose fiscal final se emite en la factura fiscal contable al liquidar.
+Room levy,Tasa de habitación
+Tax breakdown could not be determined.,No se pudo determinar el desglose fiscal.
+Tax breakdown response omitted charge {0}.,La respuesta de desglose fiscal omitió el cargo {0}.

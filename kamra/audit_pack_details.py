@@ -279,6 +279,26 @@ def pack_warnings(property, bd, pack, inclusive):
 	if any(row.get("warning") == "KMR-COF-001" for row in pack.get("checked_out_settlements") or []):
 		warnings.append({"code": "KMR-COF-001", "severity": "warning",
 		                 "message": _("Checked-out folio totals do not reconcile")})
+	tax_det = pack.get("tax_determination") or {}
+	pms_rows = pack.get("pms_sales_by_type") or []
+	pms_section_errored = bool((pack.get("errors") or {}).get("pms_sales_by_type"))
+	if (
+		pms_section_errored
+		or tax_det.get("status") == "unresolved"
+		or any(r.get("tax_status") == "unresolved" for r in pms_rows if isinstance(r, dict))
+	):
+		error_codes = [c for c in (tax_det.get("error_codes") or []) if c]
+		if not error_codes:
+			error_codes = ["KMR-NA-TAX-001"]
+		for code in error_codes:
+			if not any(w.get("code") == code for w in warnings):
+				warnings.append({
+					"code": code,
+					"severity": "warning",
+					"message": _("Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld."),
+					"unresolved_count": int(tax_det.get("unresolved_count") or 0),
+					"unresolved_gross": tax_det.get("unresolved_gross"),
+				})
 	return warnings
 
 
@@ -488,35 +508,96 @@ def cashier_breakdown(property, bd, sessions, collections):
 	}
 
 
-def pms_sales_by_type(property, start, end, *, refs=None):
-	"""Net includes signed discounts and adjustments. Levy and VAT are separate."""
-	from kamra import audit_report, net_basis
+def pms_sales_by_type(
+	property,
+	start,
+	end,
+	*,
+	refs=None,
+	include_folios: bool = False,
+	as_of_date=None,
+	return_meta: bool = False,
+):
+	"""Net includes signed discounts and adjustments. Levy and VAT are separate.
+
+	On ERP-bridged properties, queries ``hospitality_kamra.audit_tax_breakdown``
+	for authoritative 3-tier per-charge tax determination (Tier 1a Sales Invoice ->
+	Tier 1b HRR Journal Entry -> Tier 2 ERP Tax Rule + Item Tax Template), fails
+	closed on unresolved lines (ADR-0058), conserves ``net + vat + levy == gross``
+	in ``Decimal``, and includes closed-bill credit notes.
+	"""
+	from kamra import audit_report, audit_tax_basis, credit_note_basis, erp_bridge, net_basis
 	from kamra import revenue_basis as basis
 	from kamra.ledger import _currency_places, _round_currency
 	from kamra.manager_period import STATUS_AT_POSTING
 
 	if refs is None:
 		refs = audit_report._outlet_data(property, start, end)["folio_source_refs"]
-	b = net_basis.for_property(property)
 	places = _currency_places(property)
 	is_allowance = basis.REVENUE_KIND + "='Allowance' OR fc.charge_type IN ('Allowance','Discount')"
+	type_case = (
+		"CASE "
+		"WHEN " + is_allowance + " THEN 'allowance' "
+		"WHEN fc.charge_type='Early Check-in' OR COALESCE(orig.description,fc.description)='Early Check-In Fee' THEN 'early_checkin' "
+		"WHEN fc.charge_type='Late Checkout' THEN 'late_checkout' "
+		"WHEN COALESCE(orig.description,fc.description) LIKE 'No-show charge (%%' THEN 'no_show' "
+		"WHEN COALESCE(orig.description,fc.description) LIKE 'Cancellation fee (%%' THEN 'cancellation' "
+		"WHEN " + basis.REVENUE_KIND + " IN ('Room','Rate Adjustment','Room Levy') THEN "
+		"  CASE " + STATUS_AT_POSTING + " "
+		"    WHEN 'No Show' THEN 'no_show' "
+		"    ELSE IF(r.is_day_use=1,'day_use','room') END "
+		"ELSE 'incidental' END"
+	)
+
+	if erp_bridge.is_bridge_active():
+		as_of = str(as_of_date or end)
+		raw_rows = frappe.db.sql(
+			"""
+			SELECT fc.name, fc.parent AS folio,
+			       COALESCE(NULLIF(rm.room_number, ''), r.room, '') AS room,
+			       COALESCE(NULLIF(r.guest_name, ''), f.guest_name, '') AS guest_name,
+			       fc.posting_date, fc.charge_type,
+			       """ + type_case + """ AS type,
+			       fc.amount, IFNULL(fc.gst_amount, 0) AS gst_amount,
+			       IF(""" + is_allowance + """, 1, 0) AS is_allowance,
+			       IF(""" + basis.REVENUE_KIND + """='Rate Adjustment', 1, 0) AS is_rate_adjustment,
+			       fc.reversal_of, fc.corrects_row,
+			       orig.posting_date AS orig_posting_date
+			""" + audit_report._FOLIO_JOINS + """
+			LEFT JOIN `tabReservation` r ON r.property=f.property
+			  AND r.name=COALESCE(NULLIF(fc.reservation,''), f.reservation)
+			LEFT JOIN `tabRoom` rm ON rm.name=r.room
+			""" + audit_report._EARNED_FILTER + audit_report._folio_revenue_origin() + audit_report._exclude_refs(refs) + """
+			  AND fc.charge_type!='Opening Balance' AND IFNULL(fc.transaction_code,'')!='8900'
+			ORDER BY fc.posting_date, fc.name""",
+			{"p": property, "s": start, "e": end, "refs": tuple(refs), "order_pattern": audit_report._ORDER_PATTERN},
+			as_dict=True,
+		)
+		prop = frappe.get_cached_doc("Property", property)
+		levy_taxable = int(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 0)
+		levy_label = prop.get("room_levy_label") or audit_tax_basis._("Room levy")
+		breakdown = audit_tax_basis.fetch_tax_breakdown(
+			property, as_of, [str(r["name"]) for r in raw_rows]
+		)
+		breakdown.setdefault("room_levy_taxable", levy_taxable)
+		breakdown.setdefault("room_levy_label", levy_label)
+		resolved = audit_tax_basis.resolve_charge_lines(
+			raw_rows, breakdown, places, room_levy_taxable=levy_taxable
+		)
+		closed_cns = credit_note_basis.closed_bill_allowances(property, start, end)
+		rows, meta = audit_tax_basis.aggregate_pms_sales_by_type(
+			resolved, closed_cns, places, breakdown=breakdown, include_folios=include_folios
+		)
+		return (rows, meta) if return_meta else rows
+
+	b = net_basis.for_property(property)
 	vat_expr = (
 		b.vat
 		if b.mode == net_basis.STANDALONE
 		else "IF(fc.charge_type='Room Levy', IFNULL(fc.gst_amount,0), " + b.vat + ")"
 	)
 	rows = frappe.db.sql("""
-		SELECT CASE
-		  WHEN """ + is_allowance + """ THEN 'allowance'
-		  WHEN fc.charge_type='Early Check-in' OR COALESCE(orig.description,fc.description)='Early Check-In Fee' THEN 'early_checkin'
-		  WHEN fc.charge_type='Late Checkout' THEN 'late_checkout'
-		  WHEN COALESCE(orig.description,fc.description) LIKE 'No-show charge (%%' THEN 'no_show'
-		  WHEN COALESCE(orig.description,fc.description) LIKE 'Cancellation fee (%%' THEN 'cancellation'
-		  WHEN """ + basis.REVENUE_KIND + """ IN ('Room','Rate Adjustment','Room Levy') THEN
-		    CASE """ + STATUS_AT_POSTING + """
-		      WHEN 'No Show' THEN 'no_show'
-		      ELSE IF(r.is_day_use=1,'day_use','room') END
-		  ELSE 'incidental' END AS type,
+		SELECT """ + type_case + """ AS type,
 		  SUM(IF(fc.charge_type='Room Levy', 0, """ + b.net + """)) AS net,
 		  SUM(""" + vat_expr + """) AS vat,
 		  SUM(IF(fc.charge_type='Room Levy', fc.amount, 0)) AS levy,
@@ -531,11 +612,30 @@ def pms_sales_by_type(property, start, end, *, refs=None):
 		GROUP BY type ORDER BY type""",
 		{"p": property, "s": start, "e": end, "refs": tuple(refs),
 		 "order_pattern": audit_report._ORDER_PATTERN, **b.params}, as_dict=True)
-	if b.mode != net_basis.STANDALONE:
-		for row in rows:
+	for row in rows:
+		row["tax_status"] = "standalone"
+		if b.mode != net_basis.STANDALONE:
 			for col in ("net", "vat", "levy", "discount", "adjustment", "gross"):
 				row[col] = _round_currency(flt(row.get(col)), places)
-	return rows
+	meta = {
+		"version": 2,
+		"as_of_date": str(as_of_date or end),
+		"status": "standalone",
+		"mode": "standalone",
+		"property_template": None,
+		"property_tax_label": None,
+		"property_tax_rate": None,
+		"inclusive": 0,
+		"room_levy_taxable": 0,
+		"room_levy_label": audit_tax_basis._("Room levy"),
+		"posted_gross": 0.0,
+		"estimated_gross": 0.0,
+		"unresolved_gross": 0.0,
+		"unresolved_count": 0,
+		"error_codes": [],
+		"disclosure_text": "",
+	}
+	return (rows, meta) if return_meta else rows
 
 
 def period_receipt_currencies(property, start, end, collection_modes):

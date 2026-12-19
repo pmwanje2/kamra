@@ -333,6 +333,8 @@ if _real_frappe is not None:
 			tax_basis_error: Exception | None = None,
 			outlet_summary: dict | None = None,
 			control_tieout: dict | None = None,
+			audit_tax_breakdown: dict | None = None,
+			audit_tax_breakdown_error: Exception | None = None,
 		):
 			stack = ExitStack()
 			dummy_script = SimpleNamespace(name="hospitality_kamra.tax_basis")
@@ -341,10 +343,26 @@ if _real_frappe is not None:
 				if tax_basis_payload is None and tax_basis_error is None
 				else tax_basis_payload
 			)
+			has_determined_basis = (
+				tax_basis_error is None
+				and isinstance(payload, dict)
+				and int(payload.get("determined") or 0) == 1
+			)
+
+			def _clear_audit_tax_cache():
+				if hasattr(_real_frappe.local, "_kamra_audit_tax_cache"):
+					delattr(_real_frappe.local, "_kamra_audit_tax_cache")
+
+			_clear_audit_tax_cache()
+			stack.callback(_clear_audit_tax_cache)
 
 			def fake_get_bridge_script(api_method: str):
 				if api_method == "hospitality_kamra.tax_basis":
 					return dummy_script
+				if api_method == "hospitality_kamra.audit_tax_breakdown" and (
+					audit_tax_breakdown is not None or audit_tax_breakdown_error is not None or has_determined_basis
+				):
+					return SimpleNamespace(name=api_method)
 				if api_method == "hospitality_kamra.control_tieout" and control_tieout is not None:
 					return SimpleNamespace(name=api_method)
 				if api_method == "hospitality_kamra.outlet_revenue_summary" and outlet_summary is not None:
@@ -356,6 +374,65 @@ if _real_frappe is not None:
 					if tax_basis_error is not None:
 						raise tax_basis_error
 					return payload
+				if api_method == "hospitality_kamra.audit_tax_breakdown":
+					if audit_tax_breakdown_error is not None:
+						raise audit_tax_breakdown_error
+					if audit_tax_breakdown is not None:
+						return audit_tax_breakdown
+					if not has_determined_basis:
+						return None
+					prop_name = form.get("property") or PROP_BRIDGE
+					prop_doc = _real_frappe.get_cached_doc("Property", prop_name)
+					levy_taxable = int(prop_doc.get("room_levy_taxable") or 0)
+					inc_flag = int(payload.get("inclusive") if payload.get("inclusive") is not None else 1)
+					rate = float(payload.get("rate") or 0)
+					charge_names = list(form.get("charge_names") or [])
+					charge_rows = (
+						_real_frappe.db.sql(
+							"SELECT name, parent, charge_type FROM `tabFolio Charge` WHERE name IN %(names)s",
+							{"names": tuple(charge_names)},
+							as_dict=True,
+						)
+						if charge_names
+						else []
+					)
+					by_name = {str(r["name"]): r for r in charge_rows}
+					lines = {}
+					for cname in charge_names:
+						crow = by_name.get(str(cname)) or {}
+						is_conduit = 1 if (crow.get("charge_type") == "Room Levy" and not levy_taxable) else 0
+						lines[str(cname)] = {
+							"folio": crow.get("parent") or "",
+							"customer": prop_doc.get("walk_in_customer") or "Walk-in",
+							"tax_status": "estimated",
+							"source": "levy_conduit" if is_conduit else "erp_tax_rule",
+							"erp_document_type": None,
+							"erp_document": None,
+							"tax_template": None if is_conduit else f"{payload.get('label') or 'VAT'} {rate:g}%",
+							"tax_label": payload.get("label") or "VAT",
+							"inclusive": inc_flag,
+							"effective_rate": 0.0 if is_conduit else rate,
+							"is_levy_conduit": is_conduit,
+							"posted_net": None,
+							"posted_vat": None,
+							"posted_gross": None,
+							"tax_accounts": [],
+							"error_code": None,
+							"error_message": None,
+						}
+					return {
+						"schema_version": 1,
+						"property": prop_name,
+						"as_of_date": form.get("as_of_date") or TODAY,
+						"rates_include_tax": inc_flag,
+						"room_levy_taxable": levy_taxable,
+						"property_tax_summary": {
+							"label": payload.get("label") or "VAT",
+							"rate": rate,
+							"inclusive": inc_flag,
+						},
+						"lines": lines,
+					}
 				if api_method == "hospitality_kamra.control_tieout" and control_tieout is not None:
 					return control_tieout
 				if api_method == "hospitality_kamra.outlet_revenue_summary" and outlet_summary is not None:

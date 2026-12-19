@@ -2634,3 +2634,25 @@ Voiding an inclusive package night must reverse the room charge and its included
 Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,包含在套餐内的费用不能单独更正。请调整住宿房价或作废整晚房费。
 Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,套餐房晚明细不可拆分。请整晚一并转移或调整住宿房价。
 Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,包含在套餐内的项目不能单独作废。请作废对应的主房晚以保持套餐组合完整。
+Posted + Estimated,已过账 + 估算
+Tax Unresolved,税额未确定
+Estimated (Tax Rule),估算（税率规则）
+Taxes & levies,税费与附加费
+PMS VAT — Posted,住宿增值税 — 已过账
+PMS VAT — Estimated,住宿增值税 — 估算
+PMS VAT (Total),住宿增值税（合计）
+POS VAT,POS 增值税
+Total Property VAT,酒店增值税合计
+Local Hotel Tax (Room levy),地方酒店税（客房附加费）
+Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,地方酒店税（客房附加费）为法定代收款项，不计入增值税计税基础。
+Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,无法确定全部住宿费用的税额明细；净额与增值税暂不显示。
+Authoritative tax breakdown service is unavailable or incomplete.,权威税额拆分服务不可用或结果不完整。
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,预估增值税（{0}%）将在结账时开具的会计税务发票上计算。
+Invalid effective tax rate.,有效税率无效。
+Measure,项目
+"Posted invoice line missing or invalid net, VAT, or gross amount.",已过账发票行缺少或包含无效的净额、增值税额或总额。
+Posted tax breakdown missing net or VAT amount.,已过账税额明细缺少净额或增值税额。
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,房价已包含预估增值税（{0}%）。最终税额明细以结账时开具的会计税务发票为准。
+Room levy,客房税费
+Tax breakdown could not be determined.,无法确定税额明细。
+Tax breakdown response omitted charge {0}.,税额明细响应遗漏了费用 {0}。

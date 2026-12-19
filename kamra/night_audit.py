@@ -2204,15 +2204,26 @@ def _pdf_money(value, currency: str = "") -> str:
 		num = float(value)
 	except (TypeError, ValueError):
 		return _pdf_escape(value)
-	zero_dec = (currency or "").upper() in {
+	cur = (currency or "").upper()
+	zero_dec = cur in {
 		"UGX", "KES", "TZS", "RWF", "BIF", "JPY", "KRW", "VND", "CLP", "XAF", "XOF",
 	}
-	formatted = f"{num:,.0f}" if zero_dec else f"{num:,.2f}"
+	three_dec = cur in {"BHD", "JOD", "KWD", "LYD", "OMR", "TND"}
+	formatted = f"{num:,.0f}" if zero_dec else (f"{num:,.3f}" if three_dec else f"{num:,.2f}")
 	prefix = f"{currency} " if currency else ""
 	return _pdf_escape(f"{prefix}{formatted}")
 
 
-def _pdf_table(title: str, headers: list[str], rows: list[list[str]], numeric_cols: set[int] | None = None) -> str:
+def _pdf_table(
+	title: str,
+	headers: list[str],
+	rows: list[list[str]],
+	numeric_cols: set[int] | None = None,
+	*,
+	footer_row: list[str] | None = None,
+	subtitle: str | None = None,
+	footnote: str | None = None,
+) -> str:
 	if not rows:
 		return ""
 	numeric_cols = numeric_cols or set()
@@ -2227,9 +2238,20 @@ def _pdf_table(title: str, headers: list[str], rows: list[list[str]], numeric_co
 			for i, c in enumerate(row)
 		)
 		trs.append(f"<tr>{tds}</tr>")
+	tfoot = ""
+	if footer_row:
+		ftds = "".join(
+			f'<td class="num"><strong>{c}</strong></td>' if i in numeric_cols else f"<td><strong>{c}</strong></td>"
+			for i, c in enumerate(footer_row)
+		)
+		tfoot = f"<tfoot><tr>{ftds}</tr></tfoot>"
+	sub_html = f'<div class="meta">{_pdf_escape(subtitle)}</div>' if subtitle else ""
+	foot_html = f'<div class="meta">{_pdf_escape(footnote)}</div>' if footnote else ""
 	return (
 		f"<h2>{_pdf_escape(title)}</h2>"
-		f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody></table>"
+		f"{sub_html}"
+		f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody>{tfoot}</table>"
+		f"{foot_html}"
 	)
 
 
@@ -2331,22 +2353,101 @@ def _render_audit_pack_pdf_html(audit: str, run: dict, pack: dict, orientation: 
 				))
 
 		pms_sales = pack.get("pms_sales_by_type") or []
+		tax_det = pack.get("tax_determination") or {}
 		if isinstance(pms_sales, list) and pms_sales:
+			status_labels = {
+				"posted": _("Posted"),
+				"estimated": _("Estimated (Tax Rule)"),
+				"mixed": _("Posted + Estimated"),
+				"unresolved": _("Tax Unresolved"),
+			}
+			tax_status = tax_det.get("status") or ""
+			sub_parts = []
+			if tax_status in status_labels:
+				sub_parts.append(f"{_('Status')}: {status_labels[tax_status]}")
+			if tax_det.get("disclosure_text"):
+				sub_parts.append(str(tax_det["disclosure_text"]))
+			any_unres = tax_status == "unresolved" or any(
+				s.get("tax_status") == "unresolved" or s.get("net") is None or s.get("vat") is None
+				for s in pms_sales
+			)
+			from decimal import Decimal
+
+			from kamra.audit_tax_basis import _dec
+
+			total_net = None if any_unres else sum(
+				(_dec(s.get("net"), Decimal(0)) or Decimal(0) for s in pms_sales), Decimal(0)
+			)
+			total_vat = None if any_unres else sum(
+				(
+					_dec(s.get("vat") if s.get("vat") is not None else s.get("tax"), Decimal(0)) or Decimal(0)
+					for s in pms_sales
+				),
+				Decimal(0),
+			)
+			total_levy = sum((_dec(s.get("levy"), Decimal(0)) or Decimal(0) for s in pms_sales), Decimal(0))
+			total_gross = sum((_dec(s.get("gross"), Decimal(0)) or Decimal(0) for s in pms_sales), Decimal(0))
+			foot_notes = []
+			if total_levy and not int(tax_det.get("room_levy_taxable") or 0):
+				foot_notes.append(
+					_("Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.")
+				)
+			if any_unres:
+				foot_notes.append(
+					_("Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.")
+				)
 			parts.append(_pdf_table(
 				_("PMS sales by type"),
-				[_("Type"), _("Net"), _("Tax"), _("Levy"), _("Gross")],
+				[_("Type"), _("Net"), _("VAT"), _("Room levy"), _("Gross")],
 				[
 					[
 						_pdf_escape(s.get("type") or s.get("label")),
 						_pdf_money(s.get("net"), currency),
-						_pdf_money(s.get("vat") if s.get("vat") is not None else s.get("tax"), currency),
+						_pdf_money(
+							None
+							if s.get("tax_status") == "unresolved" or (s.get("vat") is None and "vat" in s)
+							else (s.get("vat") if s.get("vat") is not None else s.get("tax")),
+							currency,
+						),
 						_pdf_money(s.get("levy"), currency),
 						_pdf_money(s.get("gross"), currency),
 					]
 					for s in pms_sales
 				],
 				numeric_cols={1, 2, 3, 4},
+				footer_row=[
+					_pdf_escape(_("Total")),
+					_pdf_money(total_net, currency),
+					_pdf_money(total_vat, currency),
+					_pdf_money(total_levy, currency),
+					_pdf_money(total_gross, currency),
+				],
+				subtitle=" — ".join(sub_parts) if sub_parts else None,
+				footnote=" ".join(foot_notes) if foot_notes else None,
 			))
+
+		tax_periods = [
+			p for p in ((pack.get("audit_report") or {}).get("periods") or [])
+			if isinstance(p, dict) and isinstance(p.get("taxes"), dict)
+		]
+		if tax_periods:
+			tax_headers = [_("Measure")] + [str(p.get("label") or "") for p in tax_periods]
+			tax_num_cols = set(range(1, len(tax_headers)))
+			tax_rows = [
+				[_pdf_escape(_("PMS VAT — Posted"))]
+				+ [_pdf_money(p["taxes"].get("vat_pms_posted"), currency) for p in tax_periods],
+				[_pdf_escape(_("PMS VAT — Estimated"))]
+				+ [_pdf_money(p["taxes"].get("vat_pms_estimated"), currency) for p in tax_periods],
+				[_pdf_escape(_("PMS VAT (Total)"))]
+				+ [_pdf_money(p["taxes"].get("vat_pms"), currency) for p in tax_periods],
+				[_pdf_escape(_("POS VAT"))]
+				+ [_pdf_money(p["taxes"].get("vat_pos_total"), currency) for p in tax_periods],
+				[_pdf_escape(_("Total Property VAT"))]
+				+ [_pdf_money(p["taxes"].get("vat_total"), currency) for p in tax_periods],
+				[_pdf_escape(_("Local Hotel Tax (Room levy)"))]
+				+ [_pdf_money(p["taxes"].get("levy"), currency) for p in tax_periods],
+			]
+			parts.append(_pdf_table(_("Taxes & levies"), tax_headers, tax_rows, numeric_cols=tax_num_cols))
 
 		modes = collections.get("modes") or []
 		if modes:
@@ -2882,7 +2983,8 @@ PACK_FIGURE_SECTIONS = ("approvals_waived", "fixed_rate_variance", "statistics",
                         "overdue_ar", "deposit_ledger", "gl_control_tieout", "revenue_centres",
                         "room_status", "room_charges", "checked_out_settlements", "departmental_reconciliation",
                         "cashier_collections_by_mode", "cashier_collections_by_user",
-                        "pos_audit", "pos_room_postings", "receipt_detail", "pms_sales_by_type")
+                        "pos_audit", "pos_room_postings", "receipt_detail", "pms_sales_by_type",
+                        "tax_determination")
 PACK_FIGURE_REPORTS = ("approvals_waived", "fixed_rate_variance", "audit_report", "manager_flash", "city_ledger", "deposit_ledger",
                        "trial_balance", "occupancy", "revenue_centres", "daily_audit", "pos_audit", "manager_report")
 
@@ -3714,7 +3816,14 @@ def build_pack(property: str, bd: str, *, checks: list[dict],
 	_section(pack, "revenue_centres", lambda: _revenue_centres(property, bd, pack["audit_report"]["periods"]))
 	_section(pack, "pos_audit", lambda: detail.pos_audit(property, bd, pack))
 	_section(pack, "receipt_detail", lambda: detail.receipt_detail(property, bd))
-	_section(pack, "pms_sales_by_type", lambda: detail.pms_sales_by_type(property, bd, bd))
+	def _pms_sales_and_tax():
+		sales, tax_det = detail.pms_sales_by_type(
+			property, bd, bd, include_folios=True, as_of_date=bd, return_meta=True
+		)
+		pack["tax_determination"] = tax_det
+		return sales
+
+	_section(pack, "pms_sales_by_type", _pms_sales_and_tax)
 	_section(pack, "room_status", lambda: detail.room_status(
 		property, bd, pack["statistics"], reports._out_of_service(property) if prior is None else None))
 	if prior is not None:
