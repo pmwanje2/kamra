@@ -641,6 +641,90 @@ class TestSapPricingTypeGInclusiveLevy(unittest.TestCase):
 		r2, rg2, c2 = self._budget(_make_res(snap_inc), prop_toggled, 336315.0, 18.0, nq_inc)
 		self.assertEqual((r2, rg2, c2["included"]), (336315.0, 396853.0, (Decimal("2000.0"), Decimal("0.0"), 0)))
 
+	def test_r3_meal_plan_with_partial_vouchers_and_fixed_exclusive_voucher(self):
+		"""R2 P1/P2: post-voucher meal_plan.tax_amount must not skew payable_fraction or trigger comp guard."""
+		nq = {
+			"date": "2026-12-19",
+			"rate": 100000.0,
+			"gst_rate": 18.0,
+			"sold_room_gross": 118000.0,
+			"room_gst_rate": 18.0,
+			"room_net": 100000.0,
+			"room_tax": 18000.0,
+			"levy_net": 0.0,
+			"levy_tax": 0.0,
+			"levy_gst_rate": 0,
+		}
+		prop_inc = _make_prop(room_levy_per_night=2000, room_levy_taxable=0, rates_include_tax=1)
+
+		# 99% voucher on room (100k+18k) + meal_plan (100k+18k): line_items.meal_plan.tax_amount is post-voucher (180)
+		snap_99 = {
+			"room_levy": 0.0,
+			"room_levy_inclusive": 1,
+			"room_levy_per_night": 0.0,
+			"room_levy_percent": 0.0,
+			"room_levy_taxable": 0,
+			"room_tax_included": 1,
+			"meal_total": 100000.0,
+			"voucher": "VCH-99-MP",
+			"voucher_discount": 198000.0,
+			"voucher_tax_amount": 35640.0,
+			"amount_after_tax": 2360.0,
+			"nightly": [nq],
+			"line_items": [
+				{"component": "accommodation", "amount": 100000.0, "tax_amount": 180.0, "is_tax_inclusive": True},
+				{"component": "meal_plan", "amount": 100000.0, "tax_amount": 180.0},
+			],
+		}
+		frac_99, payable_99 = folio._room_payable_fraction(snap_99, 1)
+		self.assertEqual(frac_99, Decimal("0.01"))
+		self.assertGreater(payable_99, Decimal("0"))
+		_, _, comp_99 = self._budget(_make_res(snap_99), prop_inc, 100000.0, 18.0, nq)
+		self.assertEqual(comp_99["included"][0], Decimal("1180"))
+
+		# 50% voucher on room + meal_plan: exact 0.50 payable_fraction (not 0.480176)
+		snap_50 = {
+			**snap_99,
+			"voucher": "VCH-50-MP",
+			"voucher_discount": 100000.0,
+			"voucher_tax_amount": 18000.0,
+			"amount_after_tax": 118000.0,
+			"line_items": [
+				{"component": "accommodation", "amount": 100000.0, "tax_amount": 9000.0, "is_tax_inclusive": True},
+				{"component": "meal_plan", "amount": 100000.0, "tax_amount": 9000.0},
+			],
+		}
+		frac_50, _ = folio._room_payable_fraction(snap_50, 1)
+		self.assertEqual(frac_50, Decimal("0.5"))
+
+		# Fixed 10,000 voucher on rates_include_tax=0 (100k pre-tax @ 18% VAT -> amount_after_tax=106,200)
+		nq_excl = {
+			"date": "2026-12-19",
+			"rate": 100000.0,
+			"gst_rate": 18.0,
+			"room_gst_rate": 18.0,
+			"room_net": 100000.0,
+			"room_tax": 18000.0,
+			"levy_net": 0.0,
+			"levy_tax": 0.0,
+			"levy_gst_rate": 0,
+		}
+		snap_fixed = {
+			"room_levy": 0.0,
+			"room_levy_inclusive": 1,
+			"room_levy_per_night": 0.0,
+			"room_levy_percent": 0.0,
+			"room_levy_taxable": 0,
+			"room_tax_included": 0,
+			"voucher": "VCH-FIX-10K",
+			"voucher_discount": 10000.0,
+			"voucher_tax_amount": 1800.0,
+			"amount_after_tax": 106200.0,
+			"nightly": [nq_excl],
+		}
+		frac_fixed, _ = folio._room_payable_fraction(snap_fixed, 0)
+		self.assertEqual(frac_fixed, Decimal("0.9"))
+
 	def test_quote_snapshot_records_statutory_levy_parameters_when_inclusive(self):
 		"""pricing.quote() must persist booked statutory levy parameters for SAP Pricing Type G comparison."""
 		src = (KAMRA / "pricing.py").read_text(encoding="utf-8")
