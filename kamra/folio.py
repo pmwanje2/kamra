@@ -2313,17 +2313,11 @@ def _room_payable_fraction(snapshot: dict, effective_tax_included: int) -> tuple
 	)
 	meal_net = Decimal(str(snapshot.get("meal_total") or 0))
 	voucher_net = Decimal(str(snapshot.get("voucher_discount") or 0))
-	use_gross = bool(effective_tax_included and snapshot.get("voucher_tax_amount") is not None)
+	# Only use gross-to-gross when meal_net == 0 because line_items["meal_plan"]["tax_amount"]
+	# is post-voucher tax; with a meal plan, pre-voucher (room_net + meal_net) vs voucher_net is exact.
+	use_gross = bool(effective_tax_included and meal_net == 0 and snapshot.get("voucher_tax_amount") is not None)
 	if use_gross:
-		meal_tax = sum(
-			(
-				Decimal(str(li.get("tax_amount") or 0))
-				for li in (snapshot.get("line_items") or ())
-				if isinstance(li, dict) and li.get("component") == "meal_plan"
-			),
-			Decimal(0),
-		)
-		subtotal = room_gross_sum + meal_net + meal_tax
+		subtotal = room_gross_sum
 		voucher_total = voucher_net + Decimal(str(snapshot.get("voucher_tax_amount") or 0))
 		room_basis = room_gross_sum
 	else:
