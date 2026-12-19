@@ -3537,7 +3537,11 @@ def quote(
 		"room_levy": float(levy),
 		"room_levy_inclusive": levy_inclusive,
 		**({"tariff_net_total": float(tariff_net_total),
-		    "room_levy_label": _room_levy_label(prop)}
+		    "room_levy_label": _room_levy_label(prop),
+		    "room_levy_per_night": float(levy_fixed),
+		    "room_levy_percent": float(levy_pct),
+		    "room_levy_taxable": cint(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1),
+		    "room_tax_included": int(bool(inclusive))}
 		   if levy_inclusive else {}),
 		# every discount on the stay: the voucher plus the desk's discount
 		# (which is already inside room_total, the net accommodation)

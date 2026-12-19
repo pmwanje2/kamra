@@ -2265,29 +2265,167 @@ def refresh_allowances(res, day):
 refresh_same_day_allowances = refresh_allowances
 
 
+def _parse_quote_snapshot(raw) -> dict:
+	if isinstance(raw, dict):
+		return raw
+	if isinstance(raw, str) and raw.strip():
+		try:
+			parsed = frappe.parse_json(raw)
+			return parsed if isinstance(parsed, dict) else {}
+		except (TypeError, ValueError):
+			return {}
+	return {}
+
+
+def _snapshot_tax_included(snapshot: dict, quote: dict, prop) -> int:
+	"""Resolve whether the booked room tariff is tax-inclusive (OTAs always sell tax-included gross)."""
+	if snapshot.get("room_tax_included") is not None:
+		return int(bool(snapshot["room_tax_included"]))
+	for item in snapshot.get("line_items") or ():
+		if (
+			isinstance(item, dict)
+			and item.get("component") == "accommodation"
+			and item.get("is_tax_inclusive") is not None
+		):
+			return int(bool(item["is_tax_inclusive"]))
+	# Legacy OTA snapshots from _channel_levy_quote always write sold_room_gross even on tax-exclusive properties.
+	if quote.get("sold_room_gross") is not None:
+		return 1
+	return int(prop.get("rates_include_tax") or 0)
+
+
+def _room_payable_fraction(snapshot: dict, effective_tax_included: int) -> tuple[Decimal, Decimal]:
+	"""Return (payable_fraction, stay_room_payable) strictly on room+meal vs voucher (excluding non-room fees)."""
+	nightly = snapshot.get("nightly") or ()
+	room_net_sum = sum(
+		(Decimal(str(n.get("room_net") or 0)) + Decimal(str(n.get("levy_net") or 0)) for n in nightly),
+		Decimal(0),
+	)
+	room_gross_sum = sum(
+		(
+			Decimal(str(n.get("room_net") or 0))
+			+ Decimal(str(n.get("room_tax") or 0))
+			+ Decimal(str(n.get("levy_net") or 0))
+			+ Decimal(str(n.get("levy_tax") or 0))
+			for n in nightly
+		),
+		Decimal(0),
+	)
+	meal_net = Decimal(str(snapshot.get("meal_total") or 0))
+	voucher_net = Decimal(str(snapshot.get("voucher_discount") or 0))
+	# Only use gross-to-gross when meal_net == 0 because line_items["meal_plan"]["tax_amount"]
+	# is post-voucher tax; with a meal plan, pre-voucher (room_net + meal_net) vs voucher_net is exact.
+	use_gross = bool(effective_tax_included and meal_net == 0 and snapshot.get("voucher_tax_amount") is not None)
+	if use_gross:
+		subtotal = room_gross_sum
+		voucher_total = voucher_net + Decimal(str(snapshot.get("voucher_tax_amount") or 0))
+		room_basis = room_gross_sum
+	else:
+		subtotal = room_net_sum + meal_net
+		voucher_total = voucher_net
+		room_basis = room_net_sum
+
+	if subtotal <= 0:
+		return Decimal(0), Decimal(0)
+	if voucher_total <= 0:
+		return Decimal(1), room_basis
+	fraction = max(Decimal(0), min(Decimal(1), (subtotal - voucher_total) / subtotal))
+	return fraction, max(Decimal(0), room_basis * fraction)
+
+
+def _statutory_levy_changed(snapshot: dict, quote: dict, prop, stay_room_payable: Decimal) -> bool:
+	"""True when live Property statutory levy parameters diverged from the booked quote (SAP Pricing Type G)."""
+	live_fixed = Decimal(str(prop.get("room_levy_per_night") or 0))
+	live_pct = Decimal(str(prop.get("room_levy_percent") or 0))
+	live_taxable = int(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1)
+	if any(k in snapshot for k in ("room_levy_per_night", "room_levy_percent", "room_levy_taxable")):
+		booked_fixed = Decimal(str(snapshot.get("room_levy_per_night") or 0))
+		booked_pct = Decimal(str(snapshot.get("room_levy_percent") or 0))
+		booked_taxable = int(snapshot.get("room_levy_taxable") if snapshot.get("room_levy_taxable") is not None else 1)
+		return (booked_fixed, booked_pct, booked_taxable) != (live_fixed, live_pct, live_taxable)
+	# Legacy snapshot without recorded statutory levy parameters: redetermine on
+	# statutory levy activation (0 -> positive) for non-comp room stays only.
+	return (
+		Decimal(str(quote.get("levy_net") or 0)) == 0
+		and Decimal(str(snapshot.get("room_levy") or 0)) == 0
+		and stay_room_payable > 0
+		and (live_fixed > 0 or live_pct > 0)
+	)
+
+
 def _room_posting_budget(res, rate, gst, quote, *, use_quote, package):
-	"""Separate the booked inclusive levy before allocating the room tariff."""
+	"""Separate the booked inclusive levy before allocating the room tariff.
+
+	Follows SAP S/4HANA SD Pricing Type G on unposted nights: when the live
+	Property's statutory room levy changes after booking under an inclusive
+	tariff, preserve the guest's contracted gross tariff unchanged and
+	redetermine the Room vs Room Levy split as of the Date of Services Rendered.
+	"""
 	from kamra.pricing import booked_levy_inclusive
 
 	sold_gross = quote.get("sold_room_gross") if use_quote else None
-	if not booked_levy_inclusive(res.get("quote_snapshot")):
+	snapshot = _parse_quote_snapshot(res.get("quote_snapshot"))
+	if not booked_levy_inclusive(snapshot):
 		return rate, sold_gross, {}
 
 	from kamra.ledger import minor_unit
 	from kamra.pricing import inclusive_levy_night, sold_night_gross
 	prop = frappe.get_cached_doc("Property", res.property)
-	tax_included = int(prop.get("rates_include_tax") or 0)
+	effective_tax_included = _snapshot_tax_included(snapshot, quote, prop) if use_quote else int(prop.get("rates_include_tax") or 0)
+	room_gst = quote["room_gst_rate"] if quote.get("room_gst_rate") is not None else gst
+	levy_gst = quote.get("levy_gst_rate") if use_quote else None
 	if use_quote and "levy_net" in quote:
-		# The booked amounts include voucher allocation and currency rounding.
-		room, vat, fee, fee_vat = (Decimal(str(quote[key])) for key in ("room_net", "room_tax", "levy_net", "levy_tax"))
+		payable_fraction, stay_room_payable = _room_payable_fraction(snapshot, effective_tax_included)
+		levy_changed = _statutory_levy_changed(snapshot, quote, prop, stay_room_payable)
+		if not levy_changed or stay_room_payable <= 0:
+			# The booked amounts include voucher allocation and currency rounding.
+			room, vat, fee, fee_vat = (Decimal(str(quote[key])) for key in ("room_net", "room_tax", "levy_net", "levy_tax"))
+		else:
+			unit = minor_unit(res.property)
+			if effective_tax_included:
+				if sold_gross is not None:
+					tariff = Decimal(str(sold_gross))
+				else:
+					tariff = sum(
+						(Decimal(str(quote[k])) for k in ("room_net", "room_tax", "levy_net", "levy_tax")),
+						Decimal(0),
+					)
+			else:
+				tariff = Decimal(str(quote["room_net"])) + Decimal(str(quote["levy_net"]))
+			if payable_fraction < Decimal(1):
+				payable_tariff = (tariff * payable_fraction).quantize(unit, rounding=ROUND_HALF_UP)
+				room, vat, fee, fee_vat = inclusive_levy_night(
+					payable_tariff, room_gst, prop, unit, tax_included=effective_tax_included
+				)
+				reduction = tariff - payable_tariff
+				if reduction > 0:
+					gst_d = Decimal(str(room_gst or 0))
+					net_off = (
+						reduction / (1 + gst_d / 100) if effective_tax_included else reduction
+					).quantize(unit, rounding=ROUND_HALF_UP)
+					tax_off = (
+						reduction - net_off
+						if effective_tax_included
+						else (net_off * gst_d / 100).quantize(unit, rounding=ROUND_HALF_UP)
+					)
+					room += net_off
+					vat += tax_off
+			else:
+				room, vat, fee, fee_vat = inclusive_levy_night(
+					tariff, room_gst, prop, unit, tax_included=effective_tax_included
+				)
+			live_taxable = int(prop.get("room_levy_taxable") if prop.get("room_levy_taxable") is not None else 1)
+			levy_gst = float(room_gst) if live_taxable else 0
 	else:
 		unit = minor_unit(res.property)
 		tariff = sold_gross
 		if tariff is None:
-			tariff = sold_night_gross(rate, gst, unit) if tax_included else rate
-		room, vat, fee, fee_vat = inclusive_levy_night(tariff, quote.get("room_gst_rate", gst), prop, unit)
-	room_gross = float(room + vat) if tax_included or package is None else None
-	return float(room), room_gross, {"included": (fee, fee_vat, quote.get("levy_gst_rate") if use_quote else None)}
+			tariff = sold_night_gross(rate, gst, unit) if effective_tax_included else rate
+		room, vat, fee, fee_vat = inclusive_levy_night(
+			tariff, room_gst, prop, unit, tax_included=effective_tax_included
+		)
+	room_gross = float(room + vat) if effective_tax_included or package is None else None
+	return float(room), room_gross, {"included": (fee, fee_vat, levy_gst)}
 
 
 def allowance_night_split(res, pkg, day, redeemed, *, reconciliation_sale_keys=None, sale_postings=None):

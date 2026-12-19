@@ -1698,11 +1698,15 @@ def _channel_levy_quote(prop, rows, gross_nights, unit):
 		levy_vat += fee_tax
 	return {
 		"room_levy_inclusive": 1, "room_levy_label": label, "room_levy": float(levy),
+		"room_levy_per_night": float(prop.get("room_levy_per_night") or 0),
+		"room_levy_percent": float(prop.get("room_levy_percent") or 0),
+		"room_levy_taxable": 1 if levy_taxable is None else int(levy_taxable),
+		"room_tax_included": 1,
 		"nightly": nightly, "room_total": float(room), "tariff_net_total": sum(r["rate"] for r in rows),
 		"amount_before_tax": float(room + levy), "tax_amount": float(vat + levy_vat),
 		"amount_after_tax": float(room + levy + vat + levy_vat),
 		"line_items": [{"component": "accommodation", "description": "Room nights",
-		                "amount": float(room), "tax_amount": float(vat)},
+		                "amount": float(room), "tax_amount": float(vat), "is_tax_inclusive": True},
 		               {"component": "room_levy", "description": label,
 		                "amount": float(levy), "tax_amount": float(levy_vat)}],
 	}
