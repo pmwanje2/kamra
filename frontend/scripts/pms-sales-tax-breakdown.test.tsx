@@ -574,6 +574,108 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
     // Room, <empty net>, <empty vat>, 2000, <empty discount>, 0, 250000
     expect(lines[1]).toBe("Room,,,2000,,0,250000")
   })
+
+  it("wires Export CSV button in PmsSalesByTypeTable, guards null levy/legacy rows, avoids mislabeling non-LHT levy_label, and preserves em-dash in Manager's Report PMS sales", async () => {
+    // 1. isLegacyUnrebuiltTaxPack rejects partial-null pre-v2 rows
+    expect(
+      isLegacyUnrebuiltTaxPack({
+        ...LEGACY_TANKHILL_2026_12_18_PACK,
+        pms_sales_by_type: [
+          { type: "room", net: 100000, vat: null, levy: 0, gross: 100000 },
+        ],
+      }),
+    ).toBe(false)
+
+    // 2. Export CSV button is rendered in PmsSalesByTypeTable (print:hidden) and explicit levy: null renders "—" (not "0")
+    await act(async () => {
+      root.render(
+        <PmsSalesByTypeTable
+          rows={[{ type: "room", tax_status: "estimated", net: 100000, vat: 18000, levy: null, gross: 118000 }]}
+          taxDetermination={{ version: 2, status: "estimated", room_levy_taxable: 0 }}
+          currency="UGX"
+          exportName="pms-sales-by-type-2026-12-18"
+        />,
+      )
+    })
+    const exportBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Export CSV"))
+    expect(exportBtn).toBeTruthy()
+    expect(exportBtn!.className).toContain("print:hidden")
+    const levyCell = [...host.querySelectorAll("tbody tr:first-child td")][3]?.textContent?.trim()
+    const footLevyCell = [...host.querySelectorAll("tfoot tr:first-child td")][3]?.textContent?.trim()
+    expect(levyCell).toBe("—")
+    expect(footLevyCell).toBe("—")
+
+    // 3. Manager's Report: custom levy_label ("City Tax") is not mislabeled as Local Hotel Tax,
+    //    differing levy_label across periods stays in a single row, and unresolved PMS sales keeps "—" rows
+    const mgrHtml = renderToStaticMarkup(
+      <StructuredPack
+        p={{
+          version: 3,
+          currency: "USD",
+          property_name: "City Hotel",
+          business_date: "2026-12-18",
+          audit_report: {
+            periods: [
+              {
+                label: "Today",
+                pms_sales_by_type: [
+                  { type: "room", tax_status: "unresolved", net: null, vat: null, levy: 0, gross: 100 },
+                ],
+                taxes: {
+                  status: "unresolved",
+                  vat_pms: null,
+                  vat_pms_posted: 0,
+                  vat_pms_estimated: 0,
+                  vat_pos_total: 0,
+                  vat_total: null,
+                  levy: 5,
+                  levy_label: "City Tax",
+                },
+              },
+              {
+                label: "MTD",
+                pms_sales_by_type: [
+                  { type: "room", tax_status: "unresolved", net: null, vat: null, levy: 0, gross: 200 },
+                ],
+                taxes: {
+                  status: "unresolved",
+                  vat_pms: null,
+                  vat_pms_posted: 0,
+                  vat_pms_estimated: 0,
+                  vat_pos_total: 0,
+                  vat_total: null,
+                  levy: 10,
+                  levy_label: "Room levy",
+                },
+              },
+            ],
+          },
+        }}
+        printedBy="Night Auditor"
+        selected={2}
+      />,
+    )
+    const doc = new DOMParser().parseFromString(mgrHtml, "text/html")
+    const taxHeading = [...doc.querySelectorAll("h4")].find((el) => el.textContent === "Taxes & levies")!
+    const taxBlock = taxHeading.closest(".audit-block")!
+    expect(taxBlock.textContent).not.toContain("Local Hotel Tax (Room levy)")
+    const levyRows = [...taxBlock.querySelectorAll("tbody tr")].filter((tr) =>
+      tr.querySelector("th")?.textContent?.includes("Room levy"),
+    )
+    expect(levyRows).toHaveLength(1)
+    expect([...levyRows[0].querySelectorAll("td")].map((td) => td.textContent?.trim())).toEqual(["5.00", "10.00", "—"])
+
+    const pmsHeading = [...doc.querySelectorAll("h4")].find((el) => el.textContent === "PMS sales by type")!
+    const pmsBlock = pmsHeading.closest(".audit-block")!
+    const pmsRows = new Map(
+      [...pmsBlock.querySelectorAll("tbody tr")].map((tr) => [
+        tr.querySelector("th")?.textContent?.trim() ?? "",
+        [...tr.querySelectorAll("td")].map((td) => td.textContent?.trim()),
+      ]),
+    )
+    expect(pmsRows.get("Room · Net")).toEqual(["—", "—", "—"])
+    expect(pmsRows.get("Room · VAT")).toEqual(["—", "—", "—"])
+  })
 })
 
 describe("PR 3 8-language i18n coverage without vendor leaks", () => {
