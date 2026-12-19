@@ -68,8 +68,9 @@ def _install_frappe_stub():
 
 _install_frappe_stub()
 
-import frappe  # noqa: E402
-from kamra import folio, ledger  # noqa: E402, F401
+import frappe
+
+from kamra import folio, ledger
 
 
 def _make_prop(**overrides):
@@ -99,7 +100,7 @@ class TestSapPricingTypeGInclusiveLevy(unittest.TestCase):
 	def _budget(self, res, prop, rate, gst, night_quote, *, use_quote=True, package=None, unit=Decimal("1")):
 		with (
 			patch.object(folio.frappe, "get_cached_doc", return_value=prop),
-			patch("kamra.ledger.minor_unit", return_value=unit),
+			patch.object(ledger, "minor_unit", return_value=unit),
 		):
 			return folio._room_posting_budget(
 				res, rate, gst, night_quote, use_quote=use_quote, package=package
@@ -368,7 +369,7 @@ class TestSapPricingTypeGInclusiveLevy(unittest.TestCase):
 		res = _make_res(snapshot)
 		prop = _make_prop(room_levy_per_night=2000, room_levy_taxable=1, rates_include_tax=1)
 
-		room, room_gross, components = self._budget(res, prop, 336316.0, 18.0, night_quote)
+		_room, room_gross, components = self._budget(res, prop, 336316.0, 18.0, night_quote)
 		fee, fee_vat, levy_gst = components["included"]
 
 		self.assertEqual(levy_gst, 18.0)
