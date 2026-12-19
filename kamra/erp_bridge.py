@@ -12,7 +12,7 @@ except ImportError:  # pragma: no cover - siteless unit tests
 
 
 def get_bridge_script(api_method: str):
-	if frappe is None:
+	if not frappe:
 		return None
 	name = frappe.db.get_value(
 		"Server Script", {"script_type": "API", "api_method": api_method, "disabled": 0}

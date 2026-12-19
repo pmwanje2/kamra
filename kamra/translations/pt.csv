@@ -437,3 +437,11 @@ Local Hotel Tax (Room levy),Imposto Hoteleiro Local (Taxa de quarto)
 Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,O Imposto Hoteleiro Local (taxa de quarto) é um repasse legal fora da base de cálculo do IVA.
 Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,Não foi possível determinar o detalhamento fiscal de todas as cobranças de hospedagem; líquido e IVA retidos.
 Authoritative tax breakdown service is unavailable or incomplete.,O serviço oficial de detalhamento fiscal está indisponível ou incompleto.
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,O IVA estimado ({0}%) é calculado na fatura fiscal contábil na liquidação.
+Invalid effective tax rate.,Taxa efetiva de imposto inválida.
+Measure,Indicador
+"Posted invoice line missing or invalid net, VAT, or gross amount.","Linha de fatura lançada com valor líquido, de IVA ou bruto ausente ou inválido."
+Posted tax breakdown missing net or VAT amount.,Detalhamento fiscal lançado sem valor líquido ou de IVA.
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,As tarifas incluem IVA estimado ({0}%). O detalhamento fiscal final é emitido na fatura fiscal contábil na liquidação.
+Tax breakdown could not be determined.,Não foi possível determinar o detalhamento fiscal.
+Tax breakdown response omitted charge {0}.,A resposta do detalhamento fiscal omitiu a cobrança {0}.

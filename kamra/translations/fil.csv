@@ -386,3 +386,12 @@ Local Hotel Tax (Room levy),Lokal na Buwis sa Hotel (Singilin sa Silid)
 Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,Ang Lokal na Buwis sa Hotel (singilin sa silid) ay isang legal na pass-through na hindi sakop ng base ng VAT.
 Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,Hindi matukoy ang detalye ng buwis para sa lahat ng singil sa panuluyan; pansamantalang hindi ipinapakita ang Net at VAT.
 Authoritative tax breakdown service is unavailable or incomplete.,Hindi magamit o hindi kumpleto ang opisyal na serbisyo sa detalye ng buwis.
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,Ang tinatayang VAT ({0}%) ay kinakalkula sa accounting tax invoice sa pagbabayad.
+Invalid effective tax rate.,Hindi wastong epektibong rate ng buwis.
+Measure,Sukatan
+"Posted invoice line missing or invalid net, VAT, or gross amount.","Kulang o hindi wasto ang net, VAT, o gross na halaga sa naka-post na linya ng invoice."
+Posted tax breakdown missing net or VAT amount.,Kulang ang net o VAT na halaga sa naka-post na detalye ng buwis.
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,Kasama sa mga singil ang tinatayang VAT ({0}%). Ang pinal na detalye ng buwis ay ilalabas sa accounting tax invoice sa pagbabayad.
+Room levy,Singil sa silid
+Tax breakdown could not be determined.,Hindi matukoy ang detalye ng buwis.
+Tax breakdown response omitted charge {0}.,Hindi naisama ang singil na {0} sa tugon ng detalye ng buwis.

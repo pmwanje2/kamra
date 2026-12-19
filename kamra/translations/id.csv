@@ -318,3 +318,12 @@ Local Hotel Tax (Room levy),Pajak Hotel Lokal (Retribusi kamar)
 Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,Pajak Hotel Lokal (retribusi kamar) adalah pungutan resmi titipan yang dikecualikan dari dasar pengenaan PPN.
 Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,Rincian pajak tidak dapat ditentukan untuk seluruh biaya akomodasi; nilai neto dan PPN ditahan.
 Authoritative tax breakdown service is unavailable or incomplete.,Layanan rincian pajak resmi tidak tersedia atau tidak lengkap.
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,PPN perkiraan ({0}%) dihitung pada faktur pajak akuntansi saat pelunasan.
+Invalid effective tax rate.,Tarif pajak efektif tidak valid.
+Measure,Ukuran
+"Posted invoice line missing or invalid net, VAT, or gross amount.","Baris faktur yang diposting tidak memiliki nilai bersih, PPN, atau bruto yang valid."
+Posted tax breakdown missing net or VAT amount.,Rincian pajak yang diposting tidak memiliki nilai bersih atau PPN.
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,Tarif sudah termasuk PPN perkiraan ({0}%). Rincian pajak akhir diterbitkan pada faktur pajak akuntansi saat pelunasan.
+Room levy,Pungutan kamar
+Tax breakdown could not be determined.,Rincian pajak tidak dapat ditentukan.
+Tax breakdown response omitted charge {0}.,Respons rincian pajak tidak menyertakan tagihan {0}.

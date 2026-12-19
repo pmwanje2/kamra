@@ -117,7 +117,7 @@ def _unresolved_entry(folio: str | None = None, message: str | None = None, code
 
 
 def _request_cache() -> dict:
-	if frappe is None or not hasattr(frappe, "local"):
+	if not frappe or not hasattr(frappe, "local"):
 		return {}
 	cache = getattr(frappe.local, "_kamra_audit_tax_cache", None)
 	if not isinstance(cache, dict):

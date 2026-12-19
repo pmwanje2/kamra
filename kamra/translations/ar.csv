@@ -3466,3 +3466,12 @@ Local Hotel Tax (Room levy),ضريبة الفندق المحلية (رسم ال�
 Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,ضريبة الفندق المحلية (رسم الغرفة) رسم قانوني عابر غير خاضع لضريبة القيمة المضافة ومستبعد من الوعاء الضريبي.
 Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,تعذر تحديد تفاصيل الضريبة لجميع رسوم الإقامة؛ تم حجب الصافي وضريبة القيمة المضافة.
 Authoritative tax breakdown service is unavailable or incomplete.,خدمة تحديد الضريبة المعتمدة غير متاحة أو غير مكتملة.
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,يُحتسب ضريبة القيمة المضافة المقدّرة ({0}%) في الفاتورة الضريبية المحاسبية عند التسوية.
+Invalid effective tax rate.,معدل الضريبة الفعلي غير صالح.
+Measure,المقياس
+"Posted invoice line missing or invalid net, VAT, or gross amount.",بند الفاتورة المرحّلة يفتقر إلى صافي أو ضريبة قيمة مضافة أو إجمالي صالح.
+Posted tax breakdown missing net or VAT amount.,تفصيل الضريبة المرحّل يفتقر إلى مبلغ الصافي أو ضريبة القيمة المضافة.
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,تشمل الأسعار ضريبة القيمة المضافة المقدّرة ({0}%). يصدر التفصيل الضريبي النهائي في الفاتورة الضريبية المحاسبية عند التسوية.
+Room levy,رسم الغرفة
+Tax breakdown could not be determined.,تعذّر تحديد التفصيل الضريبي.
+Tax breakdown response omitted charge {0}.,أغفلت استجابة التفصيل الضريبي الرسم {0}.

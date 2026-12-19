@@ -3623,3 +3623,12 @@ Local Hotel Tax (Room levy),Taxe hôtelière locale (Taxe de séjour)
 Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,La taxe hôtelière locale (taxe de séjour) est une perception légale hors champ exclue de la base de TVA.
 Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,La ventilation fiscale n'a pas pu être déterminée pour tous les frais d'hébergement ; le net et la TVA sont retenus.
 Authoritative tax breakdown service is unavailable or incomplete.,Le service officiel de ventilation fiscale est indisponible ou incomplet.
+Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.,La TVA estimée ({0}%) est calculée sur la facture fiscale comptable lors du règlement.
+Invalid effective tax rate.,Taux de taxe effectif invalide.
+Measure,Indicateur
+"Posted invoice line missing or invalid net, VAT, or gross amount.","Montant net, TVA ou brut manquant ou invalide sur la ligne de facture comptabilisée."
+Posted tax breakdown missing net or VAT amount.,Montant net ou de TVA manquant dans la ventilation fiscale comptabilisée.
+Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,Les tarifs incluent la TVA estimée ({0}%). La ventilation fiscale définitive est émise sur la facture fiscale comptable lors du règlement.
+Room levy,Taxe de séjour
+Tax breakdown could not be determined.,Impossible de déterminer la ventilation fiscale.
+Tax breakdown response omitted charge {0}.,La réponse de ventilation fiscale a omis le frais {0}.
