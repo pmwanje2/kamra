@@ -1599,7 +1599,15 @@ function AuditPackContent({ audit, embedded = false }: AuditPackViewProps) {
   const selected = structured && active.startsWith("structured-") ? Number(active.slice(11)) : undefined
   const current = reports.some((r) => r.key === active) ? active : reports[0]?.key
   const structuredReport = (
-    <StructuredPack p={p} audit={audit} showRevision={printing} printedBy={user || "—"} printedAt={printedAt} selected={all ? undefined : selected}/>
+    <StructuredPack
+      p={p}
+      audit={audit}
+      showRevision={printing}
+      printedBy={user || "—"}
+      printedAt={printedAt}
+      selected={all ? undefined : selected}
+      onRebuild={data.can_rebuild && !busy ? rebuild : undefined}
+    />
   )
   const printableReport = printing
     ? createPortal(<div className="audit-print-root">{structuredReport}</div>, document.body)
