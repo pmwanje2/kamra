@@ -814,6 +814,270 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 				self.assertTrue(seen.get(msg), f"{path.name} missing translation for: {msg}")
 				self.assertIsNone(vendor_re.search(seen[msg]), f"{path.name} vendor word in: {seen[msg]}")
 
+	def test_eight_locale_translations_use_lf_only(self):
+		"""All 8 backend translation CSVs use uniform LF line endings (no CRLF)."""
+		trans_dir = KAMRA / "translations"
+		for locale in ("ar", "de", "es", "fil", "fr", "id", "pt", "zh"):
+			raw = (trans_dir / f"{locale}.csv").read_bytes()
+			self.assertNotIn(b"\r\n", raw, f"{locale}.csv contains CRLF line endings")
+
+	def test_chained_and_cyclic_same_day_voids_do_not_raise_keyerror(self):
+		"""Out-of-order chained voids and mutual reversal cycles never raise KeyError."""
+		mod = self._mod()
+		# Reversed chain: C1(100) <- C2(-100) <- C3(100) presented as [C3, C2, C1]
+		chained_rows = [
+			{
+				"name": "C3", "folio": "F-1", "room": "101", "guest_name": "G",
+				"posting_date": "2026-12-18", "charge_type": "Room", "type": "room",
+				"amount": 118000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": "C2", "corrects_row": None, "orig_posting_date": "2026-12-18",
+			},
+			{
+				"name": "C2", "folio": "F-1", "room": "101", "guest_name": "G",
+				"posting_date": "2026-12-18", "charge_type": "Room", "type": "room",
+				"amount": -118000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": "C1", "corrects_row": None, "orig_posting_date": "2026-12-18",
+			},
+			{
+				"name": "C1", "folio": "F-1", "room": "101", "guest_name": "G",
+				"posting_date": "2026-12-18", "charge_type": "Room", "type": "room",
+				"amount": 118000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": None, "corrects_row": None, "orig_posting_date": None,
+			},
+		]
+		line_info = {
+			"tax_status": "estimated", "source": "erp_tax_rule",
+			"inclusive": 1, "effective_rate": 18.0, "is_levy_conduit": 0,
+		}
+		bd_chain = {
+			"as_of_date": "2026-12-18", "rates_include_tax": 1, "room_levy_taxable": 0,
+			"lines": {"C1": line_info, "C2": line_info, "C3": line_info},
+		}
+		res_chain = mod.resolve_charge_lines(chained_rows, bd_chain, places=0)
+		rows_chain, _ = mod.aggregate_pms_sales_by_type(res_chain, [], places=0, breakdown=bd_chain)
+		self.assertEqual((rows_chain[0]["net"], rows_chain[0]["vat"], rows_chain[0]["gross"]), (100000.0, 18000.0, 118000.0))
+
+		# Mutual cycle: A <-> B
+		cyclic_rows = [
+			{
+				"name": "A", "folio": "F-2", "room": "102", "guest_name": "G",
+				"posting_date": "2026-12-18", "charge_type": "Room", "type": "room",
+				"amount": 118000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": "B", "corrects_row": None, "orig_posting_date": "2026-12-18",
+			},
+			{
+				"name": "B", "folio": "F-2", "room": "102", "guest_name": "G",
+				"posting_date": "2026-12-18", "charge_type": "Room", "type": "room",
+				"amount": -118000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": "A", "corrects_row": None, "orig_posting_date": "2026-12-18",
+			},
+		]
+		bd_cycle = {
+			"as_of_date": "2026-12-18", "rates_include_tax": 1, "room_levy_taxable": 0,
+			"lines": {"A": line_info, "B": line_info},
+		}
+		res_cycle = mod.resolve_charge_lines(cyclic_rows, bd_cycle, places=0)
+		rows_cycle, _ = mod.aggregate_pms_sales_by_type(res_cycle, [], places=0, breakdown=bd_cycle)
+		self.assertEqual((rows_cycle[0]["net"], rows_cycle[0]["vat"], rows_cycle[0]["gross"]), (0.0, 0.0, 0.0))
+
+	def test_multiline_tier1a_si_partial_missing_or_nonfinite_gross_fails_closed_whole_invoice(self):
+		"""If any line of a multi-line Tier 1a Sales Invoice is incomplete or non-finite, the whole SI fails closed."""
+		mod = self._mod()
+		raw = [
+			{
+				"name": "SI-ROOM", "folio": "F-SI", "room": "101", "guest_name": "G",
+				"posting_date": "2026-12-18", "charge_type": "Room", "type": "room",
+				"amount": 118000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": None, "corrects_row": None, "orig_posting_date": None,
+			},
+			{
+				"name": "SI-INC", "folio": "F-SI", "room": "101", "guest_name": "G",
+				"posting_date": "2026-12-18", "charge_type": "Laundry", "type": "incidental",
+				"amount": 59000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": None, "corrects_row": None, "orig_posting_date": None,
+			},
+		]
+		# Case 1: second line missing posted_vat -> ENTIRE ACC-SINV-PARTIAL must fail closed (including SI-ROOM!)
+		bd_missing = {
+			"as_of_date": "2026-12-18", "rates_include_tax": 1, "room_levy_taxable": 0,
+			"lines": {
+				"SI-ROOM": {
+					"tax_status": "posted", "source": "sales_invoice",
+					"erp_document_type": "Sales Invoice", "erp_document": "ACC-SINV-PARTIAL",
+					"inclusive": 1, "effective_rate": 18.0, "is_levy_conduit": 0,
+					"posted_net": 100000, "posted_vat": 18000, "posted_gross": 118000,
+				},
+				"SI-INC": {
+					"tax_status": "posted", "source": "sales_invoice",
+					"erp_document_type": "Sales Invoice", "erp_document": "ACC-SINV-PARTIAL",
+					"inclusive": 1, "effective_rate": 18.0, "is_levy_conduit": 0,
+					"posted_net": 50000, "posted_vat": None, "posted_gross": 59000,
+				},
+			},
+		}
+		res_missing = mod.resolve_charge_lines(raw, bd_missing, places=0)
+		self.assertEqual([r["tax_status"] for r in res_missing], ["unresolved", "unresolved"])
+		self.assertTrue(all(r["net"] is None and r["vat"] is None for r in res_missing))
+
+		# Case 2: explicitly provided non-finite posted_gross ("NaN") -> fails closed rather than falling back
+		bd_nan_gross = {
+			"as_of_date": "2026-12-18", "rates_include_tax": 1, "room_levy_taxable": 0,
+			"lines": {
+				"SI-ROOM": {
+					"tax_status": "posted", "source": "sales_invoice",
+					"erp_document_type": "Sales Invoice", "erp_document": "ACC-SINV-NAN",
+					"inclusive": 1, "effective_rate": 18.0, "is_levy_conduit": 0,
+					"posted_net": 100000, "posted_vat": 18000, "posted_gross": "NaN",
+				},
+			},
+		}
+		res_nan = mod.resolve_charge_lines(raw[:1], bd_nan_gross, places=0)
+		self.assertEqual(res_nan[0]["tax_status"], "unresolved")
+		self.assertIsNone(res_nan[0]["net"])
+		self.assertIsNone(res_nan[0]["vat"])
+
+	def test_standalone_pms_sales_by_type_does_not_append_closed_credit_notes(self):
+		"""Standalone pms_sales_by_type preserves pre-PR behavior and does not append closed-bill credit_note rows."""
+		def fake_sql(query, params=None, as_dict=False):
+			return [
+				frappe._dict(
+					type="room", net=100000.0, vat=18000.0, levy=0.0,
+					discount=0.0, adjustment=0.0, gross=118000.0,
+				)
+			]
+
+		fake_stand = types.SimpleNamespace(
+			mode="standalone", net="fc.amount", vat="IFNULL(fc.gst_amount,0)", joins="", params={}
+		)
+		with (
+			patch.object(erp_bridge, "is_bridge_active", return_value=False),
+			patch.object(frappe.db, "sql", side_effect=fake_sql),
+			patch("kamra.ledger._currency_places", return_value=0),
+			patch(
+				"kamra.credit_note_basis.closed_bill_allowances",
+				return_value=[{"source": "kamra", "document": "CN-1", "date": "2026-12-18", "net": -5000, "vat": -900}],
+			) as mock_cn,
+			patch("kamra.net_basis.for_property", return_value=fake_stand),
+			patch("kamra.net_basis.STANDALONE", "standalone"),
+		):
+			rows, meta = audit_pack_details.pms_sales_by_type(
+				"Standalone Prop", "2026-12-18", "2026-12-18", refs=[], return_meta=True
+			)
+		self.assertEqual([r["type"] for r in rows], ["room"])
+		self.assertEqual(mock_cn.call_count, 0)
+		self.assertEqual(meta["status"], "standalone")
+
+	def test_folio_drilldown_is_bounded_and_handles_non_numeric_effective_rate(self):
+		"""_folio_drilldown caps emitted folio rows cleanly and ignores non-numeric effective_rate."""
+		mod = self._mod()
+		raw = []
+		lines = {}
+		for idx in range(215):
+			name = f"FC-{idx:04d}"
+			raw.append({
+				"name": name, "folio": f"FOLIO-{idx:04d}", "room": str(100 + idx), "guest_name": f"Guest {idx}",
+				"posting_date": "2026-12-18", "charge_type": "Room", "type": "room",
+				"amount": 118000, "is_allowance": 0, "is_rate_adjustment": 0,
+				"reversal_of": None, "corrects_row": None, "orig_posting_date": None,
+			})
+			lines[name] = {
+				"folio": f"FOLIO-{idx:04d}", "customer": "Walk-in", "tax_status": "posted",
+				"source": "sales_invoice", "erp_document_type": "Sales Invoice",
+				"erp_document": f"ACC-SINV-{idx:04d}", "inclusive": 1,
+				"effective_rate": "bad-rate" if idx == 0 else 18.0,
+				"is_levy_conduit": 0, "posted_net": 100000, "posted_vat": 18000, "posted_gross": 118000,
+			}
+		bd = {"as_of_date": "2026-12-18", "rates_include_tax": 1, "room_levy_taxable": 0, "lines": lines}
+		resolved = mod.resolve_charge_lines(raw, bd, places=0)
+		rows, _ = mod.aggregate_pms_sales_by_type(resolved, [], places=0, breakdown=bd, include_folios=True)
+		self.assertEqual(len(rows), 1)
+		self.assertEqual(len(rows[0]["folios"]), mod.MAX_FOLIO_DRILLDOWN_ROWS)
+		self.assertTrue(rows[0]["folios_truncated"])
+		self.assertEqual(rows[0]["folios_total_count"], 215)
+		self.assertEqual(rows[0]["folios"][0]["effective_rates"], [])
+
+	def test_empty_bridged_period_reports_no_activity_status(self):
+		"""Empty bridged period emits status='no_activity' rather than misleading 'posted'."""
+		rows, meta = self._mod().aggregate_pms_sales_by_type(
+			[], [], places=0, breakdown={"as_of_date": "2026-12-18", "rates_include_tax": 1}
+		)
+		self.assertEqual(rows, [])
+		self.assertEqual(meta["status"], "no_activity")
+
+	def test_build_period_taxes_handles_missing_and_nonfinite_pos_tax_amount(self):
+		"""_build_period_taxes tolerates POS entries missing tax_amount or carrying non-finite strings."""
+		sales = [
+			frappe._dict(
+				type="room", tax_status="posted", net=100000.0, vat=18000.0,
+				posted_net=100000.0, posted_vat=18000.0, estimated_net=0.0, estimated_vat=0.0,
+				levy=0.0, gross=118000.0, unresolved_count=0, unresolved_gross=0.0,
+			)
+		]
+		pos_taxes = [
+			{"account": "VAT A"},
+			{"account": "VAT B", "tax_amount": "NaN"},
+			{"account": "VAT C", "tax_amount": 5000.0},
+		]
+		taxes = audit_report._build_period_taxes(sales, {"status": "posted"}, pos_taxes, places=0)
+		self.assertEqual(taxes["vat_pos_total"], 5000.0)
+		self.assertEqual(taxes["vat_total"], 23000.0)
+
+	def test_pack_warnings_emits_kmr_na_tax_001_when_pms_sales_section_errored(self):
+		"""If pms_sales_by_type raised inside build_pack, pack_warnings still surfaces KMR-NA-TAX-001."""
+		pack = {
+			"statistics": {"history_complete": True},
+			"audit_report": {"periods": []},
+			"room_charges": [],
+			"billed_ahead_room_charges": [],
+			"checked_out_settlements": [],
+			"errors": {"pms_sales_by_type": "Bridge timeout"},
+		}
+		fake_nb = types.SimpleNamespace(mode="bridge_inclusive", warnings=[], rate=18.0)
+		with (
+			patch.object(frappe.db, "sql", return_value=[(0, 0)]),
+			patch("kamra.net_basis.for_property", return_value=fake_nb),
+			patch("kamra.net_basis.missing_si_warnings", return_value=[]),
+			patch("kamra.audit_pack_details.getdate", return_value=types.SimpleNamespace(replace=lambda **kw: "2026-12-01")),
+		):
+			warnings = audit_pack_details.pack_warnings("Tankhill Inn By SEB", "2026-12-18", pack, 0)
+		self.assertTrue(any(w.get("code") == "KMR-NA-TAX-001" for w in warnings), warnings)
+
+	def test_pdf_tax_headers_not_double_escaped_and_kwd_3dp_decimal_footer(self):
+		"""PDF Taxes & levies headers are escaped once (no &amp;amp;) and 3dp KWD formats to 3 decimals."""
+		run = frappe._dict(name="AUDIT-KWD", property="Gulf Hotel", business_date="2026-12-18", status="Completed")
+		pack = {
+			"property_name": "Gulf Hotel",
+			"business_date": "2026-12-18",
+			"currency": "KWD",
+			"tax_determination": {"version": 2, "status": "posted", "room_levy_taxable": 0},
+			"pms_sales_by_type": [
+				{"type": "room", "tax_status": "posted", "net": 10.125, "vat": 0.506, "levy": 0.0, "gross": 10.631},
+				{"type": "incidental", "tax_status": "posted", "net": 0.2, "vat": 0.1, "levy": 0.0, "gross": 0.3},
+			],
+			"audit_report": {
+				"periods": [
+					{
+						"label": "Day & MTD",
+						"taxes": {
+							"status": "posted",
+							"vat_pms": 0.606,
+							"vat_pms_posted": 0.606,
+							"vat_pms_estimated": 0.0,
+							"vat_pos_total": 0.0,
+							"vat_total": 0.606,
+							"levy": 0.0,
+						},
+					}
+				]
+			},
+		}
+		html = night_audit._render_audit_pack_pdf_html("AUDIT-KWD", run, pack, "landscape")
+		self.assertIn("Day &amp; MTD", html)
+		self.assertNotIn("Day &amp;amp; MTD", html)
+		self.assertIn("KWD 10.325", html)
+		self.assertIn("KWD 0.606", html)
+		self.assertIn("KWD 10.931", html)
+
 
 if __name__ == "__main__":
 	unittest.main()
