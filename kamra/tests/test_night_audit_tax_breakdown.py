@@ -792,6 +792,15 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			"Tax Unresolved",
 			"Taxes & levies",
 			"Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.",
+			"Estimated VAT ({0}%) is calculated on the accounting tax invoice at settlement.",
+			"Invalid effective tax rate.",
+			"Measure",
+			"Posted invoice line missing or invalid net, VAT, or gross amount.",
+			"Posted tax breakdown missing net or VAT amount.",
+			"Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.",
+			"Room levy",
+			"Tax breakdown could not be determined.",
+			"Tax breakdown response omitted charge {0}.",
 		}
 		vendor_re = re.compile(r"\b(Frappe|ERPNext|Kamra)\b", re.I)
 		trans_dir = KAMRA / "translations"
@@ -813,6 +822,10 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			for msg in required:
 				self.assertTrue(seen.get(msg), f"{path.name} missing translation for: {msg}")
 				self.assertIsNone(vendor_re.search(seen[msg]), f"{path.name} vendor word in: {seen[msg]}")
+		# Semgrep identical-is-comparison guard: siteless modules must check `not frappe`, never `frappe is None`
+		for rel in ("erp_bridge.py", "audit_tax_basis.py"):
+			src = (KAMRA / rel).read_text(encoding="utf-8")
+			self.assertNotIn("frappe is None", src, f"{rel} triggers Semgrep identical-is-comparison")
 
 	def test_eight_locale_translations_use_lf_only(self):
 		"""All 8 backend translation CSVs use uniform LF line endings (no CRLF)."""
