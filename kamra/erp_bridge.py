@@ -52,7 +52,11 @@ def erp_determines_tax() -> bool:
 
 def is_bridge_active() -> bool:
 	"""True when an ERP hospitality bridge script is installed and enabled."""
-	for method in ("hospitality_kamra.tax_basis", "hospitality_kamra.tender_modes"):
+	for method in (
+		"hospitality_kamra.audit_tax_breakdown",
+		"hospitality_kamra.tax_basis",
+		"hospitality_kamra.tender_modes",
+	):
 		if get_bridge_script(method) is not None:
 			return True
 	return False

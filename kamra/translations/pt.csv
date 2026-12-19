@@ -424,3 +424,16 @@ Voiding an inclusive package night must reverse the room charge and its included
 Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,Cobranças incluídas no pacote não podem ser corrigidas isoladamente. Ajuste a tarifa da hospedagem ou estorne a diária completa.
 Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,As linhas de diária de pacote não podem ser divididas. Mova a diária completa em conjunto ou ajuste a tarifa da hospedagem.
 Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,Itens incluídos do pacote não podem ser estornados isoladamente. Estorne a diária principal para manter o pacote íntegro.
+Posted + Estimated,Lançado + Estimado
+Tax Unresolved,Imposto indeterminado
+Estimated (Tax Rule),Estimado (Regra fiscal)
+Taxes & levies,Impostos e taxas
+PMS VAT — Posted,IVA de hospedagem — Lançado
+PMS VAT — Estimated,IVA de hospedagem — Estimado
+PMS VAT (Total),IVA de hospedagem (Total)
+POS VAT,IVA de PDV
+Total Property VAT,IVA total da propriedade
+Local Hotel Tax (Room levy),Imposto Hoteleiro Local (Taxa de quarto)
+Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,O Imposto Hoteleiro Local (taxa de quarto) é um repasse legal fora da base de cálculo do IVA.
+Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,Não foi possível determinar o detalhamento fiscal de todas as cobranças de hospedagem; líquido e IVA retidos.
+Authoritative tax breakdown service is unavailable or incomplete.,O serviço oficial de detalhamento fiscal está indisponível ou incompleto.

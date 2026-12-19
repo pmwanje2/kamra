@@ -3453,3 +3453,16 @@ Voiding an inclusive package night must reverse the room charge and its included
 Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,لا يمكن تصحيح رسوم الباقة المشمولة بشكل منفصل. عدّل سعر الإقامة أو ألغِ ليلة الغرفة كاملة.
 Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,لا يمكن تقسيم بنود ليلة الباقة. انقل ليلة الغرفة كاملة معاً أو عدّل سعر الإقامة.
 Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,لا يمكن إلغاء عناصر الباقة المشمولة بشكل منفصل. ألغِ ليلة الغرفة الأصلية بدلاً من ذلك للحفاظ على سلامة الباقة.
+Posted + Estimated,مرحّل + مقدّر
+Tax Unresolved,الضريبة غير محددة
+Estimated (Tax Rule),مقدّر (قاعدة ضريبية)
+Taxes & levies,الضرائب والرسوم
+PMS VAT — Posted,ضريبة القيمة المضافة للإقامة — مرحّلة
+PMS VAT — Estimated,ضريبة القيمة المضافة للإقامة — مقدّرة
+PMS VAT (Total),إجمالي ضريبة القيمة المضافة للإقامة
+POS VAT,ضريبة القيمة المضافة لنقاط البيع
+Total Property VAT,إجمالي ضريبة القيمة المضافة للمنشأة
+Local Hotel Tax (Room levy),ضريبة الفندق المحلية (رسم الغرفة)
+Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,ضريبة الفندق المحلية (رسم الغرفة) رسم قانوني عابر غير خاضع لضريبة القيمة المضافة ومستبعد من الوعاء الضريبي.
+Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,تعذر تحديد تفاصيل الضريبة لجميع رسوم الإقامة؛ تم حجب الصافي وضريبة القيمة المضافة.
+Authoritative tax breakdown service is unavailable or incomplete.,خدمة تحديد الضريبة المعتمدة غير متاحة أو غير مكتملة.

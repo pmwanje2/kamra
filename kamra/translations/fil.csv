@@ -373,3 +373,16 @@ Voiding an inclusive package night must reverse the room charge and its included
 Included package charges can't be corrected on their own. Adjust the stay's rate or void the full room night.,Hindi maaaring itama nang mag-isa ang mga kasamang singil sa pakete. I-adjust ang rate ng pananatili o i-void ang buong gabi ng silid.
 Package night lines can't be split apart. Move the full room night together or adjust the stay's rate.,Hindi maaaring hatiin ang mga linya ng gabi ng pakete. Ilipat nang buo ang gabi ng silid o i-adjust ang rate ng pananatili.
 Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.,Hindi maaaring i-void nang mag-isa ang mga kasamang elemento ng pakete. I-void na lamang ang pangunahing gabi ng silid upang manatiling buo ang pakete.
+Posted + Estimated,Nai-post + Tinantya
+Tax Unresolved,Hindi matukoy ang buwis
+Estimated (Tax Rule),Tinantya (Panuntunan sa Buwis)
+Taxes & levies,Mga buwis at singilin
+PMS VAT — Posted,VAT ng panuluyan — Nai-post
+PMS VAT — Estimated,VAT ng panuluyan — Tinantya
+PMS VAT (Total),Kabuuang VAT ng panuluyan
+POS VAT,VAT ng POS
+Total Property VAT,Kabuuang VAT ng ari-arian
+Local Hotel Tax (Room levy),Lokal na Buwis sa Hotel (Singilin sa Silid)
+Local Hotel Tax (Room levy) is a non-VATable statutory pass-through excluded from the VAT base.,Ang Lokal na Buwis sa Hotel (singilin sa silid) ay isang legal na pass-through na hindi sakop ng base ng VAT.
+Tax breakdown could not be determined for all PMS charges; Net and VAT are withheld.,Hindi matukoy ang detalye ng buwis para sa lahat ng singil sa panuluyan; pansamantalang hindi ipinapakita ang Net at VAT.
+Authoritative tax breakdown service is unavailable or incomplete.,Hindi magamit o hindi kumpleto ang opisyal na serbisyo sa detalye ng buwis.
