@@ -9,6 +9,7 @@ import type { PrintWidth } from "../../lib/print"
 import { RevenueBridge } from "../analytics/RevenueBridge"
 import { RevenueBasisBadge } from "../analytics/RevenueBasisBadge"
 import { OutletSalesTable } from "../analytics/OutletSalesTable"
+import { PmsSalesByTypeTable, isLegacyUnrebuiltTaxPack } from "./PmsSalesByTypeTable"
 import type { PeriodPayload } from "../../types/analytics"
 
 export function revisionPack(p: Pack) {
@@ -239,6 +240,7 @@ const labels: Record<string, string> = {
   early_checkin: "Early check-in",
   incidental: "Incidental",
   allowance: "Allowance",
+  credit_note: "Credit note",
   txns: "Transactions",
   guest_name: "Guest",
   pos_invoice: "POS invoice",
@@ -284,7 +286,12 @@ const labels: Record<string, string> = {
   revpar: "RevPAR",
   vat: "VAT",
   vat_pms: "PMS VAT",
+  vat_pms_posted: "PMS VAT — Posted",
+  vat_pms_estimated: "PMS VAT — Estimated",
+  vat_pos_total: "POS VAT",
+  vat_total: "Total Property VAT",
   levy: "Room levy",
+  levy_lht: "Local Hotel Tax (Room levy)",
   tax: "Tax",
   lhs: "Revenue and pass-through",
   rhs: "Collections and movement",
@@ -329,7 +336,7 @@ const monetary = new Set((
   "net vat levy outlet_transfers total_charged identity_variance gross fx_amount home_amount expected_cash counted_cash variance direct_tenders expected counted difference amount posted food beverage other " +
   "non_alcoholic_beverage alcohol unclassified total gross_total discounts item_discount order_discount service_charge tips round_off direct_payments " +
   "room_postings direct_bill average_check pos_to_pms pos_to_house allowance_applied pms_net pos_net banquet_net property_net property_tax property_gross " +
-  "front_desk outlets collection_total grand_total adr revpar trevpar opening closing unexplained vat_pms lhs rhs payments pass_through city_transfers " +
+  "front_desk outlets collection_total grand_total adr revpar trevpar opening closing unexplained vat_pms vat_pms_posted vat_pms_estimated vat_pos_total vat_total levy_lht lhs rhs payments pass_through city_transfers " +
   "city_receipts write_offs delta_g delta_a delta_d delta_x delta_k net_ledger_movement movement house_postings allowance expected_fx counted_fx variance_fx"
 ).split(" "))
 const FIELD_KIND: Record<string, "money" | "number" | "date" | "id" | "code"> = {
@@ -561,7 +568,8 @@ function CheckedOutFoliosTable({ rows = [] }: { rows?: Pack[] }) {
     </div>
   )
 }
-function Day({ p }: { p: Pack }) {
+function Day({ p, onRebuild }: { p: Pack; onRebuild?: () => void }) {
+  const currency = useContext(Currency)
   const groups = chargeGroups(p, "Room charges")
   const receipts = p.receipt_detail
   const rooms = p.room_status
@@ -589,7 +597,14 @@ function Day({ p }: { p: Pack }) {
         fields="room reservation source company rate_plan rate_category checked_in_by"
       />
       <CheckedOutFoliosTable rows={p.checked_out_settlements} />
-      <Table title="PMS sales by type" rows={p.pms_sales_by_type} fields={"type " + sales} />
+      <PmsSalesByTypeTable
+        rows={p.pms_sales_by_type}
+        taxDetermination={p.tax_determination}
+        currency={currency}
+        legacySnapshot={isLegacyUnrebuiltTaxPack(p)}
+        onRebuild={onRebuild}
+        exportName={p.business_date ? `pms-sales-by-type-${String(p.business_date).slice(0, 10)}` : undefined}
+      />
       <Table
         title="Receipt detail"
         rows={receipts?.receipts?.map((r: Pack) => ({ ...r, room: r.room || roomByFolio.get(r.folio) }))}
@@ -926,7 +941,21 @@ function managerBlocks(p: Pack) {
         </Fragment>
       ))}
       {block("PMS sales by type", (r) =>
-        (r.pms_sales_by_type || []).flatMap((s: Pack) => measures(s, sales, name(s.type))),
+        (r.pms_sales_by_type || []).flatMap((s: Pack) => {
+          const group = name(s.type)
+          const rowMeasures = measures(s, sales, group)
+          const present = new Set(rowMeasures.map((m) => m.field))
+          if (s.tax_status === "unresolved" || s.net === null || s.vat === null) {
+            if (!present.has("net") && ("net" in s || s.tax_status === "unresolved")) {
+              rowMeasures.unshift({ field: "net", value: null, group })
+            }
+            if (!present.has("vat") && ("vat" in s || s.tax_status === "unresolved")) {
+              const netIdx = rowMeasures.findIndex((m) => m.field === "net")
+              rowMeasures.splice(netIdx >= 0 ? netIdx + 1 : 0, 0, { field: "vat", value: null, group })
+            }
+          }
+          return rowMeasures
+        }),
       )}
       {block("USALI departments", (r) => [
         ...(r.usali_departments || []).flatMap((d: Pack) => [
@@ -935,12 +964,33 @@ function managerBlocks(p: Pack) {
         ]),
         ...measures({ property_net: departmentNet(r) }, "property_net"),
       ])}
-      {block("Taxes & levies", (r) => [
-        ...measures(r.taxes, "vat_pms levy"),
-        ...(r.taxes?.vat_pos || []).flatMap((v: Pack) =>
-          measures(v, "amount", t("POS VAT") + " · " + v.account),
-        ),
-      ])}
+      {block("Taxes & levies", (r) => {
+        const tx = r.taxes
+        if (!tx) return []
+        const hasV2 = "vat_pms_posted" in tx || "vat_total" in tx || "status" in tx
+        if (!hasV2) {
+          return [
+            ...measures(tx, "vat_pms levy"),
+            ...(tx.vat_pos || []).flatMap((v: Pack) =>
+              measures(v, "amount", t("POS VAT") + " · " + v.account),
+            ),
+          ]
+        }
+        const rows: Measure[] = []
+        if ("vat_pms_posted" in tx) rows.push({ field: "vat_pms_posted", value: tx.vat_pms_posted })
+        if ("vat_pms_estimated" in tx) rows.push({ field: "vat_pms_estimated", value: tx.vat_pms_estimated })
+        if ("vat_pms" in tx) rows.push({ field: "vat_pms", value: tx.vat_pms })
+        if ("vat_pos_total" in tx) rows.push({ field: "vat_pos_total", value: tx.vat_pos_total })
+        for (const v of tx.vat_pos || []) {
+          rows.push(...measures(v, "amount", t("POS VAT") + " · " + v.account))
+        }
+        if ("vat_total" in tx) rows.push({ field: "vat_total", value: tx.vat_total })
+        if ("levy" in tx) {
+          const anyLht = periods.some((per) => per.taxes?.levy_label === "Local Hotel Tax")
+          rows.push({ field: anyLht ? "levy_lht" : "levy", value: tx.levy })
+        }
+        return rows
+      })}
       {block("Transfers", (r) => measures(r.transfers, "pos_to_pms pos_to_house allowance_applied"))}
       {block("Revenue by source", (r) =>
         measures(r.revenue_summary, "pms_net pos_net banquet_net property_net property_tax property_gross"),
@@ -1232,6 +1282,7 @@ export function StructuredPack({
   selected,
   showRevision = true,
   printedAt = new Date(),
+  onRebuild,
 }: {
   p: Pack
   printedBy: string
@@ -1240,6 +1291,7 @@ export function StructuredPack({
   renderGL: (gl: Pack, currency: string) => ReactNode
   selected?: number
   printedAt?: Date
+  onRebuild?: () => void
 }) {
   if (p.figures_hidden) return <p>{t("Detail withheld for your role")}</p>
   const active = activeStructuredSheets(p, selected)
@@ -1283,7 +1335,7 @@ export function StructuredPack({
                 (k) => p.errors?.[k] && <p key={k}>{status("Unverified", k + " · " + p.errors[k])}</p>,
               )}
               {active[i] &&
-                [() => <Day p={p} />, () => <><PackOutlets p={p}/><Pos p={p} /></>, () => managerBlocks(p), () => proof(p, renderGL)][i]()}
+                [() => <Day p={p} onRebuild={onRebuild} />, () => <><PackOutlets p={p}/><Pos p={p} /></>, () => managerBlocks(p), () => proof(p, renderGL)][i]()}
             </section>
           )
         })}
