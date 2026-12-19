@@ -1,7 +1,8 @@
 import { Fragment, useState } from "react"
-import { ChevronDown, ChevronRight } from "lucide-react"
+import { ChevronDown, ChevronRight, Download } from "lucide-react"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
+import { downloadCsv } from "../../lib/csv"
 import { fmtAmount, roundMoney } from "../../lib/money"
 import { t } from "../../lib/i18n"
 import { erpVoucherUrl, type Pack } from "../../lib/eod"
@@ -87,7 +88,7 @@ export function isLegacyUnrebuiltTaxPack(p?: Pack | null): boolean {
   if (!p || p.tax_determination != null) return false
   const rows: PmsSalesRow[] = Array.isArray(p.pms_sales_by_type) ? p.pms_sales_by_type : []
   if (!rows.length) return false
-  if (rows.some((r) => r.tax_status != null)) return false
+  if (rows.some((r) => r.tax_status != null || r.net == null || r.vat == null)) return false
   const mode = typeof p.revenue_basis?.mode === "string" ? p.revenue_basis.mode : ""
   const bridged = Boolean(p.erp_tax_managed || mode.startsWith("bridge_") || p.gl_control_tieout)
   if (!bridged) return false
@@ -208,12 +209,14 @@ export function PmsSalesByTypeTable({
   currency,
   legacySnapshot = false,
   onRebuild,
+  exportName,
 }: {
   rows?: PmsSalesRow[]
   taxDetermination?: TaxDeterminationMeta | null
   currency: string
   legacySnapshot?: boolean
   onRebuild?: () => void
+  exportName?: string
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   if (!rows.length) return null
@@ -232,7 +235,7 @@ export function PmsSalesByTypeTable({
 
   const totalNet = anyUnresolved ? null : sumResolved(rows, "net", currency)
   const totalVat = anyUnresolved ? null : sumResolved(rows, "vat", currency)
-  const totalLevy = sumResolved(rows, "levy", currency) ?? 0
+  const totalLevy = rows.some((r) => "levy" in r) ? sumResolved(rows, "levy", currency) : 0
   const totalDiscount = hasDiscount ? sumResolved(rows, "discount", currency) : null
   const totalAdjustment = hasAdjustment ? sumResolved(rows, "adjustment", currency) : null
   const totalGross = sumResolved(rows, "gross", currency)
@@ -248,15 +251,21 @@ export function PmsSalesByTypeTable({
 
   const colCount = 5 + (hasDiscount ? 1 : 0) + (hasAdjustment ? 1 : 0)
   const levyConduit = !taxDetermination?.room_levy_taxable
+  const levyAmount = totalLevy ?? 0
   const levyTooltip =
-    levyConduit && (isBridged || totalLevy !== 0)
+    levyConduit && (isBridged || levyAmount !== 0)
       ? t("Local Hotel Tax — statutory pass-through outside the VAT base")
       : undefined
   const disclosure = resolveDisclosure(taxDetermination, overallStatus)
-  const showConduitFootnote = isBridged && levyConduit && Math.abs(totalLevy) > 1e-9
+  const showConduitFootnote = isBridged && levyConduit && Math.abs(levyAmount) > 1e-9
   const errorCodes = (taxDetermination?.error_codes || []).filter(Boolean)
 
   const toggle = (key: string) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }))
+  const handleExportCsv = () => {
+    if (!exportName) return
+    const { header, rows: csvRows } = buildPmsSalesCsvRows(rows)
+    downloadCsv(exportName, header, csvRows)
+  }
 
   return (
     <div className="audit-block">
@@ -280,9 +289,17 @@ export function PmsSalesByTypeTable({
           )}
         </aside>
       )}
-      <div className="mb-1.5 flex flex-wrap items-center gap-2">
-        <h4>{t("PMS sales by type")}</h4>
-        {statusPill(overallStatus)}
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h4>{t("PMS sales by type")}</h4>
+          {statusPill(overallStatus)}
+        </div>
+        {exportName && (
+          <Button variant="ghost" className="h-7 px-2 text-xs print:hidden" onClick={handleExportCsv}>
+            <Download className="size-3.5" aria-hidden />
+            {t("Export CSV")}
+          </Button>
+        )}
       </div>
       {anyUnresolved && (
         <div role="alert" className="mb-2 rounded-lg border border-danger bg-danger-subtle px-3 py-2 text-xs text-danger-ink">
@@ -355,7 +372,7 @@ export function PmsSalesByTypeTable({
                     </td>
                     <td data-kind="money">{rowUnresolved ? "—" : formatMoneyCell(row.net, currency)}</td>
                     <td data-kind="money">{rowUnresolved ? "—" : formatMoneyCell(row.vat, currency)}</td>
-                    <td data-kind="money">{formatMoneyCell(row.levy ?? 0, currency)}</td>
+                    <td data-kind="money">{formatMoneyCell("levy" in row ? row.levy : 0, currency)}</td>
                     {hasDiscount && (
                       <td data-kind="money" className="text-muted-ink">
                         {formatMoneyCell(row.discount, currency)}

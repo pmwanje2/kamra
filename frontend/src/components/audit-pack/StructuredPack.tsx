@@ -603,6 +603,7 @@ function Day({ p, onRebuild }: { p: Pack; onRebuild?: () => void }) {
         currency={currency}
         legacySnapshot={isLegacyUnrebuiltTaxPack(p)}
         onRebuild={onRebuild}
+        exportName={p.business_date ? `pms-sales-by-type-${String(p.business_date).slice(0, 10)}` : undefined}
       />
       <Table
         title="Receipt detail"
@@ -940,7 +941,21 @@ function managerBlocks(p: Pack) {
         </Fragment>
       ))}
       {block("PMS sales by type", (r) =>
-        (r.pms_sales_by_type || []).flatMap((s: Pack) => measures(s, sales, name(s.type))),
+        (r.pms_sales_by_type || []).flatMap((s: Pack) => {
+          const group = name(s.type)
+          const rowMeasures = measures(s, sales, group)
+          const present = new Set(rowMeasures.map((m) => m.field))
+          if (s.tax_status === "unresolved" || s.net === null || s.vat === null) {
+            if (!present.has("net") && ("net" in s || s.tax_status === "unresolved")) {
+              rowMeasures.unshift({ field: "net", value: null, group })
+            }
+            if (!present.has("vat") && ("vat" in s || s.tax_status === "unresolved")) {
+              const netIdx = rowMeasures.findIndex((m) => m.field === "net")
+              rowMeasures.splice(netIdx >= 0 ? netIdx + 1 : 0, 0, { field: "vat", value: null, group })
+            }
+          }
+          return rowMeasures
+        }),
       )}
       {block("USALI departments", (r) => [
         ...(r.usali_departments || []).flatMap((d: Pack) => [
@@ -971,8 +986,8 @@ function managerBlocks(p: Pack) {
         }
         if ("vat_total" in tx) rows.push({ field: "vat_total", value: tx.vat_total })
         if ("levy" in tx) {
-          const isLht = typeof tx.levy_label === "string" && tx.levy_label !== "" && tx.levy_label !== "Room levy"
-          rows.push({ field: isLht ? "levy_lht" : "levy", value: tx.levy })
+          const anyLht = periods.some((per) => per.taxes?.levy_label === "Local Hotel Tax")
+          rows.push({ field: anyLht ? "levy_lht" : "levy", value: tx.levy })
         }
         return rows
       })}
