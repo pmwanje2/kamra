@@ -50,11 +50,46 @@ class EnrolledApprovers(unittest.TestCase):
 		self.site.tables["Role"].append({"name": role, "disabled": 0})
 		self.site.tables["Has Role"].append({"parent": "gm@alpha.ug", "parenttype": "User", "role": role})
 
-	def test_configured_business_role_can_also_be_a_pos_bypass_role(self):
+	def test_governed_enrollment_excludes_bypass_only_role(self):
 		self.configure_role("URY Manager")
-		self.enroll_floor("gm@alpha.ug")
-		with patch.object(self.authz.frappe, "get_hooks", side_effect=lambda key: ["URY Manager"] if key == "pos_bypass_roles" else []):
+		role = "MX_BC_POS_FLOOR_OVERRIDE_APPROVE_PROC"
+		self.site.tables["Role"].append({"name": role, "disabled": 0})
+		self.site.tables["Has Role"].append({"parent": "duty@alpha.ug", "parenttype": "User", "role": role})
+		self.site.tables["Approval Limit"][0]["custom_floor_override_approver_roles"] += f", {role}"
+		for user in ("gm@alpha.ug", "duty@alpha.ug"):
+			self.enroll_floor(user)
+		self.assertEqual(self.listed(pos_profile="Till"), {"gm@alpha.ug", "duty@alpha.ug"})
+		hooks = {"pos_bypass_roles": [None, 42, "", "  urY MANAGER  "]}
+		with patch.object(self.authz.frappe, "get_hooks", side_effect=hooks.get):
+			self.assertEqual(self.listed(pos_profile="Till"), {"duty@alpha.ug"})
+
+	def test_direct_verification_requires_a_non_bypass_governed_role(self):
+		self.configure_role("URY Manager")
+		hooks = {"pos_bypass_roles": ["ury manager"]}
+		verify = self.authz.verify_pos_override_pin
+		with patch.object(self.authz.frappe, "get_hooks", side_effect=hooks.get), patch.object(
+			sys.modules["kamra.erp_bridge"], "call_bridge_script", return_value={"ok": 1},
+		) as bridge:
+			self.assertEqual(verify("gm@alpha.ug", "2468", "Till"), {
+				"ok": False, "name": None, "code": "POS-AUTH-NOT-ELIGIBLE",
+			})
+			bridge.assert_not_called()
+			self.site.tables["Approval Limit"][0]["custom_floor_override_approver_roles"] += ", Hotel Admin"
+			self.assertTrue(verify("gm@alpha.ug", "2468", "Till")["ok"])
+			bridge.assert_called_once()
+
+	def test_fallback_catalog_hook_is_site_scoped_and_excludes_bypass_roles(self):
+		self.floor.return_value = None
+		self.site.user_roles.update({"gm@alpha.ug": ["Floor Lead"], "duty@alpha.ug": ["URY Manager"]})
+		self.db.executemany("insert into `tabCashier PIN` values(?,?,?)",
+		                    [("gm@alpha.ug", "hash", 0), ("duty@alpha.ug", "hash", 0)])
+		hooks = {
+			"pos_floor_override_catalog_roles": [None, " ", " Floor Lead ", "URY Manager"],
+			"pos_bypass_roles": ["ury manager"],
+		}
+		with patch.object(self.authz.frappe, "get_hooks", side_effect=hooks.get):
 			self.assertEqual(self.listed(pos_profile="Till"), {"gm@alpha.ug"})
+		self.assertEqual(self.listed(pos_profile="Till"), set())
 
 	def test_governed_reserved_roles(self):
 		self.enroll_floor("gm@alpha.ug")
