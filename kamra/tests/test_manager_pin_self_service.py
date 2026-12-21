@@ -603,6 +603,22 @@ class ManagerPinSelfServiceTest(unittest.TestCase):
 		locales = KAMRA.parent / "frontend" / "src" / "i18n" / "locales"
 		self.assertEqual(json.loads((locales / "fr.json").read_text())["Wrong cashier PIN."], message)
 
+	def test_standalone_pos_catalog_approval_is_scoped_and_requires_a_second_person(self):
+		self.seed_pin()
+		self.site.set_user(OTHER)
+		verify = self.authz.verify_pos_override_pin
+		self.site.user_roles[USER] = ["Cashier"]
+		self.assertEqual(verify(USER, "1234", property="A")["code"], "POS-AUTH-NOT-ELIGIBLE")
+
+		self.site.user_roles[USER] = ["MX_BC_POS_FLOOR_OVERRIDE_APPROVE_PROC"]
+		self.site.user_permissions[USER] = {"Property": [{"doc": "A"}]}
+		self.assertFalse(self.authz.is_supervisor(USER))
+		self.assertEqual(verify(USER, "1234", property="B")["code"], "POS-AUTH-NOT-ELIGIBLE")
+		self.assertEqual(verify(USER, "1234", property="A", requester=USER)["code"], "POS-AUTH-SELF")
+		self.assertEqual(verify(USER, "1234", property="A"), {"ok": True, "name": USER})
+		self.site.user_roles[USER].append("Kamra Agent")
+		self.assertEqual(verify(USER, "1234", property="A")["code"], "POS-AUTH-NOT-ELIGIBLE")
+
 	def test_pos_verification_forwards_transaction_context_to_floor_authority(self):
 		calls = self.horizontal_siteops()
 		self.site.meta_fields.update({"POS Profile": {"company", "custom_property"}, "Property": {"company"}})
