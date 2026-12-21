@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 /** P53 AllowanceApprovals screen contract:
- * - Lightweight read/audit view with prominent "Open in Approvals Inbox" button.
- * - Zero legacy direct-approval or self-approval PIN mutation controls.
+ * - Lightweight read/audit view with prominent "Open in Approvals Inbox" button
+ *   where an approval workflow is active, and no link to an empty inbox where it is not.
+ * - A second manager approves or rejects in place; a PIN is asked only when the
+ *   server requires one, and never on first render. The maker cannot self-approve.
  * - Dynamic 0/2/3dp currency precision via fmtMoney (UGX 0dp, USD 2dp, KWD 3dp).
  * - 100% Maximus white-label (zero SAP/ERPNext/Frappe/Kamra/URY strings, zero /app hrefs).
  * - Dark mode parity and RTL logical CSS classes.
@@ -24,6 +26,7 @@ const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock("../src/lib/api", () => ({
   call: (method: string, params: unknown) => rpc(method, params),
   getCurrentProperty: () => "Grand Kampala",
+  serverError: (error: Error) => error.message,
 }))
 
 const FRONTEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
@@ -292,5 +295,138 @@ describe("P53 AllowanceApprovals audit view & Approvals Inbox convergence", () =
     await renderScreen()
     expect(host.textContent).not.toContain("Open in Approvals Inbox")
     expect(host.textContent).toMatch(/الموافقات/)
+  })
+
+  const SELF_NOTE = "You requested this allowance; another manager must approve it."
+  const CAP_NOTE = "Above the no-PIN limit — enter your PIN to approve."
+  const INBOX = "Open in Approvals Inbox"
+  const NO_PIN = { has_workflow: false, pin_required: false, pin_reason: "policy_off", self_requested: false, can_decide_row: true }
+
+  async function renderPending(row: Record<string, unknown>, response: Record<string, unknown> = {}, decide?: () => Promise<unknown>) {
+    const original = rpc.getMockImplementation()!
+    rpc.mockImplementation((method: string, params: Record<string, unknown>) => {
+      if (method === "kamra.api.allowance_requests")
+        return Promise.resolve({ requests: [{ ...SAMPLE_ROWS.Pending[0], ...row }], can_decide: true, ...response })
+      if (method === "kamra.api.decide_allowance") return decide ? decide() : Promise.resolve({ ok: true })
+      return original(method, params)
+    })
+    await renderScreen()
+  }
+  const card = () => host.querySelector("article")!
+  const labels = () => [...card().querySelectorAll("button")].map((node) => node.textContent?.trim())
+  const button = (label: string) => {
+    expect(labels(), "actions on the request").toContain(label)
+    return [...card().querySelectorAll("button")].find((node) => node.textContent?.trim() === label)!
+  }
+  const click = (label: string) => act(async () => { button(label).click() })
+  const passwords = () => host.querySelectorAll<HTMLInputElement>('input[type="password"]')
+  const called = (method: string) => rpc.mock.calls.filter(([name]) => name === method).map(([, params]) => params)
+  async function type(input: HTMLInputElement, value: string) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!
+    await act(async () => {
+      setter.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+
+  it("adds one-click Approve and Reject beside the inbox while a workflow is active", async () => {
+    await renderPending({ ...NO_PIN, has_workflow: true, pin_reason: "not_needed" }, { has_workflow: true })
+    expect(labels()).toEqual([INBOX, "Approve", "Reject"])
+    expect(passwords().length).toBe(0)
+    const reads = called("kamra.api.allowance_requests").length
+    await click("Approve")
+    expect(called("kamra.api.decide_allowance")).toStrictEqual([{ allowance_request: "ALW-00010", approve: 1 }])
+    expect(called("kamra.api.allowance_requests").length).toBe(reads + 1)
+  })
+
+  it("approves without a PIN and without an inbox link where no workflow is active", async () => {
+    await renderPending(NO_PIN, { has_workflow: false })
+    expect(labels()).toEqual(["Approve", "Reject"])
+    expect(card().textContent).not.toContain("Pending workflow approval")
+    expect(passwords().length).toBe(0)
+    await click("Approve")
+    expect(called("kamra.api.decide_allowance")).toStrictEqual([{ allowance_request: "ALW-00010", approve: 1 }])
+  })
+
+  it("rejects only with a reason and reloads the list", async () => {
+    await renderPending(NO_PIN, { has_workflow: false })
+    await click("Reject")
+    const note = card().querySelector<HTMLInputElement>("input")!
+    expect(note.type).not.toBe("password")
+    expect(button("Reject").disabled).toBe(true)
+    await type(note, "  Signed chit on file ")
+    const reads = called("kamra.api.allowance_requests").length
+    await click("Reject")
+    expect(called("kamra.api.decide_allowance")).toStrictEqual([
+      { allowance_request: "ALW-00010", approve: 0, note: "Signed chit on file" },
+    ])
+    expect(called("kamra.api.allowance_requests").length).toBe(reads + 1)
+  })
+
+  it("asks for a PIN only after Approve is clicked, and says why above the limit", async () => {
+    await renderPending({ ...NO_PIN, pin_required: true, pin_reason: "doa_cap" }, { has_workflow: false })
+    expect(passwords().length).toBe(0)
+    expect(labels()).toEqual(["Approve", "Reject"])
+    await click("Approve")
+    expect(called("kamra.api.decide_allowance")).toEqual([])
+    expect(passwords().length).toBe(1)
+    expect(card().textContent).toContain(CAP_NOTE)
+    expect(button("Approve").disabled).toBe(true)
+    await type(passwords()[0], "2468")
+    await click("Approve")
+    expect(called("kamra.api.decide_allowance")).toStrictEqual([{ allowance_request: "ALW-00010", approve: 1, pin: "2468" }])
+    expect(passwords().length).toBe(0)
+  })
+
+  it("shows a refused decision as an alert, drops the PIN and reloads the list", async () => {
+    await renderPending({ ...NO_PIN, pin_required: true, pin_reason: "policy_on" }, { has_workflow: false },
+      () => Promise.reject(new Error("Wrong cashier PIN.")))
+    await click("Approve")
+    expect(card().textContent).not.toContain(CAP_NOTE)
+    await type(passwords()[0], "0000")
+    const reads = called("kamra.api.allowance_requests").length
+    await click("Approve")
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Wrong cashier PIN.")
+    expect(called("kamra.api.allowance_requests").length).toBe(reads + 1)
+    expect([...passwords()].map((input) => input.value).join("")).toBe("")
+  })
+
+  it("tells the maker another manager must approve, with or without a workflow", async () => {
+    const own = { ...NO_PIN, self_requested: true, can_decide_row: false }
+    await renderPending(own, { has_workflow: false })
+    expect(card().textContent).toContain(SELF_NOTE)
+    expect(labels()).toEqual([])
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await renderPending({ ...own, has_workflow: true }, { has_workflow: true })
+    expect(card().textContent).toContain(SELF_NOTE)
+    expect(labels()).toEqual([INBOX])
+  })
+
+  it("shows staff who cannot decide that a manager is still to approve", async () => {
+    await renderPending({ ...NO_PIN, can_decide_row: false }, { has_workflow: false, can_decide: false })
+    expect(card().textContent).toContain("Waiting for a manager's approval")
+    expect(labels()).toEqual([])
+  })
+
+  it("lets a settled bill's request be rejected but not approved", async () => {
+    await renderPending({ ...NO_PIN, folio_status: "Closed" }, { has_workflow: false })
+    expect(card().textContent).toContain("This bill is settled now.")
+    expect(button("Approve").disabled).toBe(true)
+    expect(button("Reject").disabled).toBe(false)
+  })
+
+  it("ships the new wording in every language", () => {
+    const i18n = path.join(FRONTEND_ROOT, "src/i18n")
+    const catalog = fs.readFileSync(path.join(i18n, "catalog.csv"), "utf8")
+    for (const key of [SELF_NOTE, CAP_NOTE, "Void at outlet POS or post allowance"]) {
+      expect(catalog.includes(`\n${key},`), `catalog: ${key}`).toBe(true)
+      for (const locale of ["ar", "de", "es", "fil", "fr", "id", "pt", "zh-CN"]) {
+        const dictionary = JSON.parse(fs.readFileSync(path.join(i18n, `locales/${locale}.json`), "utf8"))
+        expect(dictionary[key], `${locale}: ${key}`).toBeTruthy()
+        expect(dictionary[key], `${locale}: ${key}`).not.toBe(key)
+      }
+    }
   })
 })
