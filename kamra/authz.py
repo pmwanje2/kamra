@@ -875,13 +875,35 @@ def require_cashier_pin(property: str | None = None, pin=None):
 # has already started, say). The same roles the reason-code supervisor
 # rule accepts (kamra.ledger.require_reason).
 SUPERVISOR_ROLES = ("Hotel Admin", "Finance", "System Manager", "Administrator")
-# At the POS only (void approvals): the F&B Manager runs the floor too, but
-# never approves folio corrections or sees full guest phones.
-POS_SUPERVISOR_ROLES = SUPERVISOR_ROLES + ("F&B Manager",)
+# POS floor approval does not grant folio corrections or full guest phones.
+POS_SUPERVISOR_ROLES = SUPERVISOR_ROLES + ("F&B Manager", "MX_BC_POS_FLOOR_OVERRIDE_APPROVE_PROC")
+
+
+def _pos_role_hook(name: str) -> tuple[str, ...]:
+	get_hooks = getattr(frappe, "get_hooks", None)
+	values = get_hooks(name) if callable(get_hooks) else None
+	if not isinstance(values, (list, tuple, set, frozenset)):
+		values = (values,)
+	return tuple(role.strip() for role in values if isinstance(role, str) and role.strip())
+
+
+def _pos_bypass_roles() -> set[str]:
+	return {role.casefold() for role in _pos_role_hook("pos_bypass_roles")}
+
+
+def _pos_supervisor_roles() -> tuple[str, ...]:
+	"""Resolve the current site's catalog at request time, never at module import."""
+	bypass = _pos_bypass_roles()
+	catalog = (role for role in _pos_role_hook("pos_floor_override_catalog_roles")
+	           if role.casefold() not in _PLATFORM_ROLES_LOWER)
+	roles = dict.fromkeys((*POS_SUPERVISOR_ROLES, *catalog))
+	return tuple(role for role in roles if role.casefold() not in bypass)
 
 
 def is_supervisor(user: str | None = None, roles=SUPERVISOR_ROLES) -> bool:
 	user = user or frappe.session.user
+	if roles is POS_SUPERVISOR_ROLES:
+		roles = _pos_supervisor_roles()
 	return user == "Administrator" or bool(
 		set(roles) & set(frappe.get_roles(user)))
 
@@ -1037,22 +1059,12 @@ def _property_company(property: str | None) -> str:
 
 
 def _platform_roles_denylist() -> set[str]:
-	denied = set(_PLATFORM_ROLES_LOWER)
-	denied.add("kamra agent")
-	get_hooks = getattr(frappe, "get_hooks", None)
-	if callable(get_hooks):
-		for role in (get_hooks("pos_bypass_roles") or ()):
-			if isinstance(role, str) and role.strip():
-				denied.add(role.strip().casefold())
-	return denied
+	return _pos_bypass_roles() | _PLATFORM_ROLES_LOWER | {"kamra agent"}
 
 
 def _doa_approver_roles(roles: list[str]) -> list[str]:
 	"""Apply the floor authority's reserved-name and security-permission checks."""
-	reserved = {
-		"all", "guest", "desk user", "administrator", "system manager", "agent", "tenant admin",
-		"script manager", "employee", "employee self service", "website manager",
-	}
+	reserved = _platform_roles_denylist() | {"agent", "tenant admin"}
 	business_roles = [
 		role for role in roles if role.casefold() not in reserved
 		and not role.casefold().endswith((" agent", "-agent", " tenant admin"))
@@ -1217,6 +1229,8 @@ def supervisors_for(property: str, roles=SUPERVISOR_ROLES,
 	one of `roles`, with access to the property and a cashier PIN set by default.
 	`exclude` (the person asking, or several people) is left out: nobody
 	approves their own request. Names only."""
+	if roles is POS_SUPERVISOR_ROLES:
+		roles = _pos_supervisor_roles()
 	users = set(frappe.get_all(
 		"Has Role", filters={"role": ["in", [r for r in roles if r != "Administrator"]],
 		                     "parenttype": "User"},
@@ -2126,7 +2140,8 @@ def list_enrolled_pos_override_pin_users(
 			return set()
 		users = frappe.get_all("User", filters={"name": ["in", sorted(enrolled)], "enabled": 1,
 		                       "user_type": "System User"}, pluck="name")
-		candidates = {user for user in users if is_supervisor(user, POS_SUPERVISOR_ROLES)}
+		roles = _pos_supervisor_roles()
+		candidates = {user for user in users if is_supervisor(user, roles)}
 
 	excluded = {actor.casefold(), "administrator", "guest"}
 	return {user for user in candidates if user.casefold() not in excluded
@@ -2196,6 +2211,17 @@ def verify_pos_override_pin(
 			return {"ok": False, "name": None, "code": "POS-AUTH-NOT-ELIGIBLE"}
 		if any(not _pin_scope_allows(account, prop, company) for account in (req, approver_user)):
 			return {"ok": False, "name": None, "code": "POS-AUTH-NOT-ELIGIBLE"}
+
+		held_roles = frappe.get_roles(approver_user)
+		if "Kamra Agent" in held_roles:
+			return {"ok": False, "name": None, "code": "POS-AUTH-NOT-ELIGIBLE"}
+		# Direct calls can skip the picker. A bypass role alone cannot authorize
+		# an override, but a separate governed role still can.
+		bypass = _pos_bypass_roles()
+		if any(role.casefold() in bypass for role in held_roles) and doa_floor_bridge_active():
+			roles = _approval_limit_floor_roles(company, doa_policy=True)
+			if not roles or approver_user not in _company_scoped_role_holders(company, roles):
+				return {"ok": False, "name": None, "code": "POS-AUTH-NOT-ELIGIBLE"}
 
 		try:
 			verified = verify_supervisor(
