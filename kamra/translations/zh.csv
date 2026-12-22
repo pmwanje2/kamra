@@ -2656,3 +2656,5 @@ Rates include estimated VAT ({0}%). Final tax breakdown is issued on the account
 Room levy,客房税费
 Tax breakdown could not be determined.,无法确定税额明细。
 Tax breakdown response omitted charge {0}.,税额明细响应遗漏了费用 {0}。
+"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",营业点 POS 费用不能在酒店客账上更正。请在营业点收银系统中办理退单，或在客账上录入减免。
+"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",营业点 POS 费用不能在酒店客账上作废。请在营业点收银系统中办理退单，或在客账上录入减免。

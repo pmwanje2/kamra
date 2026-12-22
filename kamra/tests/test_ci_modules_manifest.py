@@ -32,6 +32,14 @@ class TestCiModulesManifest(unittest.TestCase):
 				seen.add(name)
 		self.assertIn(TESTS / "ci_modules.d/00-core.txt", files)
 
+	def test_outlet_void_and_no_pin_allowances_run_in_ci(self):
+		listed = [
+			line.partition("#")[0].strip()
+			for manifest in (TESTS / "ci_modules.d").glob("*.txt")
+			for line in manifest.read_text().splitlines()
+		]
+		self.assertEqual(listed.count("test_outlet_void_and_no_pin_allowances"), 1)
+
 	def test_workflow(self):
 		workflow = (ROOT / ".github/workflows/ci.yml").read_text()
 		self.assertIn("apps/kamra/kamra/tests/ci_modules.d/*.txt", workflow)

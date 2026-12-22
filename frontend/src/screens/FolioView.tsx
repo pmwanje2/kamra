@@ -93,6 +93,8 @@ interface CommercialLine {
   idempotency_key?: string | null
   reversal_of?: string | null
   split_of?: string | null
+  /** an outlet (POS) charge sent to the folio, or its reversal */
+  is_outlet_transfer?: boolean
   bundled?: boolean
   bundle_key?: string | null
   bundle_rows?: string[]
@@ -299,6 +301,7 @@ interface InvoiceData {
     idempotency_key?: string | null
     reversal_of?: string | null
     split_of?: string | null
+    is_outlet_transfer?: boolean
     bundle_key?: string | null
     bundle_rows?: string[]
     package_included_child?: boolean
@@ -1805,6 +1808,7 @@ function LiveFolioView() {
                 idempotency_key: c.idempotency_key ?? ln?.idempotency_key ?? null,
                 reversal_of: c.reversal_of ?? ln?.reversal_of ?? null,
                 split_of: c.split_of ?? ln?.split_of ?? null,
+                is_outlet_transfer: ln?.is_outlet_transfer,
                 bundled: false,
                 bundle_key: ln?.bundle_key ?? null,
                 bundle_rows: ln?.bundle_rows ?? [c.name],
@@ -2215,6 +2219,7 @@ function LiveFolioView() {
                       const split = voided && ((rowLine.reversal_of || c?.reversal_of)
                         ? Boolean(rowLine.split_of || c?.split_of)
                         : folio.charges.some((r) => r.reversal_of === rowLine.row && !!r.split_of))
+                      const isOutletTransfer = Boolean(c?.source_ref || rowLine.is_outlet_transfer)
                       const isOrphanRow = !voided && bundleRows.some((rn) => orphanRowNames.has(rn))
                       const rowStayDate = rowLine.stay_date ?? c?.stay_date ?? lineByRow.get(rowLine.row)?.stay_date ?? null
                       const auditedNightRow = !voided && bundleRows.some((rn) => {
@@ -2333,6 +2338,11 @@ function LiveFolioView() {
                           <Popin label={t("Total")} importance="medium" className="py-2 text-end font-medium">{fmt(rowLine.total)}</Popin>
                           {editable && (
                             <Popin label={t("Actions")} importance="medium" className="relative whitespace-nowrap py-2 ps-3 text-end print:hidden">
+                              {isOutletTransfer && !voided && (
+                                <span className="mb-1 ms-auto block max-w-44 whitespace-normal text-xs text-muted-ink">
+                                  {t("Void at outlet POS or post allowance")}
+                                </span>
+                              )}
                               {isIncludedChild ? (
                                 <span className="text-xs text-muted-ink">{t("Included in room rate")}</span>
                               ) : (
@@ -2343,7 +2353,7 @@ function LiveFolioView() {
                                   businessDate={openBusinessDate}
                                   auditedNight={auditedNightRow}
                                   act={act}
-                                  correct={canRequestCorrection && rowLine.charge_type !== "Allowance" && !voided}
+                                  correct={canRequestCorrection && rowLine.charge_type !== "Allowance" && !voided && !isOutletTransfer}
                                   onMove={open && !voided && !allBundleSelected
                                     ? () => setSelected((prev) => {
                                         const next = new Set(prev)

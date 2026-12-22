@@ -8323,5 +8323,9 @@
   "Payer": "الدافع",
   "Basis": "الأساس",
   "Discounts (memo)": "الخصومات (مرجعي)",
-  "Adjustments (memo)": "التسويات (مرجعي)"
+  "Adjustments (memo)": "التسويات (مرجعي)",
+  "Void at outlet POS or post allowance": "أبطل الرسوم في نقطة بيع المنفذ أو سجّل خصم تسوية",
+  "Above the no-PIN limit — enter your PIN to approve.": "المبلغ أعلى من حد الموافقة بدون رمز. أدخل رمزك السري للموافقة.",
+  "You requested this allowance; another manager must approve it.": "أنت من طلب هذا الخصم؛ يجب أن يوافق عليه مدير آخر.",
+  "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "يوافق المديرون على الخصومات أو يرفضونها هنا أو في فاتورة الضيف. ولا يوافق أحد على طلبه بنفسه."
 }

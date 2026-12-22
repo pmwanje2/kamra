@@ -8293,5 +8293,9 @@
   "Payer": "付款方",
   "Basis": "依据",
   "Discounts (memo)": "折扣（备查）",
-  "Adjustments (memo)": "调整（备查）"
+  "Adjustments (memo)": "调整（备查）",
+  "Void at outlet POS or post allowance": "请在营业点 POS 作废，或录入减免",
+  "Above the no-PIN limit — enter your PIN to approve.": "超出免 PIN 限额，请输入你的 PIN 以批准。",
+  "You requested this allowance; another manager must approve it.": "此减免由你申请，须由另一位经理批准。",
+  "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "经理可在此处或宾客账单上批准或拒绝减免。任何人都不能批准自己的申请。"
 }

@@ -3475,3 +3475,5 @@ Rates include estimated VAT ({0}%). Final tax breakdown is issued on the account
 Room levy,Tasa de habitación
 Tax breakdown could not be determined.,No se pudo determinar el desglose fiscal.
 Tax breakdown response omitted charge {0}.,La respuesta de desglose fiscal omitió el cargo {0}.
+"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Los cargos del punto de venta no se pueden corregir en el folio del hotel. Registre la devolución de la cuenta en el punto de venta o aplique una bonificación en el folio.
+"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Los cargos del punto de venta no se pueden anular en el folio del hotel. Registre la devolución de la cuenta en el punto de venta o aplique una bonificación en el folio.

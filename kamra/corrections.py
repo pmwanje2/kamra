@@ -94,6 +94,10 @@ def _block(doc, row, charge, entry):
 	if charge:
 		if row.get("reversal_of") or any(c.get("reversal_of") == row.name for c in doc.charges):
 			return "This charge is a reversal or has already been voided."
+		if row.get("source_ref"):
+			return frappe._(
+				"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance."
+			)
 		_bundle_rows, is_included_child = _package_bundle_context(doc, row)
 		if is_included_child:
 			return frappe._("Included package elements can't be voided on their own. Void the parent room night instead so the bundle stays intact.")

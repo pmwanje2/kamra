@@ -120,7 +120,7 @@ it gets an allowance voucher number.
 
 Who may give one follows **Allowances need a manager's approval** (see
 [When an allowance needs a manager](#when-an-allowance-needs-a-manager)):
-above the line the desk asks and a manager approves with their PIN.
+above the line the desk asks and another manager approves.
 
 At check-out, when the guest still owes and you agreed a discount, press
 **Give a discount before collecting** on the check-out sheet's payment
@@ -153,6 +153,12 @@ offsets and a reason (pick an **Adjust** reason code, or type one), then
 press **Allow**. The original line stays on the bill and the allowance
 shows as a minus line, so the trail stays honest.
 
+**A charge an outlet sent to the room** can't be voided or corrected on
+the folio, because the sale belongs to the outlet. The line says **Void at
+outlet POS or post allowance**: return the check at the outlet's point of
+sale, or pass an allowance here. You can still move the line to another
+folio of the stay.
+
 ### When an allowance needs a manager
 
 Turn on **Allowances need a manager's approval** (Settings → Finance →
@@ -167,17 +173,39 @@ A property you already run keeps its setting.
    manager**, and the request shows under the allowance row. Nothing is
    off the bill yet.
 2. A manager at the desk presses **Manager approves now**, picks their
-   name and types their own cashier PIN. Or, later, a manager opens
-   **Finance → Allowances to approve**, types their PIN and presses
-   **Approve**. The PIN is asked every time, even when the manager is
-   the one signed in and the cashier PIN setting is off.
-3. To refuse, press **Reject** and say why. The request is kept with who
-   rejected it and why.
+   name and types their own cashier PIN. Or a signed-in manager presses
+   **Approve** on the bill, or later in **Finance → Allowances to
+   approve**, and types their PIN when asked.
+3. To refuse, press **Reject** and say why. With **Require cashier PIN on
+   money actions** on, a rejection takes your PIN too. The request is kept
+   with who rejected it and why.
 
-A manager's own allowance posts straight away, with them as the approver,
-once they type their PIN. AI agents can ask for an allowance, never
-approve one. **Voids and allowances** shows the approver of each
-allowance and every rejection.
+Nobody approves their own request, managers included: another manager has
+to. AI agents can ask for an allowance, never approve one. **Voids and
+allowances** shows the approver of each allowance and every rejection.
+
+### Approve an allowance without a PIN
+
+By default, a signed-in manager types their PIN for every approval, even
+when the cashier PIN setting is off. To change that, a Hotel Admin or
+Finance user turns off a setting under **Settings → Finance → Manager
+approvals**:
+
+- **Managers re-enter their PIN when approving or correcting charged
+  nights**: off, a second manager approves with one press.
+- **Manager PIN for allowances on a reason that needs a manager**: off,
+  someone who may approve allowances posts one straight away, as its
+  approver, when only the reason code asks for a manager. An allowance
+  above **Only allowances above**, or one that leaves the guest in credit,
+  still waits for another manager.
+
+Neither goes past your company's floor override limit. Above it, the first
+still takes the PIN and the second still waits for another manager. An
+approval without a PIN is logged as approved by property policy.
+
+Where an approval workflow is active for allowances, it decides instead
+and these two settings don't apply. Managers use **Open in Approvals
+Inbox**, or **Approve** and **Reject** on the request.
 
 ### The allowance voucher
 
@@ -195,9 +223,12 @@ Click the number, or **Print voucher**, for the printable voucher: the
 property, serial, date and time, guest, room, folio, the amount and the
 tax it reverses, the reason code and note, who asked, and the manager
 who approved it (name, their job title from **Staff & access**, or their
-role when no job title is set, "Approved with PIN" and when), with
-signature lines for the approver and the guest or requester. The voucher
-is at `/kamra/allowance-voucher/<serial>`.
+role when no job title is set, and when), with signature lines for the
+approver and the guest or requester. It says **Approved with PIN** when the
+manager signed with their PIN. An allowance approved
+[without a PIN](#approve-an-allowance-without-a-pin), or while an approval
+workflow is active, says **Approved**. The voucher is at
+`/kamra/allowance-voucher/<serial>`.
 
 Voids work only on an open folio. Once the folio is invoiced, use a
 [credit note](#cancel-an-invoice-or-issue-a-credit-note) instead.
@@ -743,6 +774,8 @@ serial. Finance and Hotel Admin users see it.
 | When a credit company has no billing rules | Settings → Finance → Corporate billing | Room and F&B (liquor to guest) | Which charges a credit company pays when it has no rules of its own. |
 | Allowances need a manager's approval | Settings → Finance → Cashier controls | Off (Hotel Admin on new properties) | Who approves an allowance: Hotel Admin, or Hotel Admin or Finance. Until approved, it stays off the bill. |
 | Only allowances above | Settings → Finance → Cashier controls | 0 | Smaller allowances post straight away. 0 means every allowance needs approval. |
+| Managers re-enter their PIN when approving or correcting charged nights | Settings → Finance → Manager approvals | On | Off: a second, signed-in manager approves an allowance [without a PIN](#approve-an-allowance-without-a-pin), up to the floor override limit. |
+| Manager PIN for allowances on a reason that needs a manager | Settings → Finance → Manager approvals | On | Off: someone who may approve allowances posts one on such a reason straight away, up to the floor override limit. |
 | Email payment reminders | Settings → Property → Company credit | Off | Emails each company's billing contact 3 days before a bill is due, on the due date and 15 days after, once per bill per stage. |
 | Payment gateway | Settings → Payments | None | The gateway and keys used for payment links. |
 

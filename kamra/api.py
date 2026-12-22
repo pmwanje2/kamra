@@ -2959,6 +2959,10 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 	approver = None
 	waiver = None
 	pre_row = _load_charge(for_update=False) if prop else None
+	if pre_row and pre_row.get("source_ref"):
+		frappe.throw(_(
+			"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance."
+		))
 	_pre_doc, pre_bundle = _resolve_pkg_bundle(pre_row, for_update=False) if (prop and pre_row) else (None, [])
 	pre_audited, bundle_amount_home = _bundle_audited_and_gross(prop, pre_bundle) if (prop and pre_row) else (None, None)
 	if pre_audited is not None:
@@ -3291,6 +3295,10 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 	if any(c.corrects_row == orig.name for c in doc.charges):
 		frappe.throw(_("This line was already corrected. Correct the "
 		               "reposted line instead."))
+	if orig.get("source_ref"):
+		frappe.throw(_(
+			"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance."
+		))
 	from kamra.package_folio import parse_package_charge_key
 	parsed_pkg = parse_package_charge_key(orig.get("idempotency_key") or "")
 	if parsed_pkg and parsed_pkg[1] != "room":
@@ -5529,13 +5537,32 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 def allowance_requests(property: str, status: str = "Pending",
                        folio: str | None = None):
 	"""Allowances waiting for a manager (or decided ones, by status), with
-	the stay they are for. can_decide says if the caller may approve."""
+	the stay they are for. can_decide says if the caller may approve;
+	each row says if the caller may decide it (never their own request) and
+	if decide_allowance will ask for their PIN to approve it.
+	require_cashier_pin says if a rejection takes the PIN where no workflow
+	decides."""
 	assert_property_access(property)
-	from kamra.authz import ADMIN
+	from kamra import approval_policy
+	from kamra.authz import ADMIN, doa_floor_bridge_active, floor_override_max_amount
 	from kamra.refunds import approvals
 	refunds = approvals(property, folio) if status == "Pending" else []
+	has_workflow = bool(
+		frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
+	)
 	if not set(frappe.get_roles()).intersection({*ADMIN, "Finance", "Front Desk", "Kamra Agent"}):
-		return {"requests": [], "refunds": refunds, "can_decide": False}
+		return {"requests": [], "refunds": refunds, "can_decide": False, "has_workflow": has_workflow}
+	# the same tests decide_allowance applies
+	current_user = str(frappe.session.user or "").strip()
+	named_user = bool(current_user and current_user.casefold() not in ("administrator", "guest"))
+	can_decide = (
+		not approval_policy.is_agent_origin()
+		and _may_approve_allowance(property)
+		and (named_user or not (has_workflow or doa_floor_bridge_active()))
+	)
+	# the PIN guard on a rejection lets Administrator through
+	require_cashier_pin = current_user != "Administrator" and bool(
+		frappe.db.get_value("Property", property, "require_cashier_pin"))
 	filters = {"property": property}
 	if status:
 		filters["status"] = status
@@ -5544,7 +5571,7 @@ def allowance_requests(property: str, status: str = "Pending",
 	rows = frappe.get_all(
 		"Allowance Request", filters=filters,
 		fields=["name", "serial", "folio", "reservation", "amount", "gst_rate",
-		        "reason_code", "reason", "status", "requested_by",
+		        "reason_code", "reason", "status", "requested_by", "owner",
 		        "requested_on", "channel", "decided_by", "decided_on",
 		        "decision_note"],
 		order_by="requested_on desc", limit_page_length=200)
@@ -5567,17 +5594,27 @@ def allowance_requests(property: str, status: str = "Pending",
 		         bill_to_name=f.get("bill_to_name"),
 		         decided_by_name=u.get("full_name"),
 		         decided_by_title=u.get("kamra_job_title"))
-	from kamra.credit import _is_agent
-	return {"requests": rows, "refunds": refunds,
-	        "can_decide": not _is_agent() and _may_approve_allowance(property)}
+		requesters = {str(who).strip().casefold() for who in (r.requested_by, r.owner) if who}
+		pending = r.status == "Pending"
+		self_requested = current_user.casefold() in requesters
+		g = approval_policy.gate(property, "manager_resign", legacy_required=not has_workflow,
+		                         amount_home=flt(r.amount)) if pending else None
+		r.update(has_workflow=has_workflow, self_requested=self_requested,
+		         pin_required=bool(g and g.required), pin_reason=g.reason if g else None,
+		         can_decide_row=can_decide and pending and not self_requested)
+	return {"requests": rows, "refunds": refunds, "can_decide": can_decide,
+	        "has_workflow": has_workflow,
+	        "require_cashier_pin": require_cashier_pin,
+	        "floor_override_max_amount": floor_override_max_amount(property)}
 
 
 @frappe.whitelist()
 @require_roles("Finance", "Front Desk", "Hotel Admin")
 def allowance_voucher(allowance_request: str):
 	"""The printable allowance voucher for a posted allowance, by request
-	name or serial: who asked, the manager who approved it with their PIN,
-	and what it took off the bill. Rejected or waiting requests have none."""
+	name or serial: who asked, the manager who approved it, if their PIN was
+	checked, and what it took off the bill. Rejected or waiting requests have
+	none."""
 	name = frappe.db.get_value("Allowance Request",
 	                           {"serial": allowance_request}) or allowance_request
 	if not frappe.db.exists("Allowance Request", name):
@@ -5598,6 +5635,18 @@ def allowance_voucher(allowance_request: str):
 	             + ("System Manager",) if r in approver_roles), None)
 	title = (frappe.db.get_value("User", req.decided_by, "kamra_job_title")
 	         if req.decided_by else None)
+	# No field keeps how it was approved, so the voucher claims a PIN only when
+	# nothing on record shows an approval without one: a workflow decision, or
+	# a policy waiver (on the folio when managers post their own).
+	this_request = {"reference_doctype": "Allowance Request", "reference_name": req.name}
+	waiver = {"action_type": "approval_waived_by_policy"}
+	without_pin = (
+		frappe.db.exists("Workflow Action", this_request)
+		or frappe.db.exists("Comment", {**this_request, "comment_type": "Workflow"})
+		or frappe.db.exists("Agent Action Log", {**this_request, **waiver})
+		or (req.decided_by == req.requested_by and frappe.db.exists("Agent Action Log", {
+			"reference_doctype": "Folio", "reference_name": req.folio, "approver": req.decided_by, **waiver}))
+	)
 	return {
 		"property": {
 			"property_name": prop.property_name,
@@ -5626,8 +5675,7 @@ def allowance_voucher(allowance_request: str):
 		"approved_by_role": role,
 		# the staff job title from Staff & access, or the role when unset
 		"approved_by_title": title or role,
-		# every approval since vouchers began is signed with the PIN
-		"approved_with_pin": bool(req.decided_by),
+		"approved_with_pin": bool(req.decided_by and not without_pin),
 		"approved_on": str(req.decided_on or ""),
 	}
 

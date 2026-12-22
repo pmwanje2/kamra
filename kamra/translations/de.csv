@@ -327,3 +327,5 @@ Rates include estimated VAT ({0}%). Final tax breakdown is issued on the account
 Room levy,Zimmerabgabe
 Tax breakdown could not be determined.,Die Steueraufschlüsselung konnte nicht ermittelt werden.
 Tax breakdown response omitted charge {0}.,Die Steueraufschlüsselung enthielt die Buchung {0} nicht.
+"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Belastungen aus der Kasse einer Verkaufsstelle können auf dem Hotelfolio nicht korrigiert werden. Buchen Sie die Rückgabe in der Kasse der Verkaufsstelle oder erfassen Sie einen Nachlass auf dem Folio.
+"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Belastungen aus der Kasse einer Verkaufsstelle können auf dem Hotelfolio nicht storniert werden. Buchen Sie die Rückgabe in der Kasse der Verkaufsstelle oder erfassen Sie einen Nachlass auf dem Folio.

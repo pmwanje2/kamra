@@ -61,9 +61,9 @@ describe("Folio charge row actions", () => {
     vi.unstubAllGlobals()
   })
 
-  async function render() {
+  async function render(data: Record<string, unknown> = invoice) {
     rpc.mockReset().mockImplementation(async (method: string) => {
-      if (method === "kamra.api.folio_invoice") return invoice
+      if (method === "kamra.api.folio_invoice") return data
       if (method === "kamra.api.property_locale") return { locale: "en", currency: "UGX", payment_modes: ["Cash"] }
       if (method === "kamra.ledger.list_exchange_rates") return { rates: [], business_date: "2026-11-22" }
       if (method === "kamra.cashier.my_till") return { open: true, property: "Test Hotel", terminal_links: [] }
@@ -107,5 +107,47 @@ describe("Folio charge row actions", () => {
     expect(host.querySelector("select[aria-label='Correction action']")).toBeNull()
     expect(move()).not.toBeNull()
     expect(correct()).toBeDefined()
+  })
+
+  // An outlet owns the sale it sent to the room: the folio can move the line, never undo it.
+  const HINT = "Void at outlet POS or post allowance"
+  const line = (values: Record<string, unknown>) => ({ ...charge, charge_type: "Food & Beverage", ...values })
+  const bill = (charges: unknown[], extra: Record<string, unknown> = {}) =>
+    ({ ...invoice, ...extra, folio: { ...invoice.folio, charges } })
+  const rowOf = (label: string) => {
+    const row = Array.from(host.querySelectorAll("tr")).find((node) => node.textContent?.includes(label))
+    if (!row) throw new Error(`No row for ${label}`)
+    const labels = Array.from(row.querySelectorAll("button")).map((node) => node.textContent?.trim())
+    return { hint: row.textContent!.includes(HINT), correct: labels.includes("Correct…"), move: labels.includes("Move") }
+  }
+
+  it("offers Move but not Correct… on an outlet charge, and says where to void it", async () => {
+    await render(bill([charge, line({ name: "CH-2", description: "Grill dinner", source_ref: "POS-INV-0042" })]))
+    expect(rowOf("Grill dinner")).toEqual({ hint: true, correct: false, move: true })
+    expect(rowOf("Deluxe King")).toEqual({ hint: false, correct: true, move: true })
+  })
+
+  it("knows an outlet charge from the server's line flag alone", async () => {
+    const dinner = line({ name: "CH-2", description: "Grill dinner" })
+    const flagged = { ...dinner, row: "CH-2", qty: 1, rate: 474500, service_code: null, is_outlet_transfer: true }
+    await render(bill([charge, dinner], { lines: [flagged] }))
+    expect(rowOf("Grill dinner"), "invoice lines").toEqual({ hint: true, correct: false, move: true })
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    const room = { ...charge, row: "CH-1", qty: 1, rate: 474500, service_code: null, is_outlet_transfer: false }
+    await render(bill([charge, dinner], { lines: [], commercial_lines: [room, flagged] }))
+    expect(rowOf("Grill dinner"), "commercial lines").toEqual({ hint: true, correct: false, move: true })
+    expect(rowOf("Deluxe King"), "commercial lines").toEqual({ hint: false, correct: true, move: true })
+  })
+
+  it("leaves the hint off an outlet charge that was already reversed", async () => {
+    await render(bill([charge,
+      line({ name: "CH-2", description: "Grill dinner", source_ref: "POS-INV-0042" }),
+      line({ name: "CH-3", description: "Returned lunch", source_ref: "POS-INV-0041" }),
+      line({ name: "CH-4", description: "Reversal of lunch", amount: -474500, total: -474500, reversal_of: "CH-3" })]))
+    expect(rowOf("Grill dinner").hint).toBe(true)
+    expect(rowOf("Returned lunch")).toEqual({ hint: false, correct: false, move: false })
+    expect(rowOf("Reversal of lunch")).toEqual({ hint: false, correct: false, move: false })
   })
 })
