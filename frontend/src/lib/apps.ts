@@ -119,6 +119,11 @@ const DESK = import.meta.env.PROD ? "" : "http://localhost:8000"
 const FRONT_DESK_ROLES = ["Front Desk", "Hotel Admin", "System Manager", "Administrator"]
 const FINANCE_ROLES = ["Finance", "Night Auditor", ...FRONT_DESK_ROLES]
 const EOD_ROLES = [...FINANCE_ROLES, "Accounts Manager"]
+const ADMIN_ROLES = ["Hotel Admin", "System Manager", "Administrator"]
+/** Who has ERP workspaces to open; floor staff do not. */
+const BACK_OFFICE_ROLES = [...ADMIN_ROLES, "Hotel Manager", "Accounts Manager", "Stock Manager"]
+/** The ERP's own home: it lists the workspaces the signed-in person may use. */
+const DESK_HOME = `${DESK}/desk`
 
 export const APPS: AppDef[] = [
   {
@@ -379,7 +384,8 @@ export const APPS: AppDef[] = [
     icon: SettingsIcon,
     tint: APP_TILE,
     description: "Settings, staff and access, rooms and audit.",
-    roles: ["Hotel Admin", "System Manager", "Administrator"],
+    // Wider than the screens below: those default to ADMIN_ROLES.
+    roles: BACK_OFFICE_ROLES,
     // every other settings page belongs here unless a module app claims it
     extraPrefixes: [
       "/settings", "/market-codes", "/origin-codes", "/booking-types",
@@ -417,12 +423,12 @@ export const APPS: AppDef[] = [
       { to: "/settings/staff", label: "Staff & Access", icon: UserCog },
       { to: "/finish-setup", label: "Finish setup", icon: ListChecks, keywords: ["onboarding", "checklist", "getting started", "setup wizard"] },
       {
-        href: `${DESK}/app/build`,
-        label: deskLabel() ?? "Desk",
+        href: DESK_HOME,
+        label: "Back Office", // visibleApps names it for the site's brand
         icon: ExternalLink,
-        roles: ["Administrator", "System Manager"],
+        roles: BACK_OFFICE_ROLES,
       },
-    ],
+    ].map(item => ({ ...item, roles: item.roles ?? ADMIN_ROLES })),
   },
 ]
 
@@ -479,8 +485,14 @@ export function visibleApps(roles: string[], modules?: string[]): AppDef[] {
     items: app.items.filter(({ to, roles: itemRoles }) =>
       (!itemRoles || itemRoles.some(role => roles.includes(role))) &&
       (!to || (!keptInErp(to) && (to === "/pos" || !upstreamOnly(to)))),
-    ),
-  }))
+    ).map((item) => item.href === DESK_HOME ? { ...item, label: deskLabel() } : item),
+  })).map((app) => {
+    // Only the ERP link is left: the tile is that link, and it owns no pages.
+    const [only, ...rest] = app.items
+    return only?.href === DESK_HOME && !rest.length
+      ? { ...app, name: only.label, description: "", icon: only.icon, extraPrefixes: [] }
+      : app
+  })
 }
 
 /** A connected app from the App Registry (kamra.apps.my_apps): an add-on on

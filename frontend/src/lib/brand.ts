@@ -40,7 +40,7 @@ export const upstreamDocs = () => {
   const home = upstreamHome()
   return home && `${home}/docs`
 }
-export const deskLabel = () => whiteLabel() ? undefined : "Frappe Desk"
+export const deskLabel = () => whiteLabel() ? "Back Office" : "Frappe Desk"
 export const accountingImportLabel = () => whiteLabel() ? "Accounting system import" : "ERPNext"
 export const voicePartner = "HeyKoala" // Stored provider option; not a display label.
 export const providerLabel = (value: string) => whiteLabel() && value === voicePartner ? "Voice partner" : value
