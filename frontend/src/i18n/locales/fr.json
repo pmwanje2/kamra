@@ -8795,5 +8795,8 @@
   "Payer": "Payeur",
   "Basis": "Base",
   "Discounts (memo)": "Remises (mémo)",
-  "Adjustments (memo)": "Ajustements (mémo)"
+  "Adjustments (memo)": "Ajustements (mémo)",
+  "Void at outlet POS or post allowance": "Annulez au point de vente ou passez un dégrèvement",
+  "Above the no-PIN limit — enter your PIN to approve.": "Au-dessus de la limite sans code PIN. Saisissez votre code PIN pour approuver.",
+  "You requested this allowance; another manager must approve it.": "Vous avez demandé ce dégrèvement ; un autre responsable doit l'approuver."
 }

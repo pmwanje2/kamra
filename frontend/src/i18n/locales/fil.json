@@ -2527,5 +2527,8 @@
   "Adjustments (memo)": "Mga pagsasaayos (memo)",
   "Posted": "Naka-post",
   "Folio": "Folio",
-  "Room levy": "Singil sa silid"
+  "Room levy": "Singil sa silid",
+  "Void at outlet POS or post allowance": "I-void sa POS ng outlet o mag-post ng allowance",
+  "Above the no-PIN limit — enter your PIN to approve.": "Lampas sa limitasyong walang PIN. Ilagay ang PIN ninyo para maaprubahan.",
+  "You requested this allowance; another manager must approve it.": "Kayo ang humiling ng allowance na ito; ibang manager ang dapat mag-apruba."
 }

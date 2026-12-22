@@ -8359,5 +8359,8 @@
   "Payer": "Pagador",
   "Basis": "Base",
   "Discounts (memo)": "Descuentos (informativo)",
-  "Adjustments (memo)": "Ajustes (informativo)"
+  "Adjustments (memo)": "Ajustes (informativo)",
+  "Void at outlet POS or post allowance": "Anule en el TPV del punto de venta o registre una bonificación",
+  "Above the no-PIN limit — enter your PIN to approve.": "Supera el límite sin PIN. Introduzca su PIN para aprobar.",
+  "You requested this allowance; another manager must approve it.": "Usted solicitó esta bonificación; debe aprobarla otro gerente."
 }

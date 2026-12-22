@@ -2959,6 +2959,10 @@ def void_folio_charge(folio: str, charge_row: str, reason: str = "",
 	approver = None
 	waiver = None
 	pre_row = _load_charge(for_update=False) if prop else None
+	if pre_row and pre_row.get("source_ref"):
+		frappe.throw(_(
+			"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance."
+		))
 	_pre_doc, pre_bundle = _resolve_pkg_bundle(pre_row, for_update=False) if (prop and pre_row) else (None, [])
 	pre_audited, bundle_amount_home = _bundle_audited_and_gross(prop, pre_bundle) if (prop and pre_row) else (None, None)
 	if pre_audited is not None:
@@ -3291,6 +3295,10 @@ def _correct_folio_charge_once(folio: str, charge_row: str, reason: str = "",
 	if any(c.corrects_row == orig.name for c in doc.charges):
 		frappe.throw(_("This line was already corrected. Correct the "
 		               "reposted line instead."))
+	if orig.get("source_ref"):
+		frappe.throw(_(
+			"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance."
+		))
 	from kamra.package_folio import parse_package_charge_key
 	parsed_pkg = parse_package_charge_key(orig.get("idempotency_key") or "")
 	if parsed_pkg and parsed_pkg[1] != "room":
@@ -5529,13 +5537,27 @@ def decide_allowance(allowance_request: str, approve: int = 1,
 def allowance_requests(property: str, status: str = "Pending",
                        folio: str | None = None):
 	"""Allowances waiting for a manager (or decided ones, by status), with
-	the stay they are for. can_decide says if the caller may approve."""
+	the stay they are for. can_decide says if the caller may approve;
+	each row says if the caller may decide it (never their own request) and
+	if decide_allowance will ask for their PIN."""
 	assert_property_access(property)
-	from kamra.authz import ADMIN
+	from kamra import approval_policy
+	from kamra.authz import ADMIN, doa_floor_bridge_active, floor_override_max_amount
 	from kamra.refunds import approvals
 	refunds = approvals(property, folio) if status == "Pending" else []
 	if not set(frappe.get_roles()).intersection({*ADMIN, "Finance", "Front Desk", "Kamra Agent"}):
 		return {"requests": [], "refunds": refunds, "can_decide": False}
+	# the same tests decide_allowance applies
+	has_workflow = bool(
+		frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
+	)
+	current_user = str(frappe.session.user or "").strip()
+	named_user = bool(current_user and current_user.casefold() not in ("administrator", "guest"))
+	can_decide = (
+		not approval_policy.is_agent_origin()
+		and _may_approve_allowance(property)
+		and (named_user or not (has_workflow or doa_floor_bridge_active()))
+	)
 	filters = {"property": property}
 	if status:
 		filters["status"] = status
@@ -5544,7 +5566,7 @@ def allowance_requests(property: str, status: str = "Pending",
 	rows = frappe.get_all(
 		"Allowance Request", filters=filters,
 		fields=["name", "serial", "folio", "reservation", "amount", "gst_rate",
-		        "reason_code", "reason", "status", "requested_by",
+		        "reason_code", "reason", "status", "requested_by", "owner",
 		        "requested_on", "channel", "decided_by", "decided_on",
 		        "decision_note"],
 		order_by="requested_on desc", limit_page_length=200)
@@ -5567,9 +5589,17 @@ def allowance_requests(property: str, status: str = "Pending",
 		         bill_to_name=f.get("bill_to_name"),
 		         decided_by_name=u.get("full_name"),
 		         decided_by_title=u.get("kamra_job_title"))
-	from kamra.credit import _is_agent
-	return {"requests": rows, "refunds": refunds,
-	        "can_decide": not _is_agent() and _may_approve_allowance(property)}
+		requesters = {str(who).strip().casefold() for who in (r.requested_by, r.owner) if who}
+		pending = r.status == "Pending"
+		self_requested = current_user.casefold() in requesters
+		g = approval_policy.gate(property, "manager_resign", legacy_required=not has_workflow,
+		                         amount_home=flt(r.amount)) if pending else None
+		r.update(has_workflow=has_workflow, self_requested=self_requested,
+		         pin_required=bool(g and g.required), pin_reason=g.reason if g else None,
+		         can_decide_row=can_decide and pending and not self_requested)
+	return {"requests": rows, "refunds": refunds, "can_decide": can_decide,
+	        "has_workflow": has_workflow,
+	        "floor_override_max_amount": floor_override_max_amount(property)}
 
 
 @frappe.whitelist()

@@ -1833,5 +1833,8 @@
   "Adjustments (memo)": "Anpassungen (Hinweis)",
   "Posted": "Gebucht",
   "Folio": "Folio",
-  "Room levy": "Zimmerabgabe"
+  "Room levy": "Zimmerabgabe",
+  "Void at outlet POS or post allowance": "In der Kasse der Verkaufsstelle stornieren oder Nachlass buchen",
+  "Above the no-PIN limit — enter your PIN to approve.": "Über dem Limit für Freigaben ohne PIN. Geben Sie zum Freigeben Ihre PIN ein.",
+  "You requested this allowance; another manager must approve it.": "Sie haben diesen Nachlass beantragt; eine andere Führungskraft muss ihn freigeben."
 }

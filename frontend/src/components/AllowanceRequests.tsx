@@ -1,7 +1,8 @@
 /*  Allowances waiting for a manager. A manager approves or rejects
     (a rejection says why); at the desk, a manager can approve on the spot
     by picking their name and typing their own PIN. A signed-in manager
-    types their PIN too: it is the signature on the allowance voucher.
+    types their PIN only where the server asks for it (pin_required), and
+    never decides a request they made themselves.
     Nothing is on the bill until it is approved. The server (kamra.api.decide_allowance) checks who
     may approve; agents never can. */
 
@@ -33,6 +34,11 @@ interface Req {
   room: string | null
   folio_status: string | null
   bill_to_name: string | null
+  has_workflow?: boolean
+  pin_required?: boolean
+  pin_reason?: string | null
+  self_requested?: boolean
+  can_decide_row?: boolean
 }
 interface Approver { user: string; full_name: string }
 
@@ -64,6 +70,7 @@ export default function AllowanceRequests({ property, folio, status = "Pending",
   const [approvers, setApprovers] = useState<Approver[] | null>(null)
   const [sup, setSup] = useState("")
   const [pin, setPin] = useState("")
+  const [pinsByRow, setPinsByRow] = useState<Record<string, string>>({})
 
   const load = useCallback(() => {
     call<{ requests: Req[]; can_decide: boolean }>("kamra.api.allowance_requests", {
@@ -80,7 +87,7 @@ export default function AllowanceRequests({ property, folio, status = "Pending",
     try {
       if (ownPin && pinStatus?.required) await ensureUnlocked()
       await call("kamra.api.decide_allowance", { allowance_request: req, ...params })
-      setRejecting(null); setOnSpot(null); setNote(""); setPin("")
+      setRejecting(null); setOnSpot(null); setNote(""); setPin(""); setPinsByRow({})
       load()
       onChanged?.()
     } catch (e) {
@@ -109,7 +116,13 @@ export default function AllowanceRequests({ property, folio, status = "Pending",
           {t("Waiting for a manager's approval")}
         </p>
       )}
-      {rows.map((r) => (
+      {rows.map((r) => {
+        const isSelf = Boolean(r.self_requested)
+        const rowCanDecide = r.can_decide_row ?? (canDecide && !isSelf)
+        // a server that does not say still gets the PIN
+        const needsPin = r.pin_required ?? true
+        const rowPin = pinsByRow[r.name] ?? ""
+        return (
         <div key={r.name} className="rounded-lg border border-warning-line bg-warning-subtle/60 p-2.5 text-sm">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span className="font-medium tabular-nums">{money(r.amount)}</span>
@@ -148,13 +161,29 @@ export default function AllowanceRequests({ property, folio, status = "Pending",
           )}
           {r.status === "Pending" && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {canDecide ? (
+              {isSelf && (
+                <p className="w-full text-xs text-secondary-ink">
+                  {t("You requested this allowance; another manager must approve it.")}
+                </p>
+              )}
+              {rowCanDecide ? (
                 <>
-                  <input className={`${inputCls} w-24`} type="password" inputMode="numeric" autoComplete="off"
-                    value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
-                    placeholder={t("Your PIN")} aria-label={t("Your PIN")} />
-                  <Button variant="outline" disabled={busy || !pin || r.folio_status === "Closed"}
-                    onClick={() => void decide(r.name, { approve: 1, pin }, false)}>
+                  {needsPin && r.pin_reason === "doa_cap" && (
+                    <p className="w-full text-xs text-secondary-ink">
+                      {t("Above the no-PIN limit — enter your PIN to approve.")}
+                    </p>
+                  )}
+                  {needsPin && (
+                    <input className={`${inputCls} w-24`} type="password" inputMode="numeric" autoComplete="off"
+                      value={rowPin}
+                      onChange={(e) => {
+                        const next = e.target.value.replace(/\D/g, "").slice(0, 8)
+                        setPinsByRow((prev) => ({ ...prev, [r.name]: next }))
+                      }}
+                      placeholder={t("Your PIN")} aria-label={t("Your PIN")} />
+                  )}
+                  <Button variant="outline" disabled={busy || (needsPin && !rowPin) || r.folio_status === "Closed"}
+                    onClick={() => void decide(r.name, needsPin ? { approve: 1, pin: rowPin } : { approve: 1 }, false)}>
                     {t("Approve")}
                   </Button>
                   <Button variant="ghost" disabled={busy} onClick={() => setRejecting(r.name)}>
@@ -198,14 +227,15 @@ export default function AllowanceRequests({ property, folio, status = "Pending",
               <input autoFocus className={`${inputCls} min-w-48 flex-1`} value={note}
                 onChange={(e) => setNote(e.target.value)} placeholder={t("Why it is rejected (required)")} />
               <Button variant="outline" disabled={busy || !note.trim()}
-                onClick={() => void decide(r.name, { approve: 0, note: note.trim() }, true)}>
+                onClick={() => void decide(r.name, { approve: 0, note: note.trim() }, !r.has_workflow)}>
                 {t("Reject")}
               </Button>
               <Button variant="ghost" onClick={() => setRejecting(null)}>{t("Cancel")}</Button>
             </div>
           )}
         </div>
-      ))}
+        )
+      })}
       {error && <p className="text-sm text-danger-text">{translate(error)}</p>}
     </div>
   )

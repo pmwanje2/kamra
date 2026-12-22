@@ -1833,5 +1833,8 @@
   "Adjustments (memo)": "Penyesuaian (memo)",
   "Posted": "Diposting",
   "Folio": "Folio",
-  "Room levy": "Pungutan kamar"
+  "Room levy": "Pungutan kamar",
+  "Void at outlet POS or post allowance": "Batalkan di POS gerai atau catat potongan",
+  "Above the no-PIN limit — enter your PIN to approve.": "Di atas batas tanpa PIN. Masukkan PIN Anda untuk menyetujui.",
+  "You requested this allowance; another manager must approve it.": "Anda yang meminta potongan ini; manajer lain harus menyetujuinya."
 }

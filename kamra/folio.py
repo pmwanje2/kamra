@@ -4065,6 +4065,10 @@ def void_charges(folio, rows: list, reason: str = "", *, correction: dict | None
 			             "charge again if it was right.")
 		if existing_voided.get(row.name):
 			frappe.throw("This line is already voided.")
+		if row.get("source_ref"):
+			frappe.throw(frappe._(
+				"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance."
+			))
 		seen.add(row_name)
 		targets.append(row)
 
