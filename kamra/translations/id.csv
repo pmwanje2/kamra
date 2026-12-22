@@ -327,3 +327,5 @@ Rates include estimated VAT ({0}%). Final tax breakdown is issued on the account
 Room levy,Pungutan kamar
 Tax breakdown could not be determined.,Rincian pajak tidak dapat ditentukan.
 Tax breakdown response omitted charge {0}.,Respons rincian pajak tidak menyertakan tagihan {0}.
+"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.","Tagihan dari POS gerai tidak dapat dikoreksi di folio hotel. Proses retur tagihan di POS gerai, atau catat potongan pada folio."
+"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.","Tagihan dari POS gerai tidak dapat dibatalkan di folio hotel. Proses retur tagihan di POS gerai, atau catat potongan pada folio."

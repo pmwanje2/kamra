@@ -445,3 +445,5 @@ Posted tax breakdown missing net or VAT amount.,Detalhamento fiscal lançado sem
 Rates include estimated VAT ({0}%). Final tax breakdown is issued on the accounting tax invoice at settlement.,As tarifas incluem IVA estimado ({0}%). O detalhamento fiscal final é emitido na fatura fiscal contábil na liquidação.
 Tax breakdown could not be determined.,Não foi possível determinar o detalhamento fiscal.
 Tax breakdown response omitted charge {0}.,A resposta do detalhamento fiscal omitiu a cobrança {0}.
+"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Os lançamentos do ponto de venda não podem ser corrigidos no fólio do hotel. Faça a devolução da conta no ponto de venda ou lance um abatimento no fólio.
+"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Os lançamentos do ponto de venda não podem ser anulados no fólio do hotel. Faça a devolução da conta no ponto de venda ou lance um abatimento no fólio.

@@ -223,9 +223,12 @@ Click the number, or **Print voucher**, for the printable voucher: the
 property, serial, date and time, guest, room, folio, the amount and the
 tax it reverses, the reason code and note, who asked, and the manager
 who approved it (name, their job title from **Staff & access**, or their
-role when no job title is set, "Approved with PIN" and when), with
-signature lines for the approver and the guest or requester. The voucher
-is at `/kamra/allowance-voucher/<serial>`.
+role when no job title is set, and when), with signature lines for the
+approver and the guest or requester. It says **Approved with PIN** when the
+manager signed with their PIN. An allowance approved
+[without a PIN](#approve-an-allowance-without-a-pin), or while an approval
+workflow is active, says **Approved**. The voucher is at
+`/kamra/allowance-voucher/<serial>`.
 
 Voids work only on an open folio. Once the folio is invoiced, use a
 [credit note](#cancel-an-invoice-or-issue-a-credit-note) instead.

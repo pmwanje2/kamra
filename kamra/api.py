@@ -5612,8 +5612,9 @@ def allowance_requests(property: str, status: str = "Pending",
 @require_roles("Finance", "Front Desk", "Hotel Admin")
 def allowance_voucher(allowance_request: str):
 	"""The printable allowance voucher for a posted allowance, by request
-	name or serial: who asked, the manager who approved it with their PIN,
-	and what it took off the bill. Rejected or waiting requests have none."""
+	name or serial: who asked, the manager who approved it, if their PIN was
+	checked, and what it took off the bill. Rejected or waiting requests have
+	none."""
 	name = frappe.db.get_value("Allowance Request",
 	                           {"serial": allowance_request}) or allowance_request
 	if not frappe.db.exists("Allowance Request", name):
@@ -5634,6 +5635,18 @@ def allowance_voucher(allowance_request: str):
 	             + ("System Manager",) if r in approver_roles), None)
 	title = (frappe.db.get_value("User", req.decided_by, "kamra_job_title")
 	         if req.decided_by else None)
+	# No field keeps how it was approved, so the voucher claims a PIN only when
+	# nothing on record shows an approval without one: a workflow decision, or
+	# a policy waiver (on the folio when managers post their own).
+	this_request = {"reference_doctype": "Allowance Request", "reference_name": req.name}
+	waiver = {"action_type": "approval_waived_by_policy"}
+	without_pin = (
+		frappe.db.exists("Workflow Action", this_request)
+		or frappe.db.exists("Comment", {**this_request, "comment_type": "Workflow"})
+		or frappe.db.exists("Agent Action Log", {**this_request, **waiver})
+		or (req.decided_by == req.requested_by and frappe.db.exists("Agent Action Log", {
+			"reference_doctype": "Folio", "reference_name": req.folio, "approver": req.decided_by, **waiver}))
+	)
 	return {
 		"property": {
 			"property_name": prop.property_name,
@@ -5662,8 +5675,7 @@ def allowance_voucher(allowance_request: str):
 		"approved_by_role": role,
 		# the staff job title from Staff & access, or the role when unset
 		"approved_by_title": title or role,
-		# every approval since vouchers began is signed with the PIN
-		"approved_with_pin": bool(req.decided_by),
+		"approved_with_pin": bool(req.decided_by and not without_pin),
 		"approved_on": str(req.decided_on or ""),
 	}
 

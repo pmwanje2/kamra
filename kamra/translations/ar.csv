@@ -3475,3 +3475,5 @@ Rates include estimated VAT ({0}%). Final tax breakdown is issued on the account
 Room levy,رسم الغرفة
 Tax breakdown could not be determined.,تعذّر تحديد التفصيل الضريبي.
 Tax breakdown response omitted charge {0}.,أغفلت استجابة التفصيل الضريبي الرسم {0}.
+"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",لا يمكن تصحيح رسوم نقطة بيع المنفذ على كشف حساب الفندق. أرجع الفاتورة في نقطة بيع المنفذ، أو سجّل خصم تسوية على كشف الحساب.
+"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",لا يمكن إلغاء رسوم نقطة بيع المنفذ على كشف حساب الفندق. أرجع الفاتورة في نقطة بيع المنفذ، أو سجّل خصم تسوية على كشف الحساب.

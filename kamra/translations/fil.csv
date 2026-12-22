@@ -395,3 +395,5 @@ Rates include estimated VAT ({0}%). Final tax breakdown is issued on the account
 Room levy,Singil sa silid
 Tax breakdown could not be determined.,Hindi matukoy ang detalye ng buwis.
 Tax breakdown response omitted charge {0}.,Hindi naisama ang singil na {0} sa tugon ng detalye ng buwis.
+"Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.","Hindi maaaring itama sa folio ng hotel ang mga singil mula sa POS ng outlet. I-return ang bill sa point of sale ng outlet, o mag-post ng allowance sa folio."
+"Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.","Hindi maaaring i-void sa folio ng hotel ang mga singil mula sa POS ng outlet. I-return ang bill sa point of sale ng outlet, o mag-post ng allowance sa folio."
