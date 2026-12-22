@@ -16,7 +16,7 @@ const imports = {
   react: require("react"),
   "lucide-react": require("lucide-react"),
   "./api": {},
-  "./brand": { deskLabel: () => undefined, upstreamOnly: () => false, whiteLabel: () => true },
+  "./brand": { deskLabel: () => "Back Office", upstreamOnly: () => false, whiteLabel: () => true },
   // a site that keeps its own books: no screen is handed to the ERP
   "./erpBooks": { keptInErp: () => undefined },
   "./routing": { toFullPath: (path) => `/kamra${path}` },

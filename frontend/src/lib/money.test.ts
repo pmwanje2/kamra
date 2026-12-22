@@ -134,13 +134,14 @@ describe("lib/brand neutral white-label fallbacks", () => {
     expect(product()).toBe("Hotel PMS")
     expect(assistant()).toBe("Concierge Assistant")
     expect(roleLabel(SERVICE_ROLE)).toBe("{assistant} (service)")
+    expect(deskLabel()).toBe("Frappe Desk")
 
     window.kamra_brand = { product: "", assistant: "", white_label: true }
     expect(product()).toBe("Hotel PMS")
     expect(assistant()).toBe("Concierge Assistant")
     expect(accountingImportLabel()).toBe("Accounting system import")
     expect(providerLabel(voicePartner)).toBe("Voice partner")
-    expect(deskLabel()).toBeUndefined()
+    expect(deskLabel()).toBe("Back Office")
     expect(logo()).toBeNull()
   })
 })
