@@ -2530,5 +2530,6 @@
   "Room levy": "Singil sa silid",
   "Void at outlet POS or post allowance": "I-void sa POS ng outlet o mag-post ng allowance",
   "Above the no-PIN limit — enter your PIN to approve.": "Lampas sa limitasyong walang PIN. Ilagay ang PIN ninyo para maaprubahan.",
-  "You requested this allowance; another manager must approve it.": "Kayo ang humiling ng allowance na ito; ibang manager ang dapat mag-apruba."
+  "You requested this allowance; another manager must approve it.": "Kayo ang humiling ng allowance na ito; ibang manager ang dapat mag-apruba.",
+  "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "Inaaprubahan o tinatanggihan ng mga manager ang mga allowance dito o sa bill ng guest. Walang nag-aapruba ng sarili nilang hiling."
 }

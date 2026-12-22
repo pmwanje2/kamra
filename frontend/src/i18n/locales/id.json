@@ -1836,5 +1836,6 @@
   "Room levy": "Pungutan kamar",
   "Void at outlet POS or post allowance": "Batalkan di POS gerai atau catat potongan",
   "Above the no-PIN limit — enter your PIN to approve.": "Di atas batas tanpa PIN. Masukkan PIN Anda untuk menyetujui.",
-  "You requested this allowance; another manager must approve it.": "Anda yang meminta potongan ini; manajer lain harus menyetujuinya."
+  "You requested this allowance; another manager must approve it.": "Anda yang meminta potongan ini; manajer lain harus menyetujuinya.",
+  "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "Manajer menyetujui atau menolak potongan di sini atau di tagihan tamu. Tidak ada yang menyetujui permintaannya sendiri."
 }

@@ -119,6 +119,7 @@ export default function AllowanceApprovals() {
   const [error, setError] = useState<string | null>(null)
   const [canDecide, setCanDecide] = useState(false)
   const [hasWorkflow, setHasWorkflow] = useState<boolean>()
+  const [cashierPin, setCashierPin] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmPinFor, setConfirmPinFor] = useState<string | null>(null)
   const [pin, setPin] = useState("")
@@ -141,6 +142,7 @@ export default function AllowanceApprovals() {
       refunds?: RefundRow[]
       can_decide: boolean
       has_workflow?: boolean
+      require_cashier_pin?: boolean
     }>("kamra.api.allowance_requests", {
       property,
       status: tab,
@@ -150,7 +152,8 @@ export default function AllowanceApprovals() {
         setRows(r.requests ?? [])
         setRefunds(r.refunds ?? [])
         setCanDecide(Boolean(r.can_decide))
-        setHasWorkflow(r.has_workflow)
+        setHasWorkflow(r.has_workflow ?? true)
+        setCashierPin(Boolean(r.require_cashier_pin))
       })
       .catch((e) => {
         if (active) setError(serverError(e))
@@ -201,12 +204,16 @@ export default function AllowanceApprovals() {
         </div>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-xl border border-accent-line border-s-4 border-s-accent-control bg-accent-subtle p-3.5 text-sm text-secondary-ink">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" aria-hidden="true" />
-        <p className="min-w-0 leading-relaxed">
-          {t("Back-office allowance decisions are handled in Approvals Inbox under four-eyes approval controls. Floor overrides within the property limit require a second authorized manager's PIN.")}
-        </p>
-      </div>
+      {hasWorkflow !== undefined && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-accent-line border-s-4 border-s-accent-control bg-accent-subtle p-3.5 text-sm text-secondary-ink">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" aria-hidden="true" />
+          <p className="min-w-0 leading-relaxed">
+            {hasWorkflow
+              ? t("Back-office allowance decisions are handled in Approvals Inbox under four-eyes approval controls. Floor overrides within the property limit require a second authorized manager's PIN.")
+              : t("Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.")}
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Approvals")}>
         {TABS.map((k) => (
@@ -255,6 +262,7 @@ export default function AllowanceApprovals() {
             const needsPin = r.pin_required ?? !rowHasWorkflow
             // under a workflow, a decision that needs a PIN stays in the inbox
             const decidesHere = rowCanDecide && !(rowHasWorkflow && needsPin)
+            const rejectNeedsPin = cashierPin && !rowHasWorkflow
             const prompting = confirmPinFor === r.name || rejecting === r.name
             const status = r.folio_status === "Closed"
               ? t("This bill is settled now. Reject it and pass the allowance on an open bill.")
@@ -420,12 +428,24 @@ export default function AllowanceApprovals() {
                         placeholder={t("Why it is rejected (required)")}
                         aria-label={t("Why it is rejected (required)")}
                       />
+                      {rejectNeedsPin && (
+                        <input
+                          className={`${inputCls} w-28`}
+                          type="password"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          value={pin}
+                          onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                          placeholder={t("Your PIN")}
+                          aria-label={t("Your PIN")}
+                        />
+                      )}
                       <Button
                         type="button"
                         variant="outline"
                         className={actionCls}
-                        disabled={busy || !note.trim()}
-                        onClick={() => void decide(r.name, { approve: 0, note: note.trim() })}
+                        disabled={busy || !note.trim() || (rejectNeedsPin && !pin)}
+                        onClick={() => void decide(r.name, { approve: 0, note: note.trim(), ...(rejectNeedsPin && { pin }) })}
                       >
                         {t("Reject")}
                       </Button>

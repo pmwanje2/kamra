@@ -8220,5 +8220,6 @@
   "Adjustments (memo)": "Ajustes (informativo)",
   "Void at outlet POS or post allowance": "Anule no PDV do ponto de venda ou lance um abatimento",
   "Above the no-PIN limit — enter your PIN to approve.": "Acima do limite sem PIN. Digite seu PIN para aprovar.",
-  "You requested this allowance; another manager must approve it.": "Você solicitou este abatimento; outro gerente deve aprová-lo."
+  "You requested this allowance; another manager must approve it.": "Você solicitou este abatimento; outro gerente deve aprová-lo.",
+  "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "Os gerentes aprovam ou recusam os abatimentos aqui ou na fatura do hóspede. Ninguém aprova a própria solicitação."
 }

@@ -5539,18 +5539,20 @@ def allowance_requests(property: str, status: str = "Pending",
 	"""Allowances waiting for a manager (or decided ones, by status), with
 	the stay they are for. can_decide says if the caller may approve;
 	each row says if the caller may decide it (never their own request) and
-	if decide_allowance will ask for their PIN."""
+	if decide_allowance will ask for their PIN to approve it.
+	require_cashier_pin says if a rejection takes the PIN where no workflow
+	decides."""
 	assert_property_access(property)
 	from kamra import approval_policy
 	from kamra.authz import ADMIN, doa_floor_bridge_active, floor_override_max_amount
 	from kamra.refunds import approvals
 	refunds = approvals(property, folio) if status == "Pending" else []
-	if not set(frappe.get_roles()).intersection({*ADMIN, "Finance", "Front Desk", "Kamra Agent"}):
-		return {"requests": [], "refunds": refunds, "can_decide": False}
-	# the same tests decide_allowance applies
 	has_workflow = bool(
 		frappe.db.exists("Workflow", {"document_type": "Allowance Request", "is_active": 1})
 	)
+	if not set(frappe.get_roles()).intersection({*ADMIN, "Finance", "Front Desk", "Kamra Agent"}):
+		return {"requests": [], "refunds": refunds, "can_decide": False, "has_workflow": has_workflow}
+	# the same tests decide_allowance applies
 	current_user = str(frappe.session.user or "").strip()
 	named_user = bool(current_user and current_user.casefold() not in ("administrator", "guest"))
 	can_decide = (
@@ -5558,6 +5560,9 @@ def allowance_requests(property: str, status: str = "Pending",
 		and _may_approve_allowance(property)
 		and (named_user or not (has_workflow or doa_floor_bridge_active()))
 	)
+	# the PIN guard on a rejection lets Administrator through
+	require_cashier_pin = current_user != "Administrator" and bool(
+		frappe.db.get_value("Property", property, "require_cashier_pin"))
 	filters = {"property": property}
 	if status:
 		filters["status"] = status
@@ -5599,6 +5604,7 @@ def allowance_requests(property: str, status: str = "Pending",
 		         can_decide_row=can_decide and pending and not self_requested)
 	return {"requests": rows, "refunds": refunds, "can_decide": can_decide,
 	        "has_workflow": has_workflow,
+	        "require_cashier_pin": require_cashier_pin,
 	        "floor_override_max_amount": floor_override_max_amount(property)}
 
 

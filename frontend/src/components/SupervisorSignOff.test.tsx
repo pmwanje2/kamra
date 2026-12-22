@@ -264,12 +264,12 @@ async function openPicker(scope: () => HTMLElement) {
 
 it("never offers the maker as the manager who approves, by requester or owner in any case", async () => {
   await renderRequests([
-    pending({ reason: "Asked by GM", requested_by: "GM@Tankhill.local", can_decide_row: false }),
-    pending({ name: "ALW-0002", reason: "Owned by GM", owner: "Gm@TANKHILL.local", can_decide_row: false }),
-    pending({ name: "ALW-0003", reason: "Asked by desk", owner: "desk@tankhill.local", can_decide_row: false }),
+    pending({ reason: "Credit from GM", requested_by: "GM@Tankhill.local", can_decide_row: false }),
+    pending({ name: "ALW-0002", reason: "Credit owned by GM", owner: "Gm@TANKHILL.local", can_decide_row: false }),
+    pending({ name: "ALW-0003", reason: "Credit from desk", owner: "desk@tankhill.local", can_decide_row: false }),
   ], false, [FINANCE, GM])
   for (const [reason, managers] of [
-    ["Asked by GM", [FINANCE.user]], ["Owned by GM", [FINANCE.user]], ["Asked by desk", [FINANCE.user, GM.user]],
+    ["Credit from GM", [FINANCE.user]], ["Credit owned by GM", [FINANCE.user]], ["Credit from desk", [FINANCE.user, GM.user]],
   ] as const) {
     await openPicker(() => box(reason))
     expect(offered(box(reason)), reason).toEqual(managers)
