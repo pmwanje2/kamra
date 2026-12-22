@@ -171,10 +171,13 @@ const NO_PIN = { has_workflow: false, pin_required: false, pin_reason: "policy_o
 const SELF_NOTE = "You requested this allowance; another manager must approve it."
 const CAP_NOTE = "Above the no-PIN limit — enter your PIN to approve."
 
-async function renderRequests(requests: unknown[], canDecide = true) {
+const GM = { user: "gm@tankhill.local", full_name: "General Manager" }
+const FINANCE = { user: "finance@tankhill.local", full_name: "Finance Lead" }
+
+async function renderRequests(requests: unknown[], canDecide = true, approvers = [GM]) {
   callMock.mockImplementation(async (method: string) => {
     if (method === "kamra.api.allowance_requests") return { can_decide: canDecide, requests }
-    if (method === "kamra.api.allowance_approvers") return [{ user: "gm@tankhill.local", full_name: "General Manager" }]
+    if (method === "kamra.api.allowance_approvers") return approvers
     return { ok: true }
   })
   await act(async () => root.render(
@@ -250,6 +253,61 @@ it("stops the maker deciding their own request but lets a second manager approve
   expect(decisions()).toStrictEqual([
     { allowance_request: "ALW-0001", approve: 1, supervisor: "gm@tankhill.local", supervisor_pin: "1357" },
   ])
+})
+
+const offered = (scope: ParentNode) =>
+  [...scope.querySelectorAll<HTMLOptionElement>("select option")].map((node) => node.value).filter(Boolean)
+async function openPicker(scope: () => HTMLElement) {
+  await act(async () => button(scope(), "Manager approves now")!.click())
+  await vi.waitFor(() => expect(scope().querySelector("select")!.textContent).not.toContain("Loading"))
+}
+
+it("never offers the maker as the manager who approves, by requester or owner in any case", async () => {
+  await renderRequests([
+    pending({ reason: "Asked by GM", requested_by: "GM@Tankhill.local", can_decide_row: false }),
+    pending({ name: "ALW-0002", reason: "Owned by GM", owner: "Gm@TANKHILL.local", can_decide_row: false }),
+    pending({ name: "ALW-0003", reason: "Asked by desk", owner: "desk@tankhill.local", can_decide_row: false }),
+  ], false, [FINANCE, GM])
+  for (const [reason, managers] of [
+    ["Asked by GM", [FINANCE.user]], ["Owned by GM", [FINANCE.user]], ["Asked by desk", [FINANCE.user, GM.user]],
+  ] as const) {
+    await openPicker(() => box(reason))
+    expect(offered(box(reason)), reason).toEqual(managers)
+    // the only manager left is picked for the desk; a choice is left to them
+    expect(box(reason).querySelector("select")!.value, reason).toBe(managers.length === 1 ? managers[0] : "")
+  }
+})
+
+it("does not carry a manager or PIN from one request to the next", async () => {
+  await renderRequests([
+    pending({ reason: "Asked by desk", can_decide_row: false }),
+    pending({ name: "ALW-0002", reason: "Asked by GM", requested_by: GM.user, can_decide_row: false }),
+  ], false, [FINANCE, GM])
+  await openPicker(() => box("Asked by desk"))
+  const select = box("Asked by desk").querySelector("select")!
+  await act(async () => {
+    select.value = GM.user
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await type(pinInput(box("Asked by desk"))!, "1357")
+
+  await openPicker(() => box("Asked by GM"))
+  expect(pinInput(box("Asked by GM"))!.value).toBe("")
+  expect(button(box("Asked by GM"), "Approve")!.disabled).toBe(true)
+  await type(pinInput(box("Asked by GM"))!, "8642")
+  await act(async () => button(box("Asked by GM"), "Approve")!.click())
+  expect(decisions()).toStrictEqual([
+    { allowance_request: "ALW-0002", approve: 1, supervisor: FINANCE.user, supervisor_pin: "8642" },
+  ])
+})
+
+it("says no manager can approve when the maker is the only one with a PIN", async () => {
+  await renderRequests([pending({ requested_by: "GM@tankhill.local", can_decide_row: false })], false, [GM])
+  await openPicker(() => box("Noise complaint"))
+  expect(offered(host)).toEqual([])
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(EXPECTED_KMR_PIN_001)
+  await type(pinInput(host)!, "1357")
+  expect(button(host, "Approve")!.disabled).toBe(true)
 })
 
 it("unlocks the till for a rejection only where no approval workflow decides it", async () => {

@@ -372,6 +372,32 @@ class TestNoPinAllowanceDecisions(unittest.TestCase):
 		self.assertIs(rows["ALW-1"].can_decide_row, False)
 		self.assertEqual((rows["ALW-1"].pin_required, rows["ALW-1"].pin_reason), (True, "agent_origin"))
 
+	def test_reject_asks_for_the_cashier_pin_only_when_the_decision_does(self):
+		for user, setting, asks in (("gm@alpha.ug", 1, True), ("gm@alpha.ug", 0, False), ("Administrator", 1, False)):
+			with self.subTest(user=user, setting=setting):
+				site, mods, api = self._env(user=user, doa=False)
+				site.tables["Property"][0]["require_cashier_pin"] = setting
+				authz = mods["kamra.authz"]
+				api["_pin_guard"] = lambda folio, pin, authz=authz: authz.require_cashier_pin(PROP, pin)
+				self._request(site, "ALW-1")
+				out, _rows = self._list(mods, api)
+				self.assertIs(out.get("require_cashier_pin"), asks)
+				# rejecting with a blank PIN is refused exactly where the list says so
+				with _installed(mods):
+					outcome = _outcome(api["decide_allowance"], "ALW-1", approve=0, note="Signed chit on file")
+				self.assertEqual("PIN_REQUIRED" in outcome, asks, outcome)
+				self.assertEqual(outcome == "accepted", not asks, outcome)
+
+	def test_accounts_staff_who_see_only_refunds_still_learn_if_a_workflow_decides(self):
+		for workflow in (True, False):
+			with self.subTest(workflow=workflow):
+				site, mods, api = self._env(user="desk@alpha.ug", workflow=workflow)
+				site.tables["Has Role"] = [{"parent": "desk@alpha.ug", "parenttype": "User", "role": "Accounts User"}]
+				self._request(site, "ALW-1")
+				out, _rows = self._list(mods, api)
+				self.assertEqual((out["requests"], out["can_decide"]), ([], False))
+				self.assertIs(out.get("has_workflow"), workflow)
+
 	def test_front_desk_and_decided_rows_offer_no_decision(self):
 		site, mods, api = self._env(user="desk@alpha.ug")
 		self._request(site, "ALW-WAITING", requested_by="duty@alpha.ug", owner="duty@alpha.ug")

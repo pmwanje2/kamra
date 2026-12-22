@@ -417,10 +417,82 @@ describe("P53 AllowanceApprovals audit view & Approvals Inbox convergence", () =
     expect(button("Reject").disabled).toBe(false)
   })
 
+  const BANNER_INBOX = "Back-office allowance decisions are handled in Approvals Inbox"
+  const BANNER_DIRECT = "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request."
+
+  it("takes the cashier PIN with a rejection where the property asks for one", async () => {
+    await renderPending(NO_PIN, { has_workflow: false, require_cashier_pin: true })
+    expect(passwords().length).toBe(0)
+    await click("Reject")
+    expect(passwords().length, "PIN beside the reason").toBe(1)
+    expect(passwords()[0].getAttribute("aria-label")).toBe("Your PIN")
+    await type(card().querySelector<HTMLInputElement>("input:not([type='password'])")!, "Signed chit on file")
+    expect(button("Reject").disabled).toBe(true)
+    await type(passwords()[0], "24a68")
+    await click("Reject")
+    expect(called("kamra.api.decide_allowance")).toStrictEqual([
+      { allowance_request: "ALW-00010", approve: 0, note: "Signed chit on file", pin: "2468" },
+    ])
+    expect(passwords().length).toBe(0)
+  })
+
+  it("keeps the reason and asks again when the rejection PIN is wrong", async () => {
+    await renderPending(NO_PIN, { has_workflow: false, require_cashier_pin: true },
+      () => Promise.reject(new Error("Wrong cashier PIN.")))
+    await click("Reject")
+    await type(card().querySelector<HTMLInputElement>("input:not([type='password'])")!, "Signed chit on file")
+    expect(passwords().length, "PIN beside the reason").toBe(1)
+    await type(passwords()[0], "0000")
+    await click("Reject")
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Wrong cashier PIN.")
+    expect(card().querySelector<HTMLInputElement>("input:not([type='password'])")!.value).toBe("Signed chit on file")
+    expect(passwords()[0].value).toBe("")
+    expect(button("Reject").disabled).toBe(true)
+  })
+
+  it("asks for a rejection PIN only where no workflow decides and the property wants one", async () => {
+    const asked: Record<string, number> = {}
+    for (const [name, hasWorkflow, required] of [
+      ["direct, PIN on", false, true], ["direct, PIN off", false, false], ["workflow, PIN on", true, true],
+    ] as const) {
+      await renderPending({ ...NO_PIN, has_workflow: hasWorkflow }, { has_workflow: hasWorkflow, require_cashier_pin: required })
+      await click("Reject")
+      asked[name] = passwords().length
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+    expect(asked).toEqual({ "direct, PIN on": 1, "direct, PIN off": 0, "workflow, PIN on": 0 })
+  })
+
+  it("explains direct approval, without naming the inbox, where no workflow is active", async () => {
+    await renderPending(NO_PIN, { has_workflow: false })
+    expect(host.textContent).toContain(BANNER_DIRECT)
+    expect(host.textContent).not.toContain("Approvals Inbox")
+
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await renderPending({ ...NO_PIN, has_workflow: true, pin_reason: "not_needed" }, { has_workflow: true })
+    expect(host.textContent).toContain(BANNER_INBOX)
+    expect(host.textContent).not.toContain(BANNER_DIRECT)
+  })
+
+  it("does not name the inbox before the server says whether a workflow is active", async () => {
+    let answer: (value: unknown) => void = () => {}
+    rpc.mockImplementation((method: string) => method === "kamra.api.allowance_requests"
+      ? new Promise((resolve) => { answer = resolve })
+      : Promise.resolve({}))
+    await renderScreen()
+    expect(host.textContent).toContain("Loading…")
+    expect(host.textContent).not.toContain("Approvals Inbox")
+    // a server that does not say keeps the inbox wording
+    await act(async () => answer({ requests: [], can_decide: true }))
+    expect(host.textContent).toContain(BANNER_INBOX)
+  })
+
   it("ships the new wording in every language", () => {
     const i18n = path.join(FRONTEND_ROOT, "src/i18n")
     const catalog = fs.readFileSync(path.join(i18n, "catalog.csv"), "utf8")
-    for (const key of [SELF_NOTE, CAP_NOTE, "Void at outlet POS or post allowance"]) {
+    for (const key of [SELF_NOTE, CAP_NOTE, BANNER_DIRECT, "Void at outlet POS or post allowance"]) {
       expect(catalog.includes(`\n${key},`), `catalog: ${key}`).toBe(true)
       for (const locale of ["ar", "de", "es", "fil", "fr", "id", "pt", "zh-CN"]) {
         const dictionary = JSON.parse(fs.readFileSync(path.join(i18n, `locales/${locale}.json`), "utf8"))
