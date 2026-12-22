@@ -8,11 +8,15 @@ A. A charge an outlet sent to the folio (`source_ref`) is never voided or
    checked, so no attempt is burned.
 B. `allowance_requests` tells the screen what `decide_allowance` will ask for:
    whether this user may decide the row, and whether it takes a PIN.
+C. `allowance_voucher` says "Approved with PIN" only where a PIN was checked.
+D. Both outlet refusals are translated in every backend language.
 """
 
 from __future__ import annotations
 
 import ast
+import csv
+import re
 import sys
 import unittest
 from contextlib import contextmanager, nullcontext
@@ -412,6 +416,95 @@ class TestNoPinAllowanceDecisions(unittest.TestCase):
 		self.assertEqual(self._facts(rows["ALW-DONE"]), {
 			"has_workflow": False, "pin_required": False, "pin_reason": None,
 			"self_requested": False, "can_decide_row": False})
+
+	def _decide_then_print(self, *, pin_on=False, workflow=False, pin=None, **decision):
+		"""Approve a request with the real decision, then read its voucher."""
+		site, mods, api = self._env(pin_on=pin_on, workflow=workflow, doa=False)
+		log = site.tables["Agent Action Log"] = []
+		mods["kamra.savings"].log_action = lambda action_type, *args, **row: log.append(
+			{"name": f"LOG-{len(log)}", "action_type": action_type, **row})
+		checked = []
+
+		def verify_supervisor(prop, supervisor, supplied, **kwargs):
+			if supplied != "2468":
+				raise _ValidationError("Wrong cashier PIN.")
+			checked.append(supervisor)
+			return supervisor
+
+		def apply_workflow(doc, action):
+			# as the framework does: move the state, then leave a Workflow comment
+			doc.update(status="Approved", decided_by=site.session.user)
+			site.tables.setdefault("Comment", []).append({
+				"name": "COM-1", "comment_type": "Workflow", "reference_doctype": doc.doctype, "reference_name": doc.name})
+
+		mods["kamra.authz"].verify_supervisor = verify_supervisor
+		mods["frappe.model"] = _module("frappe.model")
+		mods["frappe.model.workflow"] = _module("frappe.model.workflow", apply_workflow=apply_workflow)
+		self._request(site, "ALW-1")
+		with _installed(mods):
+			self.assertEqual(_outcome(api["decide_allowance"], "ALW-1", approve=1, pin=pin, **decision), "accepted")
+		return self._voucher(site, mods, "ALW-1"), checked
+
+	def _voucher(self, site, mods, name):
+		mods["frappe.utils"].get_fullname = lambda user: user
+		site.tables.setdefault("Reservation", [{"name": "RES-001", "guest_name": "Amina", "room": None}])
+		api = _load_api_functions(
+			site, ("allowance_voucher", "_allowance_approver_roles", "_ALLOWANCE_APPROVERS"),
+			extra_ns={"assert_property_access": lambda prop: None}, extra_modules=mods)
+		with _installed(mods):
+			return api["allowance_voucher"](name)
+
+	def test_voucher_claims_a_pin_only_when_the_decision_checked_one(self):
+		cases = {
+			"policy asks for the PIN": (dict(pin_on=True, pin="2468"), True),
+			"PIN typed though policy waives it": (dict(pin="2468"), True),
+			"policy waives the PIN": ({}, False),
+			"workflow decides": (dict(workflow=True), False),
+		}
+		for case, (decision, with_pin) in cases.items():
+			with self.subTest(case=case):
+				voucher, checked = self._decide_then_print(**decision)
+				self.assertEqual(checked, ["gm@alpha.ug"] if with_pin else [])
+				self.assertEqual((voucher["approved_by"], voucher["approved_with_pin"]), ("gm@alpha.ug", with_pin))
+
+	def test_voucher_reads_the_record_of_allowances_decided_elsewhere(self):
+		site, mods, _api = self._env()
+		done = {"status": "Approved", "decided_on": "2026-11-25 10:00:00", "decided_by": "gm@alpha.ug"}
+		for serial, values in enumerate((
+			{"name": "ALW-DESK"},
+			{"name": "ALW-OWN-WAIVED", "requested_by": "gm@alpha.ug"},
+			{"name": "ALW-OWN-SIGNED", "requested_by": "gm@alpha.ug", "folio": "FOL-002"},
+			{"name": "ALW-INBOX"},
+			{"name": "ALW-NO-APPROVER", "decided_by": None},
+		)):
+			self._request(site, **{**done, "serial": f"SER-{serial}", **values})
+		# post_allowance logs a manager's own waived allowance against the folio
+		site.tables["Agent Action Log"] = [{
+			"name": "LOG-1", "action_type": "approval_waived_by_policy", "reference_doctype": "Folio",
+			"reference_name": "FOL-001", "approver": "gm@alpha.ug"}]
+		# a decision saved straight from the inbox leaves a completed action, no comment
+		site.tables["Workflow Action"] = [{
+			"name": "WA-1", "reference_doctype": "Allowance Request", "reference_name": "ALW-INBOX", "status": "Completed"}]
+		self.assertEqual(
+			{r["name"]: self._voucher(site, mods, r["name"])["approved_with_pin"] for r in site.tables["Allowance Request"]},
+			{"ALW-DESK": True, "ALW-OWN-WAIVED": False, "ALW-OWN-SIGNED": True, "ALW-INBOX": False, "ALW-NO-APPROVER": False})
+
+
+class TestOutletRefusalTranslations(unittest.TestCase):
+	"""Part D: staff read why the folio refuses in their own language."""
+
+	def test_both_refusals_are_translated_in_every_language(self):
+		catalogues = sorted((KAMRA / "translations").glob("*.csv"))
+		self.assertEqual([path.stem for path in catalogues], ["ar", "de", "es", "fil", "fr", "id", "pt", "zh"])
+		for path in catalogues:
+			with path.open(encoding="utf-8", newline="") as handle:
+				rows = [row for row in csv.reader(handle) if row]
+			for message in (VOID_REFUSAL, CORRECT_REFUSAL):
+				with self.subTest(locale=path.stem, message=message[:45]):
+					found = [row[1].strip() for row in rows if row[0] == message]
+					self.assertEqual(len(found), 1, "rows for the message")
+					self.assertNotIn(found[0], ("", message))
+					self.assertNotRegex(found[0], re.compile(r"(?<![a-z0-9])(?:kamra|frappe|erpnext|ury|sap)(?![a-z0-9])", re.I))
 
 
 if __name__ == "__main__":
