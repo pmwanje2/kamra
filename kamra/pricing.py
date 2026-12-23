@@ -3139,7 +3139,20 @@ def quote(
 	# lower tax slab still reads as the cut it is.
 	room_base_total = room_total + (room_tax if inclusive else Decimal(0))
 	reservation_discount = Decimal(0)
+	prop = frappe.get_cached_doc("Property", property)
+	levy_inclusive = (
+		booked_levy_inclusive(frappe.db.get_value("Reservation", exclude_reservation, "quote_snapshot"))
+		if exclude_reservation else cint(prop.get("room_levy_inclusive"))
+	)
 	if disc:
+		if inclusive and levy_inclusive:
+			# With the levy inside the price a night sells at its exact gross. The
+			# discount comes off that, as on a booked night (rediscount_locked_nights),
+			# never off a gross rebuilt from the rounded net (0.01 away at 18%).
+			from kamra.ledger import minor_unit
+			for n, exact in zip(nightly, exact_nets, strict=True):
+				n.setdefault("sold_room_gross", sold_night_gross(
+					exact, n["gst_rate"], minor_unit(property), n.get("package_tax")))
 		room_total, room_tax, room_base_total, reservation_discount = _discount_nights(
 			property, rt, nightly, room_total, disc, inclusive, night_over_cap, agreed_rate,
 			night_room_types=night_room_types, contract_tariff=contract_tariff,
@@ -3164,11 +3177,6 @@ def quote(
 	# Freeze the sold gross after a discount, slab change or package split. Posting
 	# must reproduce it even after the booked net rounds in the night table.
 	gross_unit = None
-	prop = frappe.get_cached_doc("Property", property)
-	levy_inclusive = (
-		booked_levy_inclusive(frappe.db.get_value("Reservation", exclude_reservation, "quote_snapshot"))
-		if exclude_reservation else cint(prop.get("room_levy_inclusive"))
-	)
 	if inclusive and (agreed_rate or disc or planned_by_plan or any(sold_packages.values()) or levy_inclusive):
 		from kamra.ledger import minor_unit
 		gross_unit = minor_unit(property)
