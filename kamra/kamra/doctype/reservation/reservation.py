@@ -1998,6 +1998,7 @@ class Reservation(Document):
 		from kamra.pricing import (
 			_dec,
 			billing_room_type,
+			booked_levy_inclusive,
 			contract_night_tariff,
 			discount_night,
 			entry_rate,
@@ -2026,6 +2027,11 @@ class Reservation(Document):
 		tol = 0.5 * unit
 		q_tol = Decimal("1e-6")
 		unrounded_tol = min(unit * 0.05, 1e-4)
+		# The one price a discount on this stay comes off: the exact gross, where
+		# pricing.quote freezes it before any discount (a rate plan, an agreed rate,
+		# a levy inside the price), else the gross of the night's locked net.
+		sells_exact = bool(self.get("rate_plan") or flt(self.get("agreed_rate")) > 0
+		                   or booked_levy_inclusive(old.get("quote_snapshot")))
 		old_last = max(was) if was else None
 		now_last = max(now) if now else None
 
@@ -2343,9 +2349,6 @@ class Reservation(Document):
 			if kind and val > 0:
 				tariff_night = contract_night_tariff(_get_tariff(), day, allow_stepped=True)
 				plan_step = _dec(frappe.db.get_value("Rate Plan", self.get("rate_plan"), "rounding_step")) if self.get("rate_plan") else Decimal(0)
-				# The discount comes off the price the night sold at: its exact gross
-				# (a rate plan, or a levy inside the price), else the gross of its
-				# locked net. The two can be 0.01 apart, and a row holds one of them.
 				sold = sold_night_gross(exact_net, base_gst, minor_unit(self.property))
 
 				def _discounted_from(row_obj, b_dec: Decimal, entry: Decimal) -> bool:
@@ -2365,10 +2368,16 @@ class Reservation(Document):
 						and abs(flt(row_obj.get("gst_rate")) - float(exp_gst)) < 0.005
 					)
 
-				for row_obj, b_val in ((prev, old_base), (r, new_base)):
-					b_dec = _dec(b_val)
-					locked = entry_rate(b_dec, base_gst, True, places)
-					if not (_discounted_from(row_obj, b_dec, sold) or _discounted_from(row_obj, b_dec, locked)):
+				old_dec, new_dec = _dec(old_base), _dec(new_base)
+				old_locked = entry_rate(old_dec, base_gst, True, places)
+				new_locked = entry_rate(new_dec, base_gst, True, places)
+				if not _discounted_from(r, new_dec, sold if sells_exact else new_locked):
+					return True
+				if not _discounted_from(prev, old_dec, sold if sells_exact else old_locked):
+					# A night saved before quotes discounted the exact gross moves to it
+					# once, never back: the rounding only, not a fraction of the currency.
+					if not (sells_exact and abs(sold - old_locked) <= unit_dec
+					        and _discounted_from(prev, old_dec, old_locked)):
 						return True
 			else:
 				if abs(flt(prev.get("rate")) - old_base) >= tol or abs(flt(r.get("rate")) - new_base) >= tol:
