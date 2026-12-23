@@ -13,7 +13,7 @@ for(const file of ['components/BookingDialog.tsx','screens/Billing.tsx','screens
 const { test } = await import('node:test')
 for (const [label, file, expression] of [
   ['Today heading', 'screens/Today.tsx', /formatDate\(snap\??\.date\)/],
-  ['charge date', 'screens/FolioView.tsx', /formatDate\(c\.posting_date\)/],
+  ['charge date', 'screens/FolioView.tsx', /formatDate\(rowLine\.posting_date\)/],
   ['payment date', 'screens/FolioView.tsx', /formatDate\(p\.posting_date\)/],
   ['folio room', 'screens/FolioView.tsx', /roomLabel\(stay\)/],
 ]) test(label, () => assert.ok(expression.test(read(file)), label))

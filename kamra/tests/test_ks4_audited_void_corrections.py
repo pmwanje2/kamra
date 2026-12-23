@@ -251,6 +251,15 @@ def _make_siteless_env(
 
 	folio_mod.void_charge = _void_charge
 
+	def _void_charges(*a, **kw):
+		raise AssertionError("A room night without included elements must void as a single charge.")
+
+	folio_mod.void_charges = _void_charges
+
+	# These folios carry no package, so no charge belongs to an inclusive bundle.
+	pkg_mod = ModuleType("kamra.packages")
+	pkg_mod.folio_package_inclusion_maps = lambda doc, *a, **kw: ("Inclusive", {}, {}, {})
+
 	pt_mod = ModuleType("kamra.payment_transfers")
 	pt_mod._remaining_transferable = lambda d, r: Decimal(0)
 
@@ -341,6 +350,7 @@ def _make_siteless_env(
 		"kamra.business_date": bd_mod,
 		"kamra.ledger": ledger_mod,
 		"kamra.folio": folio_mod,
+		"kamra.packages": pkg_mod,
 		"kamra.payment_transfers": pt_mod,
 		"kamra.approval_policy": ap_mod,
 		"kamra.authz": authz_mod,
