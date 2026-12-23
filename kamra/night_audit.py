@@ -42,7 +42,7 @@ import json
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from html import escape
+from html import escape, unescape
 from types import NoneType
 
 import frappe
@@ -113,6 +113,15 @@ RUN_STEP = STEP_KEYS.index("run") + 1  # 1-based
 MAX_ITEMS = 500
 
 OPEN_POS = ("Placed", "Confirmed", "Preparing")
+
+# a held audit's alert: one subject line, and a body someone reads on a phone
+SUBJECT_MAX = 140
+REASON_MAX = 300
+REASONS_SHOWN = 3
+# How the stock ledger words a shortage: a quantity, then links to the item and the warehouse.
+_SHORTAGE = re.compile(
+	r"[^<]*(?:<(?:strong|b)>[^<]*</(?:strong|b)>[^<]*)?"
+	r"<a [^>]*/item/[^>]*>[^<]*</a>[^<]*<a [^>]*/warehouse/[^>]*>[^<]*</a>")
 
 
 # --- small helpers -------------------------------------------------------------
@@ -1875,9 +1884,13 @@ def blocker_requires_resolution(check: dict) -> bool:
 	return bool(_unverified_outlet(check))
 
 
+def _summary_gives_action(check: dict) -> bool:
+	return blocker_requires_resolution(check) or check.get("category") in ("2", "2-hard")
+
+
 def blocker_summary(blockers: list[dict]) -> str:
 	def detail(check):
-		if blocker_requires_resolution(check) or check.get("category") in ("2", "2-hard"):
+		if _summary_gives_action(check):
 			return gl_action_for_reader(check) if check["key"] == "gl_control_tieout" else check["action"]
 		return check["count"]
 
@@ -3486,6 +3499,8 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 	"""In-app notification (the bell) plus email to every enabled user holding
 	one of `roles`. WhatsApp is deliberately not used here. Best effort: one
 	recipient failing never stops the rest. Returns whether any channel accepted the alert."""
+	if len(subject) > SUBJECT_MAX:
+		subject = subject[:SUBJECT_MAX - 1] + "…"
 	users = set(frappe.get_all("Has Role", filters={
 		"role": ("in", list(roles)), "parenttype": "User"}, pluck="parent"))
 	users = frappe.get_all("User", filters={
@@ -3493,7 +3508,7 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 		"user_type": "System User"}, fields=["name", "email"])
 	from kamra.authz import restricted_properties
 	users = [u for u in users if (scope := restricted_properties(u.name)) is None or property in scope]
-	delivered = False
+	delivered, can_email = False, True
 	for u in users:
 		try:
 			frappe.get_doc({"doctype": "Notification Log", "for_user": u.name,
@@ -3504,10 +3519,14 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 			delivered = True
 		except Exception:
 			frappe.log_error(title=f"Night audit alert (in-app) failed: {u.name}")
-		if u.email:
+		if u.email and can_email:
 			try:
 				if frappe.sendmail(recipients=[u.email], subject=subject, message=body, delayed=True):
 					delivered = True
+			except frappe.OutgoingEmailError:
+				# no outgoing Email Account: the same for everyone, so say it once
+				can_email = False
+				frappe.log_error(title="Night audit alert not emailed: no outgoing Email Account")
 			except Exception:
 				frappe.log_error(title=f"Night audit alert (email) failed: {u.name}")
 	# and the Kamra bell, for the finance team of this property
@@ -3517,9 +3536,93 @@ def alert_staff(property: str, roles: tuple[str, ...], subject: str, body: str) 
 	return delivered or bell_recorded
 
 
+def _saved_error_html(error) -> str:
+	"""The message in a saved error, which may be a JSON list or a traceback."""
+	text = str(error or "").strip()
+	rows = _loads(text, None) if text.startswith("[") else None
+	if isinstance(rows, list):
+		text = "<br>".join(str(row) for row in rows)
+	if "Traceback (most recent call last)" in text:
+		# the frames are indented; the error itself starts its own line
+		raised = re.search(r"^[\w.]+:\s+(.+)", text.rpartition("Traceback (")[2], re.M | re.S)
+		text = raised[1] if raised else text.splitlines()[-1]
+	return text
+
+
+def _plain_text(html: str) -> str:
+	html = re.sub(r"<(?:br|/p|/li|/div|/td|/tr|/h\d)\b[^>]*>", " ", html, flags=re.I)
+	return " ".join(unescape(re.sub(r"<[^>]*>", "", html)).split())
+
+
+def _failed_closings(blockers: list[dict]) -> list[dict]:
+	"""The failed POS Closing Entry behind each open outlet till, whose
+	`session` is its POS Opening Entry. `shortage` is the part of the reason
+	anyone may read: the quantity, item and warehouse. Any other error can name
+	a customer or an amount. Empty without the ERP's point of sale; a failed
+	read is logged and never stops the hold."""
+	tills = [i["session"] for c in blockers if c["key"] == "open_tills"
+	         for i in c.get("items") or [] if i.get("source") == "outlet"]
+	try:
+		if not tills or not frappe.db.exists("DocType", "POS Closing Entry"):
+			return []
+		latest = {row.pos_opening_entry: row for row in frappe.get_all(
+			"POS Closing Entry",
+			filters={"pos_opening_entry": ("in", tills), "status": "Failed"},
+			fields=["name", "pos_opening_entry", "error_message"],
+			order_by="modified asc", limit_page_length=0)}
+	except Exception:
+		frappe.log_error(title="Night audit hold: failed POS closings not read")
+		return []
+	out = []
+	for till in tills:
+		if row := latest.get(till):
+			html = _saved_error_html(row.error_message)
+			shortage = _SHORTAGE.match(html)
+			out.append({"till": till, "closing": row.name, "reason": _plain_text(html),
+			            "shortage": _plain_text(shortage[0]) if shortage else ""})
+	return out
+
+
+def _first_few(values: list[str], sep: str) -> str:
+	more = len(values) - REASONS_SHOWN
+	return sep.join(values[:REASONS_SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+
+def _why_held(failed: list[dict], field: str) -> str:
+	if not failed:
+		return ""
+	reasons = []
+	for row in failed:
+		text = row[field]
+		if len(text) > REASON_MAX:
+			text = text[:REASON_MAX - 1].rstrip() + "…"
+		reasons.append(f"POS Closing Entry {row['closing']} failed" + (f": {text.rstrip('.')}" if text else ""))
+	return f"Why: {_first_few(reasons, '; ')}. "
+
+
+def _next_steps(blockers: list[dict], failed: list[dict]) -> str:
+	"""What to do about each check the summary only counts. The GL tie-out
+	brings its own action and remedy."""
+	steps = []
+	if failed:
+		steps.append("Fix what the failed closing names (for a stock shortage, add the missing stock), "
+		             f"then press Retry on POS Closing Entry {_first_few([f['closing'] for f in failed], ', ')}.")
+	for check in blockers:
+		if check["key"] == "gl_control_tieout" or _summary_gives_action(check):
+			continue
+		items = check.get("items") or []
+		outlet = [i for i in items if check["key"] == "open_tills" and i.get("source") == "outlet"]
+		if len(outlet) > len(failed):
+			steps.append("Close outlet tills in the outlet POS.")
+		if check.get("action") and (not items or len(items) > len(outlet)):
+			steps.append(f"{check['action'].rstrip('.')}.")
+	return f"Next step: {' '.join(steps)} " if steps else ""
+
+
 def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	"""Scheduled run on "Hold and alert": leave the business date, write an
-	Activity log row and notify Night Auditor, Finance and Hotel Admin."""
+	Activity log row and notify Night Auditor, Finance and Hotel Admin what is
+	open, why an outlet till could not close, and what to do next."""
 	from kamra.savings import log_action
 	summary = blocker_summary(blockers)
 	gl = next((c for c in blockers if c["key"] == "gl_control_tieout"), {})
@@ -3533,15 +3636,23 @@ def hold_and_alert(property: str, bd: str, blockers: list[dict]) -> dict:
 	state = [sorted(states), gl.get("fingerprint"), gl.get("category"), gl.get("refusal_code")]
 	if gl and not gl.get("fingerprint"):
 		state.append(gl.get("expected_evidence") or _legacy_gl_digest(gl))
+	failed = _failed_closings(blockers)
+	if failed:  # a reason that appears or changes is news; without one the saved marker stays valid
+		state.append({"failed_closings": sorted([f["till"], f["closing"], f["reason"]] for f in failed)})
 	fingerprint = hashlib.sha256(json.dumps(state).encode()).hexdigest()
 	guidance = ("Resolve the checks and run the audit from End of Day."
 	            if any(blocker_requires_resolution(c) for c in blockers)
 	            else "Resolve or acknowledge the checks and run the audit from End of Day.")
-	msg = f"Night audit for {bd} was held - {summary}. The business date was not rolled. {guidance}"
-	public_message = msg
+	steps = _next_steps(blockers, failed)
+	what = f"Night audit for {bd} was held - {summary}."
+	next_up = f"The business date was not rolled. {steps}{guidance}"
+	msg = f"{what} {_why_held(failed, 'reason')}{next_up}"
+	# Front Desk reads the activity row, so it gets the shortage and no other error text.
+	why = _why_held(failed, "shortage")
+	public_message = f"{what} {why}{next_up}"
 	if gl:
 		_, action = _restricted_gl_action(gl, gl.get("summary") or {})
-		public_message = f"Night audit for {bd} was held. {action} {guidance}"
+		public_message = f"Night audit for {bd} was held. {action} {why}{steps}{guidance}"
 	log_action("night_audit_held", "Property", property, property,
 	           rationale=public_message, agent_name="Night Audit", autonomy="Full",
 	           channel="API",
