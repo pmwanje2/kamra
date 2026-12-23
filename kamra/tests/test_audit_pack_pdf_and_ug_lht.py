@@ -209,8 +209,8 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 	def _sample_pack(self) -> dict:
 		return {
 			"version": 3,
-			"property": "Tankhill Inn By SEB",
-			"property_name": "Tankhill Inn <By SEB>",
+			"property": "Example Hotel",
+			"property_name": "Example Hotel <EXH>",
 			"business_date": "2026-12-17",
 			"currency": "UGX",
 			"currency_symbol": "UGX ",
@@ -244,14 +244,14 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 				"total_variance": 0,
 				"currency": "UGX",
 			},
-			"no_shows": [{"reservation": "RES-1", "guest_name": "Jane <Doe>", "room_type": "Deluxe"}],
+			"no_shows": [{"reservation": "RES-1", "guest_name": "Guest <One>", "room_type": "Deluxe"}],
 			"exceptions": [{"kind": "Late arrival", "detail": "Held <script>alert(1)</script>"}],
 		}
 
 	def _sample_run(self, pack: dict | None) -> dict:
 		return frappe._dict(
-			name="AUDIT-2026-12-17-THI",
-			property="Tankhill Inn By SEB",
+			name="AUDIT-2026-12-17-EXH",
+			property="Example Hotel",
 			business_date="2026-12-17",
 			status="Completed",
 			room_charges_posted=5,
@@ -261,7 +261,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			no_show_fees_waived=0,
 			folios_opened=2,
 			run_trigger="Manual",
-			run_by="paul@example.com",
+			run_by="auditor@example.test",
 			exceptions="[]",
 			auditor_notes="Clean night <ok>",
 			report_pack=json.dumps(pack) if pack is not None else None,
@@ -290,7 +290,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			patch("kamra.settings.get_setting", return_value="landscape"),
 		):
-			resp = night_audit.night_audit_pack("AUDIT-2026-12-17-THI")
+			resp = night_audit.night_audit_pack("AUDIT-2026-12-17-EXH")
 			self.assertEqual(resp["default_print_orientation"], "landscape")
 
 		with (
@@ -300,7 +300,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			patch("kamra.settings.get_setting", return_value="portrait"),
 		):
-			resp = night_audit.night_audit_pack("AUDIT-2026-12-17-THI")
+			resp = night_audit.night_audit_pack("AUDIT-2026-12-17-EXH")
 			self.assertEqual(resp["default_print_orientation"], "portrait")
 
 	def test_download_audit_pack_pdf_defaults_to_a4_landscape_escapes_html_and_streams_pdf(self):
@@ -322,16 +322,16 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			patch("kamra.settings.get_setting", return_value="landscape"),
 			patch("frappe.utils.pdf.get_pdf", side_effect=fake_get_pdf),
 		):
-			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-THI")
+			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-EXH")
 
 		self.assertEqual(frappe.local.response.get("type"), "download")
-		self.assertEqual(frappe.local.response.get("filename"), "AUDIT-2026-12-17-THI.pdf")
+		self.assertEqual(frappe.local.response.get("filename"), "AUDIT-2026-12-17-EXH.pdf")
 		self.assertEqual(frappe.local.response.get("filecontent"), b"%PDF-1.4 audit-pack")
 		self.assertEqual((captured["options"] or {}).get("orientation"), "Landscape")
 		self.assertEqual((captured["options"] or {}).get("page-size"), "A4")
 		self.assertRegex(captured["html"], r"@page\s*\{[^}]*\bsize\s*:\s*A4\s+landscape\b")
 		# Escaped HTML prevents injection
-		self.assertIn("Tankhill Inn &lt;By SEB&gt;", captured["html"])
+		self.assertIn("Example Hotel &lt;EXH&gt;", captured["html"])
 		self.assertNotIn("<script>alert(1)</script>", captured["html"])
 		self.assertIn("1,450,000", captured["html"])
 
@@ -353,7 +353,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			patch("kamra.settings.get_setting", return_value="landscape"),
 			patch("frappe.utils.pdf.get_pdf", side_effect=fake_get_pdf),
 		):
-			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-THI", orientation="portrait")
+			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-EXH", orientation="portrait")
 
 		self.assertEqual((captured["options"] or {}).get("orientation"), "Portrait")
 		self.assertRegex(captured["html"], r"@page\s*\{[^}]*\bsize\s*:\s*A4\s+portrait\b")
@@ -365,7 +365,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			self.assertRaises(frappe.ValidationError),
 		):
-			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-THI", orientation="diagonal")
+			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-EXH", orientation="diagonal")
 
 	def test_download_audit_pack_pdf_strips_financial_figures_for_front_desk_role(self):
 		pack = self._sample_pack()
@@ -385,18 +385,18 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			patch("kamra.settings.get_setting", return_value="landscape"),
 			patch("frappe.utils.pdf.get_pdf", side_effect=fake_get_pdf),
 		):
-			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-THI")
+			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-EXH")
 
 		self.assertNotIn("1,450,000", captured["html"])
 		self.assertNotIn("290,000", captured["html"])
-		self.assertIn("Jane &lt;Doe&gt;", captured["html"])
+		self.assertIn("Guest &lt;One&gt;", captured["html"])
 
 	def test_r2_p1_server_pdf_uses_real_pack_keys_and_renders_core_sections_plus_desk_sections(self):
 		# Real build_pack / audit_report / reports shapes (NOT synthetic amount/debits/credits):
 		real_pack = {
 			"version": 3,
-			"property": "Tankhill Inn By SEB",
-			"property_name": "Tankhill Inn By SEB",
+			"property": "Example Hotel",
+			"property_name": "Example Hotel",
 			"business_date": "2026-12-17",
 			"currency": "UGX",
 			"statistics": {"occupancy_pct": "<script>x</script>", "adr": 310000, "revpar": 210000, "total_revenue": 2250000},
@@ -425,35 +425,35 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 					}
 				]
 			},
-			"room_charges": [{"room": "106", "guest_name": "Daniel Kaze", "net": 313204, "tax": 56377, "levy": 2000, "gross": 371581}],
-			"checked_out_settlements": [{"name": "FOLIO-2026-02556", "room": "107", "guest_name": "David Okello", "payment": 2165000, "balance": 0}],
+			"room_charges": [{"room": "106", "guest_name": "Guest One", "net": 313204, "tax": 56377, "levy": 2000, "gross": 371581}],
+			"checked_out_settlements": [{"name": "FOLIO-2026-00003", "room": "107", "guest_name": "Guest Two", "payment": 2165000, "balance": 0}],
 			"pos_audit": {
 				"outlets": [{"name": "Grill Room", "total": 211864, "tax": 38136, "gross_total": 250000}],
 				"payments_by_mode": [{"outlet": "Grill Room", "mode": "Cash", "amount": 250000}],
-				"room_postings": [{"folio": "FOLIO-2026-01403", "room": "106", "amount": 38000, "reference": "THI00006"}],
+				"room_postings": [{"folio": "FOLIO-2026-00001", "room": "106", "amount": 38000, "reference": "EXH00001"}],
 				"mismatches": [{"detail": "No outlet variance"}],
 			},
-			"cashier_sessions": [{"cashier_id": "Grace", "outlet": "Front Desk", "status": "Closed", "opening_float": 0, "expected_cash": 100000, "counted_cash": 100000, "variance": 0}],
+			"cashier_sessions": [{"cashier_id": "Cashier One", "outlet": "Front Desk", "status": "Closed", "opening_float": 0, "expected_cash": 100000, "counted_cash": 100000, "variance": 0}],
 			"departmental_reconciliation": {"status": "Balanced", "lhs": 2415000, "rhs": 2415000, "variance": 0},
 			"gl_control_tieout": {
 				"status": "out_of_balance",
 				"total_variance": 5000,
 				"currency": "UGX",
 				"controls": [{"label": "Guest Ledger", "pms_balance": 150000, "gl_balance": 145000, "variance": 5000}],
-				"unmatched_vouchers": [{"voucher_type": "Journal Entry", "voucher_no": "ACC-JV-2026-001", "amount": 5000, "reason": "manual_posting"}],
+				"unmatched_vouchers": [{"voucher_type": "Journal Entry", "voucher_no": "ACC-JV-2026-00002", "amount": 5000, "reason": "manual_posting"}],
 			},
-			"receipt_detail": {"receipts": [{"receipt": "FP-2026-00912", "folio": "FOLIO-2026-02556", "mode": "Mobile Money", "home_amount": 2165000}]},
+			"receipt_detail": {"receipts": [{"receipt": "FP-2026-00001", "folio": "FOLIO-2026-00003", "mode": "Mobile Money", "home_amount": 2165000}]},
 			"pms_sales_by_type": [{"type": "room", "net": 1906779, "vat": 343221, "levy": 10000, "gross": 2260000}],
 			"room_status": {"occupied": 5, "vacant": 7, "out_of_order": 0},
 			"journal": {
 				"business_date": "2026-12-17",
 				"lines": [
-					{"date": "2026-12-17", "time": "14:22", "room": "107", "guest_name": "David Okello", "folio": "FOLIO-2026-02556", "transaction_code": "9000", "cashier": "Grace", "amount": 2165000}
+					{"date": "2026-12-17", "time": "14:22", "room": "107", "guest_name": "Guest Two", "folio": "FOLIO-2026-00003", "transaction_code": "9000", "cashier": "Cashier One", "amount": 2165000}
 				],
 			},
 			"prechecks": [{"key": "open_tills", "title": "Open outlet tills", "severity": "ok", "count": 0}],
 		}
-		html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, real_pack, "landscape")
+		html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-EXH", {"status": "Completed"}, real_pack, "landscape")
 		# Real collection total (not 'amount' -> '—'), ledger continuity unexplained/status, and XSS escaped occupancy_pct
 		self.assertIn("2,415,000", html)
 		self.assertIn("2,165,000", html)
@@ -462,14 +462,14 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		self.assertIn("&lt;script&gt;x&lt;/script&gt;", html)
 		# Core sections rendered
 		for needle in (
-			"Daniel Kaze",
-			"FOLIO-2026-02556",
+			"Guest One",
+			"FOLIO-2026-00003",
 			"Grill Room",
-			"THI00006",
-			"ACC-JV-2026-001",
-			"FP-2026-00912",
+			"EXH00001",
+			"ACC-JV-2026-00002",
+			"FP-2026-00001",
 			"Open outlet tills",
-			"Grace",
+			"Cashier One",
 		):
 			self.assertIn(needle, html, f"Expected real pack content {needle!r} in server PDF HTML")
 		# wkhtmltopdf-compatible print CSS
@@ -479,11 +479,11 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		# Front Desk (figures_hidden=True): operational sections (prechecks, cashier_sessions, journal) preserved; financial figures stripped
 		with patch("kamra.dashboards.sees_figures", return_value=False):
 			desk_pack = night_audit._strip_figures(real_pack)
-		desk_html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, desk_pack, "landscape")
+		desk_html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-EXH", {"status": "Completed"}, desk_pack, "landscape")
 		self.assertIn("Open outlet tills", desk_html)
-		self.assertIn("Grace", desk_html)
+		self.assertIn("Cashier One", desk_html)
 		self.assertNotIn("2,415,000", desk_html)
-		self.assertNotIn("Daniel Kaze", desk_html)
+		self.assertNotIn("Guest One", desk_html)
 
 	def test_r3_p1_real_build_pack_field_shapes_render_zero_em_dashes_or_dict_reprs(self):
 		# Exact 100% authentic runtime schemas produced by build_pack(), audit_pack_details.py,
@@ -492,8 +492,8 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		# levy, pos_total, folio_total, counted, variance, detail, or list revenue_centres).
 		pack = {
 			"version": 3,
-			"property": "Tankhill Inn By SEB",
-			"property_name": "Tankhill Inn By SEB",
+			"property": "Example Hotel",
+			"property_name": "Example Hotel",
 			"business_date": "2026-12-17",
 			"currency": "UGX",
 			"manager_flash": {
@@ -528,8 +528,8 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 				{
 					"stay_date": "2026-12-17",
 					"room": "106",
-					"guest_name": "Daniel Kaze",
-					"folio": "FOLIO-2026-01403",
+					"guest_name": "Guest One",
+					"folio": "FOLIO-2026-00001",
 					"posted_rate": 380000,
 					"adjustment": -20000,
 					"net": 305085,
@@ -543,8 +543,8 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 				{
 					"stay_date": "2026-12-19",
 					"room": "108",
-					"guest_name": "Sarah Namono",
-					"folio": "FOLIO-2026-01999",
+					"guest_name": "Guest Three",
+					"folio": "FOLIO-2026-00002",
 					"posted_rate": 425000,
 					"adjustment": 0,
 					"net": 360169,
@@ -579,18 +579,18 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 				],
 				"room_postings": [
 					{
-						"bill_no": "POS-BILL-771",
-						"order": "POS-BILL-771",
-						"folio": "FOLIO-2026-01403",
+						"bill_no": "POS-BILL-001",
+						"order": "POS-BILL-001",
+						"folio": "FOLIO-2026-00001",
 						"room": "106",
 						"total": 145000,
 					}
 				],
 				"mismatches": [
 					{
-						"reference": "POS-BILL-771",
+						"reference": "POS-BILL-001",
 						"outlet": "Grill Room",
-						"folio": "FOLIO-2026-01403",
+						"folio": "FOLIO-2026-00001",
 						"reason": "folio_mismatch",
 						"difference": 5000,
 					}
@@ -618,11 +618,11 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 						"date": "2026-12-17",
 						"time": "21:15",
 						"room": "106",
-						"guest_name": "Daniel Kaze",
-						"folio": "FOLIO-2026-01403",
+						"guest_name": "Guest One",
+						"folio": "FOLIO-2026-00001",
 						"ledger": "Guest",
 						"transaction_code": "1000",
-						"cashier": "Grace",
+						"cashier": "Cashier One",
 						"debit": 360000,
 						"credit": 0,
 					},
@@ -630,18 +630,18 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 						"date": "2026-12-17",
 						"time": "21:20",
 						"room": "106",
-						"guest_name": "Daniel Kaze",
-						"folio": "FOLIO-2026-01403",
+						"guest_name": "Guest One",
+						"folio": "FOLIO-2026-00001",
 						"ledger": "Guest",
 						"transaction_code": "9000",
-						"cashier": "Grace",
+						"cashier": "Cashier One",
 						"debit": 0,
 						"credit": 240000,
 					},
 				],
 			},
 		}
-		html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-THI", {"status": "Completed"}, pack, "landscape")
+		html = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-17-EXH", {"status": "Completed"}, pack, "landscape")
 		# 1. GL control subledger_balance rendered (not em-dash)
 		self.assertIn("987,500", html)
 		# 2. Journal debit & credit rendered (not em-dash)
@@ -653,7 +653,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		self.assertIn("380,000", html)
 		self.assertIn("-20,000", html)
 		self.assertIn("425,000", html)
-		self.assertIn("Sarah Namono", html)
+		self.assertIn("Guest Three", html)
 		# 4. Revenue centres dict (Day + MTD outlets) rendered
 		self.assertIn("Revenue centres — Day", html)
 		self.assertIn("Revenue centres — MTD", html)
@@ -670,7 +670,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		# 6. Till reconciliation real fields (mode, direct_tenders, expected, difference)
 		self.assertIn("235,000", html)
 		# 7. POS room_postings (bill_no + total) and structured mismatches (zero Python dict repr!)
-		self.assertIn("POS-BILL-771", html)
+		self.assertIn("POS-BILL-001", html)
 		self.assertIn("folio_mismatch", html)
 		self.assertNotIn("&#x27;reference&#x27;", html)
 		self.assertNotIn("{'reference'", html)
@@ -769,7 +769,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			self.assertRaises(frappe.ValidationError),
 		):
-			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-THI")
+			night_audit.download_audit_pack_pdf("AUDIT-2026-12-17-EXH")
 
 
 if __name__ == "__main__":
