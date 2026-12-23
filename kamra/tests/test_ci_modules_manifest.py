@@ -46,6 +46,18 @@ class TestCiModulesManifest(unittest.TestCase):
 		self.assertNotRegex(workflow, r"for m in\s+test_")
 		self.assertIn("kamra.tests.test_ci_modules_manifest", workflow)
 
+	def test_ci_pins_payments_and_ast_guard_timeout(self):
+		workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+		self.assertNotRegex(workflow, r"(?m)^\s*bench get-app payments\s*$")
+		self.assertIn("bench get-app --branch v16.0.1 payments", workflow)
+		self.assertIn("1978965f38b8a1f0ea30c5f5dfd1c37d4888afe3", workflow)
+
+		guard = (ROOT / "frontend/scripts/currency-precision-guard.test.ts").read_text()
+		self.assertRegex(
+			guard,
+			r'it\(\s*"enforces zero hardcoded precision/en-US leaks[\s\S]*?,\s*30_000\s*\)',
+		)
+
 	def test_loader_requires_core_before_bench(self):
 		workflow = (ROOT / ".github/workflows/ci.yml").read_text()
 		step = workflow.split("name: Run the night audit, ledger and scheduled-audit unit tests", 1)[1]
