@@ -1250,8 +1250,10 @@ class OutletAuditBridgeTestCase(AuditTestCase):
 		folio = guest_folio(stay.name)
 		api.add_folio_charge(folio, "Misc", "Room transfer", 40, gst_rate=0)
 		charge = frappe.db.get_value("Folio Charge", {"parent": folio, "description": "Room transfer"})
-		frappe.db.set_value("Folio Charge", charge, "source_ref", "VOIDED")
 		api.void_folio_charge(folio, charge, reason="Cancelled")
+		# Outlet charges can no longer be voided on the hotel folio, but folios
+		# still hold voids made while they could.
+		frappe.db.set_value("Folio Charge", charge, "source_ref", "VOIDED")
 		summary = dict(outlets=[OUTLET], folio_source_refs=["VOIDED"])
 		row = dict(name="VOIDED", outlet="GRILL", folio=folio, amount=40, mismatch=False)
 		(mismatch,) = detail._room_posting_mismatches(PROP_A, TODAY, summary, [row], True, 2)
