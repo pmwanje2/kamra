@@ -1906,6 +1906,18 @@ class NightAuditChecklistTestCase(AuditTestCase):
 		self.assertEqual(folio_mod.run_night_audit(PROP_A, mode="scheduled")["status"],
 		                 "Completed")
 
+	def test_a_run_held_by_an_outlet_till_gives_the_next_step(self):
+		self.setting("na_auto_audit_with_blockers", "Hold and alert")
+		step = "Next step: Close outlet tills in the outlet POS."
+		with self.outlet_tills({"tills": [{"session": "UT-OPE-1", "transactions": 1}]}):
+			out = na_mod.record_run(PROP_A, "Scheduled", lambda: folio_mod.run_night_audit(PROP_A, mode="scheduled"))
+		self.assertTrue(out["held"])
+		self.assertIn(step, self.alerts.call_args.args[3])
+		self.assertIn(step, frappe.db.get_value("Night Audit Log", {
+			"property": PROP_A, "status": "Held"}, "message"))
+		self.assertIn(step, frappe.db.get_value("Agent Action Log", {
+			"property": PROP_A, "action_type": "night_audit_held"}, "rationale"))
+
 	# the audit pack ------------------------------------------------------
 
 	def test_the_pack_is_saved_with_every_section(self):
