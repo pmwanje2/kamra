@@ -230,7 +230,11 @@ jobs:
       - name: Install app & site
         run: |
           cd frappe-bench
-          bench get-app payments
+          # Pin payments to the Frappe v16-compatible release commit (v16.0.1);
+          # unpinned develop calls frappe.whitelist(..., rate_limit=None), which
+          # Frappe v16.25.0 does not accept.
+          bench get-app --branch v16.0.1 payments
+          test "$(git -C apps/payments rev-parse HEAD)" = "1978965f38b8a1f0ea30c5f5dfd1c37d4888afe3"
           bench get-app kamra "${GITHUB_WORKSPACE}/apps/kamra"
           # get-app clones the source; ignored build output must be built in that clone.
           npm --prefix apps/kamra/frontend ci
