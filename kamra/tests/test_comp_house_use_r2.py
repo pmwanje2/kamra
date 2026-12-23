@@ -1443,6 +1443,7 @@ class CompRelease2AndInvoiceCompositionTests(AuditTestCase):
 		make_property(
 			PROP_UGX_COMP, business_date=TODAY, country="Uganda", currency="UGX",
 			gst_mode="Fixed", gst_rate_low=0, gst_rate_high=0, rates_include_tax=0,
+			room_levy_per_night=0,
 		)
 		self.rt = make_room_type(PROP_UGX_COMP, "UGX DLX", base_price=250000, tax_percent=0)
 		frappe.db.set_value("Room Type", self.rt, {"base_price": 250000, "tax_percent": 0})
