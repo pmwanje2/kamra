@@ -73,8 +73,12 @@ jobs:
         env:
           TAG: ${{ steps.tag.outputs.tag }}
           REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          newest=$(git ls-remote --tags --refs "https://github.com/${REPO}" 'v*' \
+          # Signed in, so it also works while the repository is private. On its
+          # own line, so a failed lookup stops the job.
+          refs=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags/v" --jq '.[].ref')
+          newest=$(printf '%s\n' "$refs" \
             | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
           {
             echo "list<<EOF"
@@ -94,14 +98,25 @@ jobs:
         with:
           repository: frappe/frappe_docker
 
+      - name: Checkout the release source
+        # After frappe_docker: that checkout cleans the workspace. The image is
+        # built from this copy, so the build needs no access to the repository
+        # and never sees a token.
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          path: kamra-src
+          persist-credentials: false
+
       - name: Write apps.json
         # Same layered build the demo VPS uses; kamra pinned to the release
-        # tag so the image is reproducible.
+        # tag so the image is reproducible. /opt/kamra-src/kamra is the release
+        # source inside the builder stage (see the next steps).
         run: |
           cat > apps.json <<EOF
           [
             {"url": "https://github.com/frappe/payments", "branch": "develop"},
-            {"url": "https://github.com/Kamra-PMS/kamra-pms", "branch": "${{ steps.tag.outputs.tag }}"}
+            {"url": "/opt/kamra-src/kamra", "branch": "${{ steps.tag.outputs.tag }}"}
           ]
           EOF
 
@@ -116,7 +131,10 @@ jobs:
 
       - name: Select the approval middleware for images that provide it
         run: |
-          cp images/layered/Containerfile Containerfile.kamra
+          # Copy the release source into the builder stage, which is not published.
+          awk '/^RUN --mount=type=secret,id=apps_json/ && !done {
+                 print "COPY --from=kamra-src --chown=frappe:0 . /opt/kamra-src/kamra"; done = 1
+               } { print } END { exit !done }' images/layered/Containerfile > Containerfile.kamra
           cat >> Containerfile.kamra <<'EOF'
 
           RUN if [ -f apps/kamra/kamra/wsgi.py ]; then echo "from kamra.wsgi import post_worker_init"; fi > /home/frappe/frappe-bench/approval-gunicorn.py
@@ -128,6 +146,8 @@ jobs:
         with:
           context: .
           file: Containerfile.kamra
+          build-contexts: |
+            kamra-src=./kamra-src
           push: true
           tags: ${{ steps.tags.outputs.list }}
           build-args: |
