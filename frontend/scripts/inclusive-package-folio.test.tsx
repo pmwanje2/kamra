@@ -22,42 +22,42 @@ vi.mock("../src/lib/api", () => ({
   reverseUnusedNights: (reservation: string, opts: Record<string, unknown> = {}) =>
     rpc("kamra.ledger.reverse_unused_nights", { reservation, dry_run: 1, ...opts }),
   stayWindowRefusalCode: () => null,
-  getCurrentProperty: () => "Tankhill Inn By SEB",
+  getCurrentProperty: () => "Example Hotel",
   newIdempotencyKey: () => "key-pkg-folio",
 }))
 vi.mock("../src/lib/auth", () => ({
   useAuth: () => ({ status: "authed", roles: ["Front Desk", "Finance"] }),
 }))
 
-function tankhillFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "Inclusive") {
+function exampleFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "Inclusive") {
   const charges = [
     {
       name: "ch-room-1", posting_date: "2026-12-15", stay_date: "2026-12-15",
       charge_type: "Room", transaction_code: "1000",
       description: "Room 104 · Junior Suite · Bed and Breakfast",
       qty: 1, rate: 255892, amount: 255892, gst_rate: 0, gst_amount: 0, total: 255892,
-      idempotency_key: "pkg:RES-2026-00104:room:2026-12-15",
+      idempotency_key: "pkg:RES-2026-00001:room:2026-12-15",
     },
     {
       name: "ch-meal-1", posting_date: "2026-12-15", stay_date: "2026-12-15",
       charge_type: "Meal Plan", transaction_code: "1100",
       description: "Bed and Breakfast · Breakfast",
       qty: 1, rate: 38000, amount: 38000, gst_rate: 0, gst_amount: 0, total: 38000,
-      idempotency_key: "pkg:RES-2026-00104:el-bf:2026-12-15",
+      idempotency_key: "pkg:RES-2026-00001:el-bf:2026-12-15",
     },
     {
       name: "ch-pos-1", posting_date: "2026-12-17", stay_date: "2026-12-17",
       charge_type: "Food & Beverage", transaction_code: "2000",
-      description: "Outlet transfer (POS THI00248)",
+      description: "Outlet transfer (POS EXH00002)",
       qty: 1, rate: 80000, amount: 80000, gst_rate: 0, gst_amount: 0, total: 80000,
-      source_ref: "THI00248", idempotency_key: "",
+      source_ref: "EXH00002", idempotency_key: "",
     },
   ]
   const rawLines = charges.map((c) => ({
     ...c,
     row: c.name,
     service_code: null,
-    bundle_key: c.name !== "ch-pos-1" ? "bundle:RES-2026-00104:2026-12-15" : null,
+    bundle_key: c.name !== "ch-pos-1" ? "bundle:RES-2026-00001:2026-12-15" : null,
     bundle_rows: c.name !== "ch-pos-1" ? ["ch-room-1", "ch-meal-1"] : [c.name],
     package_included_child: c.name === "ch-meal-1",
   }))
@@ -78,7 +78,7 @@ function tankhillFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "In
           gst_amount: 0,
           total: 293892,
           bundled: true,
-          bundle_key: "bundle:RES-2026-00104:2026-12-15",
+          bundle_key: "bundle:RES-2026-00001:2026-12-15",
           bundle_rows: ["ch-room-1", "ch-meal-1"],
           included_elements: ["Breakfast"],
           breakdown: rawLines.slice(0, 2),
@@ -100,12 +100,12 @@ function tankhillFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "In
 
   return {
     folio: {
-      name: "FOLIO-2026-02896",
-      property: "Tankhill Inn By SEB",
+      name: "FOLIO-2026-00005",
+      property: "Example Hotel",
       status: "Open",
       folio_type: "Guest",
       invoice_number: null,
-      guest_name: "Mr Lwanga Peter Sentongo",
+      guest_name: "Guest One",
       charges,
       payments: [],
       charges_total: 373892,
@@ -118,8 +118,8 @@ function tankhillFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "In
       currency: "UGX",
       currency_symbol: "UGX ",
       locale: "en-UG",
-      name: "Tankhill Inn By SEB",
-      legal_name: "Tankhill Inn By SEB",
+      name: "Example Hotel",
+      legal_name: "Example Hotel",
       logo_url: null,
       address: "Kampala",
       state: null,
@@ -132,7 +132,7 @@ function tankhillFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "In
       tax_id_label: "TIN",
     },
     stay: {
-      reservation: "RES-2026-00104",
+      reservation: "RES-2026-00001",
       status: "Checked In",
       check_in: "2026-12-15",
       check_out: "2026-12-29",
@@ -146,7 +146,7 @@ function tankhillFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "In
       adults: 1,
       children: 0,
       pax: 1,
-      meal_plan: "Tankhill Inn By SEB-CP",
+      meal_plan: "Example Hotel-CP",
       meal_plan_name: "Bed and Breakfast",
       company: null,
       group_booking: null,
@@ -154,7 +154,7 @@ function tankhillFolioPayload(displayMode: "Inclusive" | "Separate Add-on" = "In
       booked_by_phone: null,
       contact_preference: null,
     },
-    guest: { name: "Mr Lwanga Peter Sentongo", nationality: "Ugandan" },
+    guest: { name: "Guest One", nationality: "Ugandan" },
     bill_to: null,
     document: { title: "Provisional Bill", date: "2026-12-18" },
     business_date: "2026-12-18",
@@ -196,15 +196,15 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
   function stubFolioRpc(initialMode: "Inclusive" | "Separate Add-on" = "Inclusive") {
     let mode = initialMode
     rpc.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
-      if (method === "kamra.api.folio_invoice") return tankhillFolioPayload(mode)
+      if (method === "kamra.api.folio_invoice") return exampleFolioPayload(mode)
       if (method === "kamra.packages.set_reservation_package_display_mode") {
         mode = (params?.display_mode as "Inclusive" | "Separate Add-on") || "Inclusive"
         return { ok: true, package_display_mode: mode }
       }
       if (method === "kamra.api.reservation_folios") {
         return [
-          { name: "FOLIO-2026-02896", status: "Open", folio_type: "Guest", window_no: 1, balance: 373892, grand_total: 373892 },
-          { name: "FOLIO-2026-02897", status: "Open", folio_type: "Company", window_no: 2, balance: 0, grand_total: 0 },
+          { name: "FOLIO-2026-00005", status: "Open", folio_type: "Guest", window_no: 1, balance: 373892, grand_total: 373892 },
+          { name: "FOLIO-2026-00006", status: "Open", folio_type: "Company", window_no: 2, balance: 0, grand_total: 0 },
         ]
       }
       if (method === "kamra.packages.package_allowance_summary") return { rows: [], totals: { allocated: 38000, used: 38000, remaining: 0, breakage: 0 }, ledger_in_sync: true }
@@ -219,7 +219,7 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
     stubFolioRpc("Inclusive")
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={["/billing/FOLIO-2026-02896"]}>
+        <MemoryRouter initialEntries={["/billing/FOLIO-2026-00005"]}>
           <Routes><Route path="/billing/:name" element={<FolioView />} /></Routes>
         </MemoryRouter>,
       )
@@ -232,7 +232,7 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
     expect(host.textContent).not.toContain("Meal Plan")
 
     // Expandable Front Desk GL breakdown reveals read-only 255,892 and 38,000 with NO child checkboxes/Move/Correct
-    const expandBtn = host.querySelector<HTMLButtonElement>('[data-package-breakdown-toggle="bundle:RES-2026-00104:2026-12-15"]')
+    const expandBtn = host.querySelector<HTMLButtonElement>('[data-package-breakdown-toggle="bundle:RES-2026-00001:2026-12-15"]')
     expect(expandBtn).not.toBeNull()
     await act(async () => expandBtn!.click())
     expect(host.textContent).toContain("255,892")
@@ -245,7 +245,7 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
     }
 
     // Clicking Move on the bundled night selects BOTH constituent rows atomically and moves them together
-    const bundleRow = host.querySelector('[data-package-bundle-row="bundle:RES-2026-00104:2026-12-15"]')
+    const bundleRow = host.querySelector('[data-package-bundle-row="bundle:RES-2026-00001:2026-12-15"]')
     expect(bundleRow).not.toBeNull()
     const moveBtn = [...bundleRow!.querySelectorAll("button")].find((b) => b.textContent?.includes("Move"))
     expect(moveBtn).toBeDefined()
@@ -256,9 +256,9 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
     expect(targetBtn).toBeDefined()
     await act(async () => targetBtn!.click())
     expect(rpc).toHaveBeenCalledWith("kamra.api.transfer_folio_charges", {
-      from_folio: "FOLIO-2026-02896",
+      from_folio: "FOLIO-2026-00005",
       charge_rows: ["ch-room-1", "ch-meal-1"],
-      to_folio: "FOLIO-2026-02897",
+      to_folio: "FOLIO-2026-00006",
     })
   })
 
@@ -266,7 +266,7 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
     stubFolioRpc("Inclusive")
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={["/billing/FOLIO-2026-02896"]}>
+        <MemoryRouter initialEntries={["/billing/FOLIO-2026-00005"]}>
           <Routes><Route path="/billing/:name" element={<FolioView />} /></Routes>
         </MemoryRouter>,
       )
@@ -278,7 +278,7 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
     await act(async () => itemizedBtn!.click())
 
     expect(rpc).toHaveBeenCalledWith("kamra.packages.set_reservation_package_display_mode", {
-      reservation: "RES-2026-00104",
+      reservation: "RES-2026-00001",
       display_mode: "Separate Add-on",
     })
     await vi.waitFor(() => expect(host.textContent).toContain("255,892"))
@@ -293,13 +293,13 @@ describe("Inclusive Package Folio SAP Fiori / OPERA UX", () => {
     const html = renderToStaticMarkup(
       <ProformaDocument
         payload={{
-          proforma: "PF-FOLIO-2026-02896-01",
+          proforma: "PF-FOLIO-2026-00005-01",
           issued_on: "2026-12-18",
           invoice: {
-            folio: { name: "FOLIO-2026-02896", payments_total: 0, charges: [] },
-            property: { legal_name: "Tankhill Inn By SEB", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG" },
-            guest: { name: "Mr Lwanga Peter Sentongo" },
-            stay: { reservation: "RES-2026-00104", room_number: "104", room_type_name: "Junior Suite", nights: 2, check_in: "2026-12-15", check_out: "2026-12-17" },
+            folio: { name: "FOLIO-2026-00005", payments_total: 0, charges: [] },
+            property: { legal_name: "Example Hotel", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG" },
+            guest: { name: "Guest One" },
+            stay: { reservation: "RES-2026-00001", room_number: "104", room_type_name: "Junior Suite", nights: 2, check_in: "2026-12-15", check_out: "2026-12-17" },
             lines: [
               { posting_date: "2026-12-15", description: "Room 104 · Junior Suite · Bed and Breakfast", charge_type: "Room", total: 255892 },
               { posting_date: "2026-12-15", description: "Bed and Breakfast · Breakfast", charge_type: "Meal Plan", total: 38000 },

@@ -38,6 +38,9 @@
 #   KAMRA_IMAGE   default ghcr.io/kamra-pms/kamra (pull) / kamra (build)
 #   KAMRA_BUILD   1 = build locally (wins over KAMRA_PULL / KAMRA_TAG)
 #   KAMRA_PULL_FALLBACK  0 = fail instead of building when the pull is refused
+#   KAMRA_GIT_URL  where build mode gets kamra: a git URL, or the absolute path of
+#                 a local checkout (private repositories: no token in the build)
+#   KAMRA_BRANCH  branch or tag to build (a local checkout defaults to its HEAD)
 #
 # The installer copies itself to $INSTALL_DIR/install.sh, so updates are:
 #   sudo /opt/kamra/install.sh update
@@ -122,6 +125,9 @@ KAMRA_GIT_URL="${KAMRA_GIT_URL:-https://github.com/pmwanje2/kamra}"
 KAMRA_BRANCH_OVERRIDE="${KAMRA_BRANCH:-}"
 KAMRA_BRANCH="${KAMRA_BRANCH:-maximus/v2.8.0}"
 KAMRA_APPS_JSON="${KAMRA_APPS_JSON:-}"
+# Copy of a local checkout (KAMRA_GIT_URL=/path), and its path in the builder stage.
+LOCAL_SRC="$INSTALL_DIR/kamra-src"
+LOCAL_SRC_IN_BUILD="/opt/kamra-src/kamra"
 FRAPPE_BRANCH="${FRAPPE_BRANCH:-version-16}"
 FRAPPE_PATH="${FRAPPE_PATH:-https://github.com/frappe/frappe}"
 FRAPPE_DOCKER_REPO="${FRAPPE_DOCKER_REPO:-https://github.com/frappe/frappe_docker.git}"
@@ -246,7 +252,29 @@ checkout_frappe_docker() {
   fi
 }
 
+# Copy one commit of the local checkout into a fresh repository. Only the commit
+# is copied: credentials in the checkout's .git/config stay behind. It needs a
+# working tree: bench takes the app name from it.
+snapshot_local_source() {
+  local ref="${KAMRA_BRANCH_OVERRIDE:-HEAD}" sha
+  need_cmd git
+  sha=$(git -C "$KAMRA_GIT_URL" rev-parse --verify --quiet "${ref}^{commit}") \
+    || die "KAMRA_GIT_URL=${KAMRA_GIT_URL} is not a git checkout that has ${ref}"
+  KAMRA_BRANCH="local-${sha:0:12}"
+  rm -rf "$LOCAL_SRC.new"
+  git init -q "$LOCAL_SRC.new"
+  git -C "$LOCAL_SRC.new" fetch -q --depth 1 "$KAMRA_GIT_URL" "${sha}:refs/heads/${KAMRA_BRANCH}" \
+    || die "could not copy ${ref} from ${KAMRA_GIT_URL}"
+  git -C "$LOCAL_SRC.new" checkout -q "$KAMRA_BRANCH"
+  rm -rf "$LOCAL_SRC"
+  mv "$LOCAL_SRC.new" "$LOCAL_SRC"
+}
+
+# True when the recorded apps.json builds from that copy.
+builds_local_source() { grep -qF "\"${LOCAL_SRC_IN_BUILD}\"" "$APPS_JSON"; }
+
 write_apps_json() {
+  local url="$KAMRA_GIT_URL"
   if [ -n "$KAMRA_APPS_JSON" ]; then
     [ -f "$KAMRA_APPS_JSON" ] || die "KAMRA_APPS_JSON=${KAMRA_APPS_JSON} not found"
     if [ "$KAMRA_APPS_JSON" != "$APPS_JSON" ]; then
@@ -254,10 +282,13 @@ write_apps_json() {
     fi
     return 0
   fi
+  case "$KAMRA_GIT_URL" in
+    /*) snapshot_local_source; url="$LOCAL_SRC_IN_BUILD" ;;
+  esac
   cat > "$APPS_JSON" <<EOF
 [
   {"url": "https://github.com/frappe/payments", "branch": "develop"},
-  {"url": "${KAMRA_GIT_URL}", "branch": "${KAMRA_BRANCH}"}
+  {"url": "${url}", "branch": "${KAMRA_BRANCH}"}
 ]
 EOF
 }
@@ -265,11 +296,21 @@ EOF
 # CACHE_BUST changes every run, so Docker re-runs `bench init` and fetches
 # the current apps. (The apps.json secret alone does not bust the cache.)
 build_image() {
+  local source_args=()
   ensure_buildx
   ensure_build_memory
   echo "Building ${KAMRA_IMAGE}:${KAMRA_TAG} from ${APPS_JSON}…"
   echo "  (first build downloads the Frappe toolchain — go stretch)"
   cp images/layered/Containerfile Containerfile.kamra
+  if builds_local_source; then
+    [ -d "$LOCAL_SRC" ] || die "no ${LOCAL_SRC} — set KAMRA_GIT_URL to the local checkout again"
+    # The builder stage is not part of the final image.
+    awk -v copy="COPY --from=kamra-src --chown=frappe:0 . ${LOCAL_SRC_IN_BUILD}" \
+      '/^RUN --mount=type=secret,id=apps_json/ && !done { print copy; done = 1 } { print } END { exit !done }' \
+      images/layered/Containerfile > Containerfile.kamra \
+      || die "frappe_docker's Containerfile changed: no place to add the local source"
+    source_args=(--build-context "kamra-src=${LOCAL_SRC}")
+  fi
   cat >> Containerfile.kamra <<'EOF'
 
 RUN if [ -f apps/kamra/kamra/wsgi.py ]; then echo "from kamra.wsgi import post_worker_init"; fi > /home/frappe/frappe-bench/approval-gunicorn.py
@@ -282,6 +323,7 @@ EOF
     --build-arg "FRAPPE_BRANCH=${FRAPPE_BRANCH}" \
     --build-arg "CACHE_BUST=${KAMRA_BRANCH}-$(date +%s)" \
     --secret "id=apps_json,src=${APPS_JSON}" \
+    ${source_args[@]+"${source_args[@]}"} \
     . || die "docker build failed — see output above (disk full? out of memory?)"
   KAMRA_PINNED="$KAMRA_TAG"
 }
@@ -465,11 +507,15 @@ if [ "$MODE" = update ]; then
     [ -f "$APPS_JSON" ] || die "no ${APPS_JSON} — run install first"
     # KAMRA_BRANCH=… on the command line switches branch/tag; otherwise keep
     # whatever apps.json already records (custom apps.json stays as is).
-    if [ -n "${KAMRA_BRANCH_OVERRIDE:-}" ] || [ -n "$KAMRA_APPS_JSON" ]; then
+    # KAMRA_GIT_URL=/path takes the current commit of that local checkout.
+    if [ -n "${KAMRA_BRANCH_OVERRIDE:-}" ] || [ -n "$KAMRA_APPS_JSON" ] || [ "${KAMRA_GIT_URL:0:1}" = / ]; then
       KAMRA_BRANCH="${KAMRA_BRANCH_OVERRIDE:-$KAMRA_BRANCH}"
       write_apps_json
     else
       KAMRA_BRANCH=$(grep -o '"branch": *"[^"]*"' "$APPS_JSON" | tail -1 | sed 's/.*"\([^"]*\)"$/\1/')
+      if builds_local_source; then
+        yellow "note: rebuilding the saved copy (${KAMRA_BRANCH}). For newer code: KAMRA_GIT_URL=/path/to/checkout"
+      fi
     fi
     # Build under a staging tag so the backup below still runs on the old one.
     FINAL_TAG="$KAMRA_TAG"
