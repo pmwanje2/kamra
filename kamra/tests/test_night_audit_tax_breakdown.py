@@ -241,6 +241,18 @@ def _breakdown(lines: dict, **overrides) -> dict:
 	return base
 
 
+def _folio_lines_sql(rows: list):
+	"""Answer the report's folio-line query with `rows` and leave every other query alone.
+
+	On a bench the report also loads DocType metadata through `frappe.db.sql`."""
+	real_sql = frappe.db.sql
+
+	def sql(query, *args, **kwargs):
+		return rows if "FROM `tabFolio Charge` fc" in str(query) else real_sql(query, *args, **kwargs)
+
+	return sql
+
+
 class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 	def _mod(self):
 		return importlib.import_module("kamra.audit_tax_basis")
@@ -613,7 +625,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		with (
 			patch.object(erp_bridge, "is_bridge_active", return_value=True),
 			patch.object(erp_bridge, "bridge_call", return_value=bd) as mock_call,
-			patch.object(frappe.db, "sql", return_value=raw_rows),
+			patch.object(frappe.db, "sql", side_effect=_folio_lines_sql(raw_rows)),
 			patch("kamra.ledger._currency_places", return_value=0),
 			patch("kamra.credit_note_basis.closed_bill_allowances", return_value=[]),
 			patch.object(frappe, "get_cached_doc", return_value=frappe._dict(room_levy_taxable=0, room_levy_label="Local Hotel Tax")),
@@ -643,7 +655,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			patch.object(erp_bridge, "bridge_call") as mock_stand_call,
 			patch("kamra.net_basis.for_property", return_value=fake_stand),
 			patch("kamra.net_basis.STANDALONE", "standalone"),
-			patch.object(frappe.db, "sql", return_value=standalone_sql_rows),
+			patch.object(frappe.db, "sql", side_effect=_folio_lines_sql(standalone_sql_rows)),
 			patch("kamra.ledger._currency_places", return_value=0),
 			patch("kamra.credit_note_basis.closed_bill_allowances", return_value=[]),
 		):
@@ -951,20 +963,19 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 
 	def test_standalone_pms_sales_by_type_does_not_append_closed_credit_notes(self):
 		"""Standalone pms_sales_by_type preserves pre-PR behavior and does not append closed-bill credit_note rows."""
-		def fake_sql(query, params=None, as_dict=False):
-			return [
-				frappe._dict(
-					type="room", net=100000.0, vat=18000.0, levy=0.0,
-					discount=0.0, adjustment=0.0, gross=118000.0,
-				)
-			]
+		folio_rows = [
+			frappe._dict(
+				type="room", net=100000.0, vat=18000.0, levy=0.0,
+				discount=0.0, adjustment=0.0, gross=118000.0,
+			)
+		]
 
 		fake_stand = types.SimpleNamespace(
 			mode="standalone", net="fc.amount", vat="IFNULL(fc.gst_amount,0)", joins="", params={}
 		)
 		with (
 			patch.object(erp_bridge, "is_bridge_active", return_value=False),
-			patch.object(frappe.db, "sql", side_effect=fake_sql),
+			patch.object(frappe.db, "sql", side_effect=_folio_lines_sql(folio_rows)),
 			patch("kamra.ledger._currency_places", return_value=0),
 			patch(
 				"kamra.credit_note_basis.closed_bill_allowances",

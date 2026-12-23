@@ -312,7 +312,8 @@ class BookingQuotationTestCase(AuditTestCase):
 		# Uganda property with Currency.UGX.symbol == "Sh": must render "UGX 270,000" (0 decimals, no "Sh")
 		ug_prop = "UT Quote UGX"
 		make_property(ug_prop, business_date=TODAY, country="Uganda", currency="UGX",
-		              gst_mode="Fixed", gst_rate_low=0, gst_rate_high=0, rates_include_tax=1)
+		              gst_mode="Fixed", gst_rate_low=0, gst_rate_high=0, rates_include_tax=1,
+		              room_levy_per_night=0)
 		ug_rt = make_room_type(ug_prop, "USTD", base_price=135000, tax_percent=0)
 		frappe.db.set_value("Room Type", ug_rt, {"base_price": 135000, "tax_percent": 0})
 		ug_room = make_room(ug_prop, ug_rt, "U101")

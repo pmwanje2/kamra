@@ -81,6 +81,7 @@ class TestStayWindowGovernance(_CreditNoteSalesInvoiceFixture, AuditTestCase):
 			gst_rate_low=0,
 			gst_rate_high=0,
 			rates_include_tax=0,
+			room_levy_per_night=0,
 			room_levy_percent=0,
 			require_cashier_pin=0,
 		)

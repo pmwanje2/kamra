@@ -55,8 +55,11 @@ class TestBookingFixedRate(AuditTestCase):
 		self.assertEqual(len(quote["nightly"]), 3)
 		for n in quote["nightly"]:
 			self.assertEqual((n["entry"], n["published"], n["meal_carved"]), (222000, 250000, 40000))
-			self.assertEqual(n["net"], 154237)
-			self.assertEqual(n["tax"], 27763)
+			# a new Uganda property has a 2,000 levy a night inside its prices:
+			# 222,000 - 40,000 breakfast - 2,000 levy = 180,000 with 18% tax in it
+			self.assertEqual((n["net"], n["tax"], n["levy"], n["levy_tax"]), (152542, 27458, 2000, 0))
+			# the guest still pays the agreed price, no more
+			self.assertEqual(sum(n[k] for k in ("net", "tax", "levy", "levy_tax", "meal_carved")), n["entry"])
 
 	def test_net_and_boundary(self):
 		self.assertEqual(self.quote(100000, "UGX", "net")["nightly"][0]["entry"], 118000)

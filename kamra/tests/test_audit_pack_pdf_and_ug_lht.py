@@ -11,6 +11,7 @@ import re
 import sys
 import types
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -167,6 +168,23 @@ from kamra import crs, dashboards, erp_bridge, hooks, localization, night_audit,
 from kamra.localization import uganda  # noqa: E402
 
 
+@contextmanager
+def _saved_run(run):
+	"""Serve one saved Night Audit Run and leave every other lookup alone.
+
+	On a bench the role check also loads DocType metadata through `frappe.db`."""
+	real_exists, real_get_value = frappe.db.exists, frappe.db.get_value
+
+	def exists(doctype, *args, **kwargs):
+		return True if doctype == "Night Audit Run" else real_exists(doctype, *args, **kwargs)
+
+	def get_value(doctype, *args, **kwargs):
+		return run if doctype == "Night Audit Run" else real_get_value(doctype, *args, **kwargs)
+
+	with patch("frappe.db.exists", side_effect=exists), patch("frappe.db.get_value", side_effect=get_value):
+		yield
+
+
 class TestUgandaLocalHotelTaxDefaults(unittest.TestCase):
 	def test_uganda_pack_declares_inclusive_non_taxable_2000_lht(self):
 		self.assertEqual(getattr(uganda, "DEFAULT_ROOM_LEVY_PER_NIGHT", None), 2000.0)
@@ -284,8 +302,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 	def test_night_audit_pack_returns_property_default_print_orientation(self):
 		pack = self._sample_pack()
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			_saved_run(self._sample_run(pack)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			patch("kamra.settings.get_setting", return_value="landscape"),
@@ -294,8 +311,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			self.assertEqual(resp["default_print_orientation"], "landscape")
 
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			_saved_run(self._sample_run(pack)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			patch("kamra.settings.get_setting", return_value="portrait"),
@@ -315,8 +331,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 
 		frappe.local.response = {}
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			_saved_run(self._sample_run(pack)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			patch("kamra.settings.get_setting", return_value="landscape"),
@@ -346,8 +361,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 
 		frappe.local.response = {}
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			_saved_run(self._sample_run(pack)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			patch("kamra.settings.get_setting", return_value="landscape"),
@@ -359,8 +373,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		self.assertRegex(captured["html"], r"@page\s*\{[^}]*\bsize\s*:\s*A4\s+portrait\b")
 
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			_saved_run(self._sample_run(pack)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			self.assertRaises(frappe.ValidationError),
@@ -378,8 +391,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 
 		frappe.local.response = {}
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			_saved_run(self._sample_run(pack)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=False),
 			patch("kamra.settings.get_setting", return_value="landscape"),
@@ -693,22 +705,23 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 			def set(self, key, value):
 				self.__dict__[key] = value
 
-			def _set_defaults(self):
-				# Exact defaults from kamra/kamra/doctype/property/property.json
-				for k, v in (
-					("currency", "INR"),
-					("room_levy_per_night", 0.0),
-					("room_levy_taxable", 1),
-					("room_levy_inclusive", 0),
-				):
-					if self.get(k) in (None, ""):
-						self.set(k, v)
+		def _schema_defaults(doc):
+			# Exact defaults from kamra/kamra/doctype/property/property.json
+			for k, v in (
+				("currency", "INR"),
+				("room_levy_per_night", 0.0),
+				("room_levy_taxable", 1),
+				("room_levy_inclusive", 0),
+			):
+				if doc.get(k) in (None, ""):
+					doc.set(k, v)
 
-		class _TestProperty(Property, _DocBase):
-			def __init__(self, data):
-				_DocBase.__init__(self, data)
+		# _DocBase comes first so the double needs no DocType, with or without a site.
+		class _TestProperty(_DocBase, Property):
+			pass
 
 		with (
+			patch.object(Property.__base__, "_set_defaults", _schema_defaults),
 			patch.object(erp_bridge, "get_bridge_script", return_value=None),
 			patch("frappe.get_hooks", return_value=hooks.kamra_localization),
 			patch("frappe.db.exists", return_value=True),
@@ -751,8 +764,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 		pack = self._sample_pack()
 		frappe.local.response = {}
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(pack)),
+			_saved_run(self._sample_run(pack)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			patch("kamra.settings.get_setting", return_value="landscape"),
@@ -763,8 +775,7 @@ class TestAuditPackLandscapeSettingAndPdf(unittest.TestCase):
 
 	def test_download_audit_pack_pdf_rejects_missing_pack(self):
 		with (
-			patch("frappe.db.exists", return_value=True),
-			patch("frappe.db.get_value", return_value=self._sample_run(None)),
+			_saved_run(self._sample_run(None)),
 			patch("kamra.crs.assert_property_access"),
 			patch("kamra.dashboards.sees_figures", return_value=True),
 			self.assertRaises(frappe.ValidationError),

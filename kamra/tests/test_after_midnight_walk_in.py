@@ -35,15 +35,20 @@ class TestAfterMidnightWalkIn(AuditTestCase):
 		res = make_reservation(PROP_A, self.rt, ARRIVAL, DEPARTURE, status="Checked In",
 		                       room=self.room, auto_price=1)
 		self.assertEqual([str(row.stay_date) for row in res.night_rates], [ARRIVAL])
-		res.db_set("agreed_rate", 377861)
-		res.night_rates[0].db_set("rate", 377861)
-		return res
+		# The desk agrees the rate the way staff do, so the night is priced again
+		# with the Uganda hotel tax carved out of what the guest pays.
+		api.set_agreed_rate(res.name, 377861, "RATE-PROMO", confirm_price=1)
+		return res.reload()
 
 	def check_advance_bill(self, mode):
 		res = self.early_arrival()
 		bill = ledger.force_advance_bill(res.name, mode)
-		self.assertEqual([(str(r.stay_date), str(r.posting_date), r.amount)
-		                  for r in charges(res.name, "Room")], [(ARRIVAL, OPEN_DAY, 377861)])
+		posted = {kind: [(str(r.stay_date), str(r.posting_date), r.amount) for r in charges(res.name, kind)]
+		          for kind in ("Room", "Room Levy")}
+		self.assertEqual(posted, {"Room": [(ARRIVAL, OPEN_DAY, 375861)],
+		                          "Room Levy": [(ARRIVAL, OPEN_DAY, 2000)]})
+		# Before VAT the guest is charged the agreed rate, no more and no less.
+		self.assertEqual(sum(r.amount for r in charges(res.name)), 377861)
 		self.assertEqual(bill["nights_posted"], [ARRIVAL])
 
 	def test_advance_bill_tonight(self):

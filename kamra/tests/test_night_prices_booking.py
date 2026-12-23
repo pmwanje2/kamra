@@ -21,6 +21,7 @@ class NightPricesBookingTestCase(IntegrationTestCase):
 		self.property = frappe.get_doc({"doctype": "Property",
 			"property_name": "TEST NIGHTS " + frappe.generate_hash(length=8),
 			"country": "Uganda", "currency": "UGX",
+			"room_levy_per_night": 0, "room_levy_inclusive": 0,
 			"rates_include_tax": 1}).insert(ignore_permissions=True).name
 		from kamra.settings import clear_cache, write_kv
 		write_kv(self.property, "rate_plan_required", 0)

@@ -115,11 +115,16 @@ class TestR10Posting(AuditTestCase):
 			self.assertIn("101", actual[TODAY])
 			self.assertIn("R10A", actual[TODAY])
 			self.assertIn("202", actual[d(1)])
-		bundles = {line["stay_date"]: line["description"] for line in
-		           packages.package_folio_view(bill.name, "Inclusive")["lines"] if line["bundled"]}
+		# The transfer is sold on top of the rate, so no night has an included
+		# child to fold in: each stays a plain room line that names its package.
+		rooms = [line for line in packages.package_folio_view(bill.name, "Inclusive")["lines"]
+		         if line["charge_type"] == "Room"]
+		self.assertEqual([(line["stay_date"], line["bundled"]) for line in rooms],
+		                 [(TODAY, False), (d(1), False)])
+		labels = {line["stay_date"]: line["description"] for line in rooms}
 		with self.subTest(view="inclusive labels"):
-			self.assertIn("R10 Source Escape", bundles[TODAY])
-			self.assertIn("R10 Destination Escape", bundles[d(1)])
+			self.assertIn("R10 Source Escape", labels[TODAY])
+			self.assertIn("R10 Destination Escape", labels[d(1)])
 
 
 class TestR10Guards(AuditTestCase):
