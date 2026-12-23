@@ -22,10 +22,10 @@ vi.mock("../src/lib/api", async (importOriginal) => {
   return {
     ...actual,
     call,
-    getCurrentProperty: () => "Tankhill Inn By SEB",
+    getCurrentProperty: () => "Example Hotel",
     getSnapshot: (date?: string) =>
       call("kamra.api.front_desk_snapshot", {
-        property: "Tankhill Inn By SEB",
+        property: "Example Hotel",
         ...(date ? { date } : {}),
       }),
     reservationDetail: (reservation: string) =>
@@ -57,8 +57,8 @@ vi.mock("../src/lib/money", async (importOriginal) => {
 vi.mock("../src/lib/auth", () => ({
   useAuth: () => ({
     roles: ["Front Desk", "Hotel Admin"],
-    user: "akampurira@tankhill.test",
-    full_name: "Winnie Akampurira",
+    user: "desk@example.test",
+    full_name: "Desk User",
   }),
 }))
 
@@ -134,7 +134,7 @@ async function mountWithShell(element: ReactNode, path = "/", initialEntries: st
             element={
               <Outlet
                 context={{
-                  property: "Tankhill Inn By SEB",
+                  property: "Example Hotel",
                   refreshKey: 0,
                   canBook: true,
                   openBooking: vi.fn(),
@@ -197,7 +197,7 @@ describe("BUG-P2-03: RoomChangeDialog real unavailability status & accurate free
 
     await mount(
       <RoomChangeDialog
-        reservation="RES-2026-00174"
+        reservation="RES-2026-00002"
         currentRoomNumber="102"
         onClose={vi.fn()}
         onMoved={vi.fn()}
@@ -275,7 +275,7 @@ describe("BUG-P2-07: Occupancy label clarity on Today and TapeChart (zero maths 
         return {
           date: "2026-12-10", business_date: "2026-12-10", rooms,
           arrivals: [], departures_due: [], departures_overdue: [], checked_out: [],
-          in_house: [{ name: "RES-1", room: "R-110", room_number: "110", guest_name: "Daniel Kaze", balance_due: 76000, nights: 2, adults: 2, check_out_date: "2026-12-12", source: "Direct" }],
+          in_house: [{ name: "RES-1", room: "R-110", room_number: "110", guest_name: "Guest One", balance_due: 76000, nights: 2, adults: 2, check_out_date: "2026-12-12", source: "Direct" }],
         }
       }
       if (method.endsWith(".property_dashboard")) {
@@ -340,7 +340,7 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
     rpc.mockImplementation(async (method: string) => {
       if (method.endsWith(".billing_folios")) {
         return [{
-          name: "FOLIO-2026-02761", guest_name: "David Okello", status: "Open",
+          name: "FOLIO-2026-00004", guest_name: "Guest Two", status: "Open",
           grand_total: 876294, payments_total: 0, balance: 876294, net_collectible_balance: 876294,
         }]
       }
@@ -349,7 +349,7 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
     })
 
     await mount(<Billing />)
-    await until(() => expect(host.textContent).toContain("FOLIO-2026-02761"))
+    await until(() => expect(host.textContent).toContain("FOLIO-2026-00004"))
 
     expect(rpc.mock.calls.some(([m]) => String(m).includes("night_audit_history"))).toBe(false)
     expect(host.textContent).not.toContain("Recent runs")
@@ -358,13 +358,13 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
 
   it("renders each advance-billed night's stay_date on ProformaDocument instead of repeating posting_date", () => {
     const payload = {
-      proforma: "PF-FOLIO-2026-02761-01",
+      proforma: "PF-FOLIO-2026-00004-01",
       issued_on: "2026-12-10",
       invoice: {
-        folio: { name: "FOLIO-2026-02761", payments_total: 0, charges: [] },
-        property: { legal_name: "SEB HOTEL MUYENGA LTD", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG" },
-        guest: { name: "David Okello" },
-        stay: { reservation: "RES-174", room_number: "102", room_type_name: "Junior Suite", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2 },
+        folio: { name: "FOLIO-2026-00004", payments_total: 0, charges: [] },
+        property: { legal_name: "Example Hotel Ltd", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG" },
+        guest: { name: "Guest Two" },
+        stay: { reservation: "RES-1", room_number: "102", room_type_name: "Junior Suite", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2 },
         lines: [
           { posting_date: "2026-12-10", stay_date: "2026-12-10", description: "Room 102 · Night 1", charge_type: "Room", total: 415647 },
           { posting_date: "2026-12-10", stay_date: "2026-12-11", description: "Room 102 · Night 2", charge_type: "Room", total: 415647 },
@@ -386,8 +386,8 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
     const makeInvoice = () => ({
       business_date: "2026-12-10",
       folio: {
-        name: "FOLIO-2026-02761", property: "Tankhill Inn By SEB", status: "Open",
-        folio_type: "Guest", window_no: 1, payee_type: "Guest", guest_name: "Dr. Martin Lule",
+        name: "FOLIO-2026-00004", property: "Example Hotel", status: "Open",
+        folio_type: "Guest", window_no: 1, payee_type: "Guest", guest_name: "Guest Three",
         charges_total: 831294, tax_total: 0, grand_total: 831294, payments_total: 0, balance: folioBalance,
         charges: [
           { name: "CHG-1", posting_date: "2026-12-10", stay_date: "2026-12-10", charge_type: "Room", description: "Room 102 · Junior Suite", amount: 415647, gst_rate: 0, gst_amount: 0, total: 415647, auto_posted: 1 },
@@ -399,9 +399,9 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
         { row: "CHG-1", posting_date: "2026-12-10", stay_date: "2026-12-10", charge_type: "Room", description: "Room 102 · Junior Suite", qty: 1, rate: 415647, amount: 415647, gst_rate: 0, gst_amount: 0, total: 415647 },
         { row: "CHG-2", posting_date: "2026-12-10", stay_date: "2026-12-11", charge_type: "Room", description: "Room 102 · Junior Suite", qty: 1, rate: 415647, amount: 415647, gst_rate: 0, gst_amount: 0, total: 415647 },
       ],
-      property: { name: "Tankhill Inn By SEB", legal_name: "SEB HOTEL MUYENGA LTD", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
-      guest: { name: "Dr. Martin Lule" },
-      stay: { reservation: "RES-CORP-1", status: "Checked In", room: "102", room_number: "102", room_type: "JS", room_type_name: "Junior Suite", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2, company: "Leo Africa Institute" },
+      property: { name: "Example Hotel", legal_name: "Example Hotel Ltd", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
+      guest: { name: "Guest Three" },
+      stay: { reservation: "RES-CORP-1", status: "Checked In", room: "102", room_number: "102", room_type: "JS", room_type_name: "Junior Suite", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2, company: "Example Company" },
       gst_summary: [],
     })
 
@@ -410,34 +410,34 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
       if (method.endsWith(".linked_records")) {
         linkedCalls += 1
         return {
-          guest: "GST-1", guest_name: "Dr. Martin Lule", reservations: [],
-          folios: [{ name: "FOLIO-2026-02761", folio_type: "Guest", status: "Open", balance: folioBalance, invoice_number: null }],
-          company: "Leo Africa Institute", group_booking: null, group_name: null, event: null, event_type: null,
+          guest: "GST-1", guest_name: "Guest Three", reservations: [],
+          folios: [{ name: "FOLIO-2026-00004", folio_type: "Guest", status: "Open", balance: folioBalance, invoice_number: null }],
+          company: "Example Company", group_booking: null, group_name: null, event: null, event_type: null,
         }
       }
       if (method.endsWith(".folio_windows_overview")) {
         return {
           window_cap: 8, can_add_window: true,
-          windows: [{ name: "FOLIO-2026-02761", folio: "FOLIO-2026-02761", folio_type: "Guest", status: "Open", window_no: 1, payee_type: "Guest", balance: folioBalance, grand_total: 831294, payments_total: 0 }],
+          windows: [{ name: "FOLIO-2026-00004", folio: "FOLIO-2026-00004", folio_type: "Guest", status: "Open", window_no: 1, payee_type: "Guest", balance: folioBalance, grand_total: 831294, payments_total: 0 }],
         }
       }
       if (method.endsWith(".reservation_folios")) return []
       if (method.endsWith(".booking_options")) {
         return {
-          companies: [{ name: "Leo Africa Institute", company_name: "Leo Africa Institute" }],
+          companies: [{ name: "Example Company", company_name: "Example Company" }],
           travel_agents: [],
         }
       }
       if (method.endsWith(".list_reason_codes")) return []
       if (method.endsWith(".routing_options")) return { transaction_codes: [], in_house_reservations: [] }
       if (method.endsWith(".property_locale")) return { currency: "UGX", currency_symbol: "UGX ", decimals: 0, payment_modes: ["Cash"], tender_modes: [{ mode: "Cash", currencies: ["UGX"] }] }
-      if (method.endsWith(".advance_bill_preview")) return { reservation: "RES-CORP-1", property: "Tankhill Inn By SEB", business_date: "2026-12-10", nights: [], totals: { base: 0, tax: 0, total: 0 }, already_billed: 0, warnings: [] }
+      if (method.endsWith(".advance_bill_preview")) return { reservation: "RES-CORP-1", property: "Example Hotel", business_date: "2026-12-10", nights: [], totals: { base: 0, tax: 0, total: 0 }, already_billed: 0, warnings: [] }
       return null
     })
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={["/billing/FOLIO-2026-02761"]}>
+        <MemoryRouter initialEntries={["/billing/FOLIO-2026-00004"]}>
           <Routes>
             <Route path="/billing/:name" element={<FolioView />} />
           </Routes>
@@ -476,11 +476,11 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
     await act(async () => addWinBtn.click())
     await until(() => expect(host.querySelector('[data-testid="open-window-popover"]')).not.toBeNull())
 
-    // 4. Corporate stay + Window popover pre-selects Company + Leo Africa Institute
+    // 4. Corporate stay + Window popover pre-selects Company + Example Company
     const payeeTypeSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Payee type"]')!
     expect(payeeTypeSelect.value).toBe("Company")
     const companySelect = host.querySelector<HTMLSelectElement>('select[aria-label="Company"]')!
-    expect(companySelect.value).toBe("Leo Africa Institute")
+    expect(companySelect.value).toBe("Example Company")
 
     // Confirm linked_records refreshes when folio balance changes across reloads (smoke check via refreshKey on LinkedRecords)
     expect(callsBeforeReload).toBeGreaterThanOrEqual(1)
@@ -493,21 +493,21 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
         return {
           business_date: "2026-12-10",
           folio: {
-            name: "FOLIO-1", property: "Tankhill Inn By SEB", status: "Open", folio_type: "Guest",
-            window_no: 1, payee_type: "Guest", guest_name: "David Okello",
+            name: "FOLIO-1", property: "Example Hotel", status: "Open", folio_type: "Guest",
+            window_no: 1, payee_type: "Guest", guest_name: "Guest Two",
             charges_total: balance, tax_total: 0, grand_total: balance, payments_total: 0, balance,
             charges: [], payments: [],
           },
           lines: [],
-          property: { name: "Tankhill Inn By SEB", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
-          guest: { name: "David Okello" },
-          stay: { reservation: "RES-174", status: "Checked In", room: "102", room_number: "102", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2 },
+          property: { name: "Example Hotel", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
+          guest: { name: "Guest Two" },
+          stay: { reservation: "RES-1", status: "Checked In", room: "102", room_number: "102", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2 },
           gst_summary: [],
         }
       }
       if (method.endsWith(".linked_records")) {
         return {
-          guest: "GST-1", guest_name: "David Okello", reservations: [],
+          guest: "GST-1", guest_name: "Guest Two", reservations: [],
           folios: [{ name: "FOLIO-1", folio_type: "Guest", status: "Open", balance, invoice_number: null }],
           company: null, group_booking: null, group_name: null, event: null, event_type: null,
         }
@@ -569,13 +569,13 @@ describe("BUG-P2-10: Billing Night Audit removal, Advance-Bill stay dates, stale
         return {
           business_date: "2026-12-10",
           folio: {
-            name: "FOLIO-PRE-1", property: "Tankhill Inn By SEB", status: "Open", folio_type: "Guest",
+            name: "FOLIO-PRE-1", property: "Example Hotel", status: "Open", folio_type: "Guest",
             window_no: 1, payee_type: "Guest", guest_name: "Pre Arrival Guest",
             charges_total: 0, tax_total: 0, grand_total: 0, payments_total: 0, balance: 0,
             charges: [], payments: [],
           },
           lines: [],
-          property: { name: "Tankhill Inn By SEB", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
+          property: { name: "Example Hotel", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
           guest: { name: "Pre Arrival Guest" },
           stay: { reservation: "RES-PRE-1", status: "Confirmed", room: "102", room_number: "102", check_in: "2026-12-12", check_out: "2026-12-14", nights: 2 },
           gst_summary: [],
@@ -641,8 +641,8 @@ describe("BUG-P3-03: Human-readable Rate Plan labels & minute-precision timestam
     rpc.mockImplementation(async (method: string) => {
       if (method.endsWith(".reservation_detail")) {
         return {
-          name: "RES-2026-00176",
-          property: "Tankhill Inn By SEB",
+          name: "RES-2026-00003",
+          property: "Example Hotel",
           business_date: "2026-12-10",
           status: "Cancelled",
           check_in_date: "2026-12-10",
@@ -650,23 +650,23 @@ describe("BUG-P3-03: Human-readable Rate Plan labels & minute-precision timestam
           nights: 2,
           adults: 2,
           children: 0,
-          room: "Tankhill Inn By SEB-102",
+          room: "Example Hotel-102",
           room_number: "102",
-          room_type: "Tankhill Inn By SEB-JS",
+          room_type: "Example Hotel-JS",
           room_type_name: "Junior Suite",
-          meal_plan: "Tankhill Inn By SEB-BB",
+          meal_plan: "Example Hotel-BB",
           meal_plan_name: "Bed and Breakfast",
-          rate_plan: "Tankhill Inn By SEB-PROMO-BB",
+          rate_plan: "Example Hotel-PROMO-BB",
           rate_plan_name: "Promo Bed & Breakfast",
           rate_plans: [
-            { name: "Tankhill Inn By SEB-PROMO-BB", rate_plan_name: "Promo Bed & Breakfast", code: "PROMO-BB" },
+            { name: "Example Hotel-PROMO-BB", rate_plan_name: "Promo Bed & Breakfast", code: "PROMO-BB" },
           ],
-          guest: { name: "GST-1", full_name: "Esther Nalwoga", phone: "+256782112233", stays: 0 },
+          guest: { name: "GST-1", full_name: "Guest Four", phone: "+256700000000", stays: 0 },
           money: { total: 831294, paid: 250000, due: 165647, has_folio: true, source: "folio" },
           currency: "UGX",
           currency_symbol: "UGX ",
           cancellation: {
-            number: "CXL-2026-00017",
+            number: "CXL-2026-00001",
             reason: "Guest request",
             fee: 415647,
             cancelled_on: "2026-12-10 13:08:20.973709",
@@ -682,13 +682,13 @@ describe("BUG-P3-03: Human-readable Rate Plan labels & minute-precision timestam
     })
 
     await mount(
-      <ReservationDetail row={{ name: "RES-2026-00176" }} reload={vi.fn()} onClose={vi.fn()} />,
+      <ReservationDetail row={{ name: "RES-2026-00003" }} reload={vi.fn()} onClose={vi.fn()} />,
     )
 
-    await until(() => expect(host.textContent).toContain("CXL-2026-00017"))
+    await until(() => expect(host.textContent).toContain("CXL-2026-00001"))
 
     expect(host.textContent).toContain("Promo Bed & Breakfast")
-    expect(host.textContent).not.toContain("Tankhill Inn By SEB-PROMO-BB")
+    expect(host.textContent).not.toContain("Example Hotel-PROMO-BB")
     expect(host.textContent).toContain("2026-12-10 13:08")
     expect(host.textContent).not.toContain(".973709")
     expect(host.textContent).not.toContain("13:08:20")
@@ -699,12 +699,12 @@ describe("BUG-P3-03: Human-readable Rate Plan labels & minute-precision timestam
     rpc.mockImplementation(async (method: string) => {
       if (method.endsWith(".cancellation_letter")) {
         return {
-          property: { property_name: "Tankhill Inn By SEB", logo_url: null, address: "Kampala", phone: null, email: null },
-          guest: { full_name: "Esther Nalwoga", phone: null, email: null },
+          property: { property_name: "Example Hotel", logo_url: null, address: "Kampala", phone: null, email: null },
+          guest: { full_name: "Guest Four", phone: null, email: null },
           reservation: {
-            name: "RES-2026-00176", room_type: "Junior Suite",
+            name: "RES-2026-00003", room_type: "Junior Suite",
             check_in_date: "2026-12-10", check_out_date: "2026-12-12", nights: 2,
-            amount_after_tax: 831294, cancellation_number: "CXL-2026-00017",
+            amount_after_tax: 831294, cancellation_number: "CXL-2026-00001",
             cancellation_reason: "Guest request", cancellation_fee: 415647,
             cancelled_on: "2026-12-10 13:08:20.973709", advance_paid: 250000,
           },
@@ -715,7 +715,7 @@ describe("BUG-P3-03: Human-readable Rate Plan labels & minute-precision timestam
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={["/cancelled/RES-2026-00176"]}>
+        <MemoryRouter initialEntries={["/cancelled/RES-2026-00003"]}>
           <Routes>
             <Route path="/cancelled/:name" element={<CancellationLetter />} />
           </Routes>
@@ -723,7 +723,7 @@ describe("BUG-P3-03: Human-readable Rate Plan labels & minute-precision timestam
       )
     })
 
-    await until(() => expect(host.textContent).toContain("CXL-2026-00017"))
+    await until(() => expect(host.textContent).toContain("CXL-2026-00001"))
     expect(host.textContent).toContain("10-12-2026 13:08")
     expect(host.textContent).not.toContain(".973709")
   })
@@ -735,7 +735,7 @@ describe("BUG-P3-04: Sidebar In House navigation defaults to In house tab", () =
     business_date: "2026-12-10",
     rooms: [],
     arrivals: [{ name: "RES-ARR", guest_name: "Arriving Guest", room: "R-102", room_number: "102", check_in_date: "2026-12-10", check_out_date: "2026-12-12", nights: 2, adults: 1, source: "Direct", balance_due: 0 }],
-    in_house: [{ name: "RES-IH", guest_name: "Daniel Kaze", room: "R-110", room_number: "110", check_in_date: "2026-12-09", check_out_date: "2026-12-12", nights: 3, adults: 2, source: "Direct", balance_due: 76000 }],
+    in_house: [{ name: "RES-IH", guest_name: "Guest One", room: "R-110", room_number: "110", check_in_date: "2026-12-09", check_out_date: "2026-12-12", nights: 3, adults: 2, source: "Direct", balance_due: 76000 }],
     departures_due: [],
     departures_overdue: [],
     checked_out: [],
@@ -754,7 +754,7 @@ describe("BUG-P3-04: Sidebar In House navigation defaults to In house tab", () =
     const arrivalsTab = tabs.find((el) => el.textContent?.includes("Arrivals"))
     expect(inHouseTab?.getAttribute("aria-selected")).toBe("true")
     expect(arrivalsTab?.getAttribute("aria-selected")).toBe("false")
-    expect(host.textContent).toContain("Daniel Kaze")
+    expect(host.textContent).toContain("Guest One")
     expect(host.textContent).not.toContain("Arriving Guest")
   })
 
@@ -851,7 +851,7 @@ describe("BUG-P3-05: Room Board Out of order pill & non-truncating room tiles", 
           departures_due: [],
           departures_overdue: [],
           checked_out: [],
-          in_house: [{ name: "RES-1", room: "R-110", room_number: "110", guest_name: "Daniel Kaze", balance_due: 76000, nights: 2, adults: 2, check_out_date: "2026-12-12", source: "Direct" }],
+          in_house: [{ name: "RES-1", room: "R-110", room_number: "110", guest_name: "Guest One", balance_due: 76000, nights: 2, adults: 2, check_out_date: "2026-12-12", source: "Direct" }],
         }
       }
       if (method.endsWith(".property_dashboard")) {
@@ -893,18 +893,18 @@ describe("BUG-P3-05: Room Board Out of order pill & non-truncating room tiles", 
 describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment labels & fiscal invoice polish", () => {
   function splitCheckoutCtx(checkedOut: boolean, extraFolio: Record<string, unknown> = {}) {
     const receipts = [
-      { folio: "FOLIO-2026-02761", payment: "PAY-1", kind: "Payment" },
-      { folio: "FOLIO-2026-02761", payment: "PAY-2", kind: "Payment" },
+      { folio: "FOLIO-2026-00004", payment: "PAY-1", kind: "Payment" },
+      { folio: "FOLIO-2026-00004", payment: "PAY-2", kind: "Payment" },
     ]
     const receipt_details = {
       "PAY-1": { mode: "Cash", amount: 438147 },
       "PAY-2": { mode: "Card", amount: 438147 },
     }
     return {
-      property: "Tankhill Inn By SEB",
+      property: "Example Hotel",
       reservation: {
-        name: "RES-2026-00174",
-        guest_name: "David Okello",
+        name: "RES-2026-00002",
+        guest_name: "Guest Two",
         room_number: "112",
         room_type_name: "Junior Suite",
         check_in_date: "2026-12-10",
@@ -921,12 +921,12 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
       checkout_permissions: { can_checkout: true, can_check_out_role: true },
       folios: [
         {
-          folio: "FOLIO-2026-02761",
-          name: "FOLIO-2026-02761",
+          folio: "FOLIO-2026-00004",
+          name: "FOLIO-2026-00004",
           folio_type: "Guest",
           status: checkedOut ? "Closed" : "Open",
-          invoice_number: "INV-0046",
-          sales_invoice: checkedOut ? "ACC-SINV-2026-00046" : null,
+          invoice_number: "INV-0001",
+          sales_invoice: checkedOut ? "ACC-SINV-2026-00001" : null,
           fiscal_state: checkedOut ? "not_efris" : null,
           fiscal_is_final: checkedOut,
           accounting_invoice_resolved: checkedOut,
@@ -948,7 +948,7 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
       billing: { rules: [] },
       actions: {},
       sop: { steps: [] },
-      collect: checkedOut ? [] : [{ folio: "FOLIO-2026-02761", folio_type: "Guest", amount: 876294 }],
+      collect: checkedOut ? [] : [{ folio: "FOLIO-2026-00004", folio_type: "Guest", amount: 876294 }],
       refunds: [],
       pending_bills: [],
       blockers: [],
@@ -966,10 +966,10 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
       if (method.endsWith(".add_folio_payments")) {
         return {
           posted: 2,
-          folios: ["FOLIO-2026-02761"],
+          folios: ["FOLIO-2026-00004"],
           rows: [
-            { folio: "FOLIO-2026-02761", payment: "PAY-1", kind: "Payment" },
-            { folio: "FOLIO-2026-02761", payment: "PAY-2", kind: "Payment" },
+            { folio: "FOLIO-2026-00004", payment: "PAY-1", kind: "Payment" },
+            { folio: "FOLIO-2026-00004", payment: "PAY-2", kind: "Payment" },
           ],
           receipt_details: {
             "PAY-1": { mode: "Cash", amount: 438147 },
@@ -987,7 +987,7 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
       return null
     })
 
-    await mount(<CheckOutDialog reservation="RES-2026-00174" onClose={vi.fn()} onDone={vi.fn()} />)
+    await mount(<CheckOutDialog reservation="RES-2026-00002" onClose={vi.fn()} onDone={vi.fn()} />)
     const btn = (pattern: RegExp) =>
       [...host.querySelectorAll("button")].find((b) => pattern.test(b.textContent ?? ""))
     await until(() => expect(btn(/Payment/)).toBeDefined())
@@ -1016,7 +1016,7 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
     // Complete checkout -> Step 6 (Invoice) must NOT have orphan floating links outside Receipts (2)
     await act(async () => btn(/Check out/)!.click())
     await act(async () => btn(/^Check out guest$|^Check out$/)!.click())
-    await until(() => expect(host.textContent).toContain("David Okello is checked out."))
+    await until(() => expect(host.textContent).toContain("Guest Two is checked out."))
 
     // Every receipt link on Step 6 lives inside <details> (Receipts (2)) and carries method + amount
     const step6Links = receiptLinks()
@@ -1039,10 +1039,10 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
       if (method.endsWith(".add_folio_payments")) {
         return {
           posted: 2,
-          folios: ["FOLIO-2026-02761"],
+          folios: ["FOLIO-2026-00004"],
           rows: [
-            { folio: "FOLIO-2026-02761", payment: "PAY-1", kind: "Payment" },
-            { folio: "FOLIO-2026-02761", payment: "PAY-2", kind: "Payment" },
+            { folio: "FOLIO-2026-00004", payment: "PAY-1", kind: "Payment" },
+            { folio: "FOLIO-2026-00004", payment: "PAY-2", kind: "Payment" },
           ],
           receipt_details: {
             "PAY-1": { mode: "Cash", amount: 438147 },
@@ -1061,7 +1061,7 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
     })
 
     try {
-      await mount(<CheckOutDialog reservation="RES-2026-00174" onClose={vi.fn()} onDone={vi.fn()} />)
+      await mount(<CheckOutDialog reservation="RES-2026-00002" onClose={vi.fn()} onDone={vi.fn()} />)
       const btn = (pattern: RegExp) =>
         [...host.querySelectorAll("button")].find((b) => pattern.test(b.textContent ?? ""))
       await until(() => expect(btn(/Payment/)).toBeDefined())
@@ -1074,7 +1074,7 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
 
       await act(async () => btn(/Check out/)!.click())
       await act(async () => btn(/^Check out guest$|^Check out$/)!.click())
-      await until(() => expect(host.textContent).toContain("David Okello is checked out."))
+      await until(() => expect(host.textContent).toContain("Guest Two is checked out."))
 
       expect(host.textContent).toContain(
         "Your browser blocked a receipt window. Use Print receipt below.",
@@ -1099,26 +1099,26 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
     rpc.mockImplementation(async (method: string) => {
       if (method.endsWith(".checkout_context")) {
         return splitCheckoutCtx(true, {
-          sales_invoice: "ACC-SINV-2026-00046",
+          sales_invoice: "ACC-SINV-2026-00001",
           fiscal_state: "fiscalised",
           fiscal_is_final: true,
           fiscal_tax_invoice: true,
-          fiscal_fdn: "322000123456",
+          fiscal_fdn: "100000000001",
         })
       }
       if (method.endsWith(".billing_documents")) return { available: false, invoice: null, receipts: [], credit_notes: [] }
       return "ask"
     })
 
-    await mount(<CheckOutDialog reservation="RES-2026-00174" onClose={vi.fn()} onDone={vi.fn()} />)
-    await until(() => expect(host.textContent).toContain("ACC-SINV-2026-00046"))
-    expect(host.textContent).toContain("FDN 322000123456")
+    await mount(<CheckOutDialog reservation="RES-2026-00002" onClose={vi.fn()} onDone={vi.fn()} />)
+    await until(() => expect(host.textContent).toContain("ACC-SINV-2026-00001"))
+    expect(host.textContent).toContain("FDN 100000000001")
 
     // Now test non-fiscal badge polish
     rpc.mockImplementation(async (method: string) => {
       if (method.endsWith(".checkout_context")) {
         return splitCheckoutCtx(true, {
-          sales_invoice: "ACC-SINV-2026-00046",
+          sales_invoice: "ACC-SINV-2026-00001",
           fiscal_state: "not_efris",
           fiscal_is_final: true,
           fiscal_fdn: null,
@@ -1128,7 +1128,7 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
       return "ask"
     })
 
-    await mount(<CheckOutDialog reservation="RES-2026-00174" onClose={vi.fn()} onDone={vi.fn()} />)
+    await mount(<CheckOutDialog reservation="RES-2026-00002" onClose={vi.fn()} onDone={vi.fn()} />)
     await until(() => expect(host.textContent).toContain("Not fiscal"))
     const badge = [...host.querySelectorAll("span")].find((s) => s.textContent?.trim() === "Not fiscal")
     expect(badge?.className).toContain("whitespace-nowrap")
@@ -1137,20 +1137,20 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
   it("displays ERP invoice reference alongside FDN on FiscalDocument and Not fiscal badge on closed non-fiscal FolioView", async () => {
     const fiscal: Fiscal = {
       state: "fiscalised",
-      sales_invoice: "ACC-SINV-2026-00046",
-      fdn: "322000123456",
-      verification_code: "80123456789012345678",
+      sales_invoice: "ACC-SINV-2026-00001",
+      fdn: "100000000001",
+      verification_code: "20000000000000000002",
       qr: null,
       issued: "2026-12-10 14:00:00",
       sandbox: false,
       efris_status: "Success",
     }
     const html = renderToStaticMarkup(
-      <FiscalDocument fiscal={fiscal} verifiedInvoice="ACC-SINV-2026-00046" internalNumber="INV-0046" />,
+      <FiscalDocument fiscal={fiscal} verifiedInvoice="ACC-SINV-2026-00001" internalNumber="INV-0001" />,
     )
     expect(html).toContain("ERP invoice")
-    expect(html).toContain("ACC-SINV-2026-00046")
-    expect(html).toContain("322000123456")
+    expect(html).toContain("ACC-SINV-2026-00001")
+    expect(html).toContain("100000000001")
 
     // FolioView closed non-fiscal bridged invoice renders clean Not fiscal badge
     rpc.mockImplementation(async (method: string) => {
@@ -1158,22 +1158,22 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
         return {
           business_date: "2026-12-10",
           folio: {
-            name: "FOLIO-2026-02761", property: "Tankhill Inn By SEB", status: "Closed",
-            folio_type: "Guest", window_no: 1, payee_type: "Guest", guest_name: "David Okello",
-            invoice_number: "INV-0046", sales_invoice: "ACC-SINV-2026-00046",
+            name: "FOLIO-2026-00004", property: "Example Hotel", status: "Closed",
+            folio_type: "Guest", window_no: 1, payee_type: "Guest", guest_name: "Guest Two",
+            invoice_number: "INV-0001", sales_invoice: "ACC-SINV-2026-00001",
             charges_total: 876294, tax_total: 0, grand_total: 876294, payments_total: 876294, balance: 0,
             charges: [], payments: [],
           },
           lines: [],
-          document: { title: "Tax Invoice", is_final: true, number: "ACC-SINV-2026-00046", internal_number: "INV-0046", date: "2026-12-10" },
+          document: { title: "Tax Invoice", is_final: true, number: "ACC-SINV-2026-00001", internal_number: "INV-0001", date: "2026-12-10" },
           fiscal: {
-            state: "not_efris", sales_invoice: "ACC-SINV-2026-00046",
+            state: "not_efris", sales_invoice: "ACC-SINV-2026-00001",
             fdn: null, verification_code: null, qr: null, issued: null,
             sandbox: false, efris_status: null, efris_enrolled: 0, charges_tax: 1,
           },
-          property: { name: "Tankhill Inn By SEB", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
-          guest: { name: "David Okello" },
-          stay: { reservation: "RES-174", status: "Checked Out", room: "112", room_number: "112", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2 },
+          property: { name: "Example Hotel", currency: "UGX", currency_symbol: "UGX ", locale: "en-UG", tax_label: "VAT" },
+          guest: { name: "Guest Two" },
+          stay: { reservation: "RES-1", status: "Checked Out", room: "112", room_number: "112", check_in: "2026-12-10", check_out: "2026-12-12", nights: 2 },
           gst_summary: [],
         }
       }
@@ -1187,14 +1187,14 @@ describe("BUG-P3-06 & BUG-P3-07: Checkout Step 6 receipt hygiene, split-payment 
 
     await act(async () => {
       root.render(
-        <MemoryRouter initialEntries={["/billing/FOLIO-2026-02761"]}>
+        <MemoryRouter initialEntries={["/billing/FOLIO-2026-00004"]}>
           <Routes>
             <Route path="/billing/:name" element={<FolioView />} />
           </Routes>
         </MemoryRouter>,
       )
     })
-    await until(() => expect(host.textContent).toContain("ACC-SINV-2026-00046"))
+    await until(() => expect(host.textContent).toContain("ACC-SINV-2026-00001"))
     expect(host.textContent).toContain("Not fiscal")
   })
 })

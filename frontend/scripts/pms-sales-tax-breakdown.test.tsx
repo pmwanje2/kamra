@@ -2,7 +2,7 @@
 /**
  * RED -> GREEN frontend tests for Kamra PR 3 (Authoritative Night Audit VAT & Room Levy UI):
  * - PmsSalesByTypeTable: status pills (Posted / Estimated / Posted + Estimated / Tax Unresolved),
- *   exact Tankhill AUDIT-2026-12-18 figures, Totals tfoot + Posted/Estimated sub-line,
+ *   exact Example Hotel AUDIT-2026-12-18 figures, Totals tfoot + Posted/Estimated sub-line,
  *   aligned inclusive/exclusive disclosure footer, Local Hotel Tax conduit tooltip + footnote
  * - Interactive row click folio drill-down (Sales Invoice ↗ link, Tax Rule, HSP-NA-TAX-002, truncation note)
  * - Fail-closed unresolved render ("—" never "0" in Net/VAT and Totals, alert callout)
@@ -62,11 +62,11 @@ const UNRESOLVED_CALLOUT =
 const LEGACY_BANNER_MSG =
   "This audit pack was saved before authoritative tax breakdown was enabled. Rebuild the audit pack to calculate historical VAT and room levy without changing posted accounting entries."
 
-const MIXED_TANKHILL_PACK = {
+const MIXED_EXAMPLE_PACK = {
   version: 3,
   revision: 2,
   currency: "UGX",
-  property_name: "Tankhill Inn By SEB",
+  property_name: "Example Hotel",
   business_date: "2026-12-18",
   revenue_basis: { mode: "bridge_inclusive", label: "net_of_vat", vat_rate: 18 },
   tax_determination: {
@@ -74,7 +74,7 @@ const MIXED_TANKHILL_PACK = {
     as_of_date: "2026-12-18",
     status: "mixed",
     mode: "bridge_inclusive",
-    property_template: "VAT 18% Inclusive - THI",
+    property_template: "VAT 18% Inclusive - EXH",
     property_tax_label: "VAT",
     property_tax_rate: 18,
     inclusive: 1,
@@ -105,15 +105,15 @@ const MIXED_TANKHILL_PACK = {
       unresolved_gross: 0,
       folios: [
         {
-          folio: "FOLIO-2026-02896",
+          folio: "FOLIO-2026-00005",
           room: "104",
-          guest_name: "Amina K.",
+          guest_name: "Guest One",
           customer: "Walk-In Guest",
           tax_status: "estimated",
           source: "erp_tax_rule",
           erp_document_type: null,
           erp_document: null,
-          tax_template: "VAT 18% Inclusive - THI",
+          tax_template: "VAT 18% Inclusive - EXH",
           effective_rates: [18],
           net: 32203,
           vat: 5797,
@@ -143,15 +143,15 @@ const MIXED_TANKHILL_PACK = {
       folios_total_count: 215,
       folios: [
         {
-          folio: "FOLIO-2026-02896",
+          folio: "FOLIO-2026-00005",
           room: "104",
-          guest_name: "Amina K.",
-          customer: "SEB Corporate",
+          guest_name: "Guest One",
+          customer: "Example Company",
           tax_status: "posted",
           source: "sales_invoice",
           erp_document_type: "Sales Invoice",
-          erp_document: "ACC-SINV-2026-00075",
-          tax_template: "VAT 18% Inclusive - THI",
+          erp_document: "ACC-SINV-2026-00002",
+          tax_template: "VAT 18% Inclusive - EXH",
           effective_rates: [18],
           net: 216858,
           vat: 39034,
@@ -161,15 +161,15 @@ const MIXED_TANKHILL_PACK = {
           error_message: null,
         },
         {
-          folio: "FOLIO-2026-02960",
+          folio: "FOLIO-2026-00009",
           room: "107",
-          guest_name: "Murungi Shallot",
+          guest_name: "Guest Two",
           customer: "Walk-In Guest",
           tax_status: "estimated",
           source: "erp_tax_rule",
           erp_document_type: null,
           erp_document: null,
-          tax_template: "VAT 18% Inclusive - THI",
+          tax_template: "VAT 18% Inclusive - EXH",
           effective_rates: [18],
           net: 210169,
           vat: 37831,
@@ -191,7 +191,7 @@ const MIXED_TANKHILL_PACK = {
           vat_pms_posted: 39034,
           vat_pms_estimated: 87916,
           vat_pms_unresolved_gross: 0,
-          vat_pos: [{ account: "VAT Output - THI", amount: 24300 }],
+          vat_pos: [{ account: "VAT Output - EXH", amount: 24300 }],
           vat_pos_total: 24300,
           vat_total: 151250,
           levy: 2000,
@@ -207,7 +207,7 @@ const MIXED_TANKHILL_PACK = {
           vat_pms_posted: 500000,
           vat_pms_estimated: 120000,
           vat_pms_unresolved_gross: 250000,
-          vat_pos: [{ account: "VAT Output - THI", amount: 80000 }],
+          vat_pos: [{ account: "VAT Output - EXH", amount: 80000 }],
           vat_pos_total: 80000,
           vat_total: null,
           levy: 12000,
@@ -223,7 +223,7 @@ const MIXED_TANKHILL_PACK = {
           vat_pms_posted: 4200000,
           vat_pms_estimated: 0,
           vat_pms_unresolved_gross: 0,
-          vat_pos: [{ account: "VAT Output - THI", amount: 900000 }],
+          vat_pos: [{ account: "VAT Output - EXH", amount: 900000 }],
           vat_pos_total: 900000,
           vat_total: 5100000,
           levy: 140000,
@@ -235,11 +235,11 @@ const MIXED_TANKHILL_PACK = {
   },
 }
 
-const LEGACY_TANKHILL_2026_12_18_PACK = {
+const LEGACY_EXAMPLE_2026_12_18_PACK = {
   version: 3,
   revision: 1,
   currency: "UGX",
-  property_name: "Tankhill Inn By SEB",
+  property_name: "Example Hotel",
   business_date: "2026-12-18",
   erp_tax_managed: true,
   gl_control_tieout: { status: "Balanced", in_balance: true, total_variance: 0 },
@@ -269,9 +269,9 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
     vi.unstubAllGlobals()
   })
 
-  it("renders Tankhill AUDIT-2026-12-18 mixed pack with status pill, Totals tfoot, Posted/Estimated sub-line, disclosure & LHT conduit tooltip/footnote", () => {
+  it("renders Example Hotel AUDIT-2026-12-18 mixed pack with status pill, Totals tfoot, Posted/Estimated sub-line, disclosure & LHT conduit tooltip/footnote", () => {
     const html = renderToStaticMarkup(
-      <StructuredPack p={MIXED_TANKHILL_PACK} printedBy="Night Auditor" selected={0} />,
+      <StructuredPack p={MIXED_EXAMPLE_PACK} printedBy="Night Auditor" selected={0} />,
     )
     const doc = new DOMParser().parseFromString(html, "text/html")
     const heading = [...doc.querySelectorAll("h4")].find((el) => el.textContent?.includes("PMS sales by type"))
@@ -306,8 +306,8 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
     await act(async () => {
       root.render(
         <PmsSalesByTypeTable
-          rows={MIXED_TANKHILL_PACK.pms_sales_by_type}
-          taxDetermination={MIXED_TANKHILL_PACK.tax_determination}
+          rows={MIXED_EXAMPLE_PACK.pms_sales_by_type}
+          taxDetermination={MIXED_EXAMPLE_PACK.tax_determination}
           currency="UGX"
         />,
       )
@@ -316,7 +316,7 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
     const roomToggle = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Room"))
     expect(roomToggle).toBeTruthy()
     expect(roomToggle!.getAttribute("aria-expanded")).toBe("false")
-    expect(host.textContent).not.toContain("ACC-SINV-2026-00075")
+    expect(host.textContent).not.toContain("ACC-SINV-2026-00002")
 
     await act(async () => {
       roomToggle!.click()
@@ -324,18 +324,18 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
     expect(roomToggle!.getAttribute("aria-expanded")).toBe("true")
     const drillRow = host.querySelector("tr.print\\:hidden")
     expect(drillRow).toBeTruthy()
-    const invLink = drillRow!.querySelector('a[href="/app/sales-invoice/ACC-SINV-2026-00075"]')
+    const invLink = drillRow!.querySelector('a[href="/app/sales-invoice/ACC-SINV-2026-00002"]')
     expect(invLink).toBeTruthy()
-    expect(invLink!.textContent).toContain("ACC-SINV-2026-00075")
-    expect(drillRow!.textContent).toContain("FOLIO-2026-02960")
-    expect(drillRow!.textContent).toContain("VAT 18% Inclusive - THI")
+    expect(invLink!.textContent).toContain("ACC-SINV-2026-00002")
+    expect(drillRow!.textContent).toContain("FOLIO-2026-00009")
+    expect(drillRow!.textContent).toContain("VAT 18% Inclusive - EXH")
     expect(drillRow!.textContent).toContain("Showing first 2 of 215 folios.")
 
     await act(async () => {
       roomToggle!.click()
     })
     expect(roomToggle!.getAttribute("aria-expanded")).toBe("false")
-    expect(host.textContent).not.toContain("ACC-SINV-2026-00075")
+    expect(host.textContent).not.toContain("ACC-SINV-2026-00002")
   })
 
   it("fails closed on unresolved tax rows: shows Tax Unresolved pill, em-dash (never 0) in Net/VAT & Totals, error callout & HSP-NA-TAX-002 drill-down", async () => {
@@ -353,7 +353,7 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
         unresolved_gross: 250000,
         folios: [
           {
-            folio: "FOLIO-2026-02999",
+            folio: "FOLIO-2026-00010",
             room: "109",
             guest_name: "Corporate Guest",
             customer: "Missing Tax Rule Ltd",
@@ -409,7 +409,7 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
     // Expand drill-down to inspect HSP-NA-TAX-002
     const toggle = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Room"))!
     await act(async () => toggle.click())
-    expect(host.textContent).toContain("FOLIO-2026-02999")
+    expect(host.textContent).toContain("FOLIO-2026-00010")
     expect(host.textContent).toContain("HSP-NA-TAX-002")
   })
 
@@ -433,8 +433,8 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
   })
 
   it("detects legacy frozen bridged AUDIT-2026-12-18 snapshot without mutating figures and gates Rebuild audit pack on can_rebuild", async () => {
-    expect(isLegacyUnrebuiltTaxPack(LEGACY_TANKHILL_2026_12_18_PACK)).toBe(true)
-    expect(isLegacyUnrebuiltTaxPack(MIXED_TANKHILL_PACK)).toBe(false)
+    expect(isLegacyUnrebuiltTaxPack(LEGACY_EXAMPLE_2026_12_18_PACK)).toBe(true)
+    expect(isLegacyUnrebuiltTaxPack(MIXED_EXAMPLE_PACK)).toBe(false)
     expect(
       isLegacyUnrebuiltTaxPack({
         version: 3,
@@ -445,25 +445,25 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
 
     // Authorized user (can_rebuild: true) sees amber Legacy snapshot banner + Rebuild audit pack trigger
     auditPack.mockResolvedValue({
-      audit: "AUDIT-2026-12-18-Tankhill Inn By SEB",
+      audit: "AUDIT-2026-12-18-Example Hotel",
       run: { status: "Completed" },
       has_pack: true,
       can_rebuild: true,
-      pack: LEGACY_TANKHILL_2026_12_18_PACK,
+      pack: LEGACY_EXAMPLE_2026_12_18_PACK,
     })
     rebuildAuditPack.mockResolvedValue({
-      audit: "AUDIT-2026-12-18-Tankhill Inn By SEB",
+      audit: "AUDIT-2026-12-18-Example Hotel",
       run: { status: "Completed" },
       has_pack: true,
       can_rebuild: true,
-      pack: MIXED_TANKHILL_PACK,
+      pack: MIXED_EXAMPLE_PACK,
     })
     vi.spyOn(window, "prompt").mockReturnValue("Backfill historical VAT breakdown")
 
     await act(async () => {
       root.render(
         <MemoryRouter>
-          <AuditPackView audit="AUDIT-2026-12-18-Tankhill Inn By SEB" />
+          <AuditPackView audit="AUDIT-2026-12-18-Example Hotel" />
         </MemoryRouter>,
       )
     })
@@ -478,7 +478,7 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
       rebuildBtn!.click()
     })
     expect(rebuildAuditPack).toHaveBeenCalledWith(
-      "AUDIT-2026-12-18-Tankhill Inn By SEB",
+      "AUDIT-2026-12-18-Example Hotel",
       "Backfill historical VAT breakdown",
     )
     expect(host.textContent).toContain("673,072")
@@ -487,16 +487,16 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
 
     // Unauthorized user (can_rebuild: false) sees Legacy snapshot notice but NO Rebuild audit pack button
     auditPack.mockResolvedValue({
-      audit: "AUDIT-2026-12-18-Tankhill Inn By SEB",
+      audit: "AUDIT-2026-12-18-Example Hotel",
       run: { status: "Completed" },
       has_pack: true,
       can_rebuild: false,
-      pack: LEGACY_TANKHILL_2026_12_18_PACK,
+      pack: LEGACY_EXAMPLE_2026_12_18_PACK,
     })
     await act(async () => {
       root.render(
         <MemoryRouter key="no-rebuild">
-          <AuditPackView audit="AUDIT-2026-12-18-Tankhill Inn By SEB" />
+          <AuditPackView audit="AUDIT-2026-12-18-Example Hotel" />
         </MemoryRouter>,
       )
     })
@@ -535,7 +535,7 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
 
   it("renders upgraded Manager's Report Taxes & levies rows including Posted/Estimated split, Total Property VAT, Local Hotel Tax, and em-dash for unresolved nulls", () => {
     const html = renderToStaticMarkup(
-      <StructuredPack p={MIXED_TANKHILL_PACK} printedBy="Night Auditor" selected={2} />,
+      <StructuredPack p={MIXED_EXAMPLE_PACK} printedBy="Night Auditor" selected={2} />,
     )
     const doc = new DOMParser().parseFromString(html, "text/html")
     const heading = [...doc.querySelectorAll("h4")].find((el) => el.textContent === "Taxes & levies")
@@ -579,7 +579,7 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
     // 1. isLegacyUnrebuiltTaxPack rejects partial-null pre-v2 rows
     expect(
       isLegacyUnrebuiltTaxPack({
-        ...LEGACY_TANKHILL_2026_12_18_PACK,
+        ...LEGACY_EXAMPLE_2026_12_18_PACK,
         pms_sales_by_type: [
           { type: "room", net: 100000, vat: null, levy: 0, gross: 100000 },
         ],
@@ -612,7 +612,7 @@ describe("PR 3 PmsSalesByTypeTable rendering, drill-down, fail-closed, legacy ba
         p={{
           version: 3,
           currency: "USD",
-          property_name: "City Hotel",
+          property_name: "Example Hotel",
           business_date: "2026-12-18",
           audit_report: {
             periods: [
