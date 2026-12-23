@@ -156,7 +156,7 @@ vi.mock("../../lib/money", async (original) => {
 vi.mock("../../lib/auth", () => ({
   useAuth: () => ({
     status: "authed",
-    user: "akampurira@tankhillinn.com",
+    user: "desk@example.test",
     roles: ["Front Desk"],
     proformaDeliveryOnly: false,
   }),
@@ -298,7 +298,7 @@ describe("K-UX-1 P2-01: Default room type skips cheaper Conference Room", () => 
     render(
       <QuickReservationDialog
         initial={{ date: "2026-12-15", nights: 1 }}
-        viewer="akampurira@tankhillinn.com"
+        viewer="desk@example.test"
         onClose={() => {}}
         onBooked={() => {}}
       />,
@@ -527,7 +527,7 @@ describe("K-UX-1 P2-04 & P2-09 (RoomLine): Rate strip layout, selected state, st
     render(
       <QuickReservationDialog
         initial={{ date: "2026-12-15", nights: 2 }}
-        viewer="akampurira@tankhillinn.com"
+        viewer="desk@example.test"
         onClose={() => {}}
         onBooked={() => {}}
       />,
@@ -572,7 +572,7 @@ describe("K-UX-1 P2-04 & P2-09 (RoomLine): Rate strip layout, selected state, st
     render(
       <QuickReservationDialog
         initial={{ date: "2026-12-15", nights: 1, guest_name: "Grace Nabirye" }}
-        viewer="akampurira@tankhillinn.com"
+        viewer="desk@example.test"
         onClose={() => {}}
         onBooked={() => {}}
       />,
@@ -620,7 +620,7 @@ describe("K-UX-1 P2-04 & P2-09 (RoomLine): Rate strip layout, selected state, st
     render(
       <QuickReservationDialog
         initial={{ date: "2026-12-15", nights: 1, guest_name: "Grace Nabirye" }}
-        viewer="akampurira@tankhillinn.com"
+        viewer="desk@example.test"
         onClose={() => {}}
         onBooked={() => {}}
       />,
@@ -1006,7 +1006,7 @@ describe("K-UX-1 P3-01 & P3-08: Empty Salutation hidden & More details chevron r
     render(
       <QuickReservationDialog
         initial={{ date: "2026-12-15", nights: 1 }}
-        viewer="akampurira@tankhillinn.com"
+        viewer="desk@example.test"
         onClose={() => {}}
         onBooked={() => {}}
       />,
