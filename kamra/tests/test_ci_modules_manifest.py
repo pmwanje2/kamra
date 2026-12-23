@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import textwrap
@@ -81,6 +82,96 @@ class TestCiModulesManifest(unittest.TestCase):
 					self.assertNotEqual(result.returncode, 0)
 					self.assertIn("00-core.txt", result.stderr)
 					self.assertFalse((bench / "bench-called").exists())
+
+	def run_module_step(self, modules, stub):
+		"""Run the workflow step on a small manifest; `stub` is the body of a fake `bench`.
+
+		The stub sees the module name in $m. Returns the finished process and the
+		modules `bench` was called for, in order.
+		"""
+		workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+		step = workflow.split("name: Run the night audit, ledger and scheduled-audit unit tests", 1)[1]
+		script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+		with tempfile.TemporaryDirectory() as work:
+			bench = Path(work) / "frappe-bench"
+			manifests = bench / "apps/kamra/kamra/tests/ci_modules.d"
+			manifests.mkdir(parents=True)
+			(manifests / "00-core.txt").write_text("\n".join(modules) + "\n")
+			bin_dir = Path(work) / "bin"
+			bin_dir.mkdir()
+			fake = bin_dir / "bench"
+			fake.write_text(
+				"#!/usr/bin/env bash\n"
+				'm="${*: -1}"; m="${m#kamra.tests.}"\n'
+				'echo "$m" >> "$CALLS"\n' + textwrap.dedent(stub)
+			)
+			fake.chmod(0o755)
+			calls = Path(work) / "calls"
+			calls.touch()
+			result = subprocess.run(
+				["bash", "-e", "-c", script],
+				cwd=work,
+				capture_output=True,
+				text=True,
+				check=False,
+				env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "CALLS": str(calls)},
+			)
+			return result, calls.read_text().split()
+
+	def test_loop_runs_every_module_and_lists_all_failures(self):
+		modules = ["test_a_pass", "test_b_failed", "test_c_no_summary", "test_d_pass"]
+		result, called = self.run_module_step(
+			modules,
+			"""
+			case "$m" in
+				test_b_failed) echo "FAILED (failures=1)"; exit 1 ;;
+				test_c_no_summary) echo "Ran 0 tests"; exit 0 ;;
+				*) echo OK ;;
+			esac
+			""",
+		)
+		self.assertEqual(called, modules)
+		self.assertNotEqual(result.returncode, 0)
+		# the fake bench never prints a module name, so these come from the final list
+		printed = result.stdout + result.stderr
+		for name in ("test_b_failed", "test_c_no_summary"):
+			self.assertIn(name, printed)
+		for name in ("test_a_pass", "test_d_pass"):
+			self.assertNotIn(name, printed)
+
+	def test_loop_fails_each_kind_of_bad_module(self):
+		cases = {
+			"dies after printing OK": "echo OK; exit 1",
+			"another runner printed OK": 'echo OK; echo "FAILED (errors=1)"',
+			"FAILED before the OK of another runner": 'echo "FAILED (errors=1)"; echo OK',
+			"no summary line": "echo 'Ran 3 tests'",
+			"no output": ":",
+			"unexpected successes": "echo 'OK (unexpected successes=1)'",
+		}
+		for label, bad in cases.items():
+			with self.subTest(label):
+				result, called = self.run_module_step(
+					["test_bad", "test_last"], f'if [ "$m" = test_bad ]; then {bad}; else echo OK; fi\n'
+				)
+				self.assertEqual(called, ["test_bad", "test_last"])
+				self.assertNotEqual(result.returncode, 0)
+				self.assertIn("test_bad", result.stdout + result.stderr)
+				self.assertNotIn("test_last", result.stdout + result.stderr)
+
+	def test_loop_passes_when_every_module_passes(self):
+		modules = ["test_a", "test_b", "test_c"]
+		result, called = self.run_module_step(
+			modules,
+			"""
+			case "$m" in
+				test_b) echo "OK (skipped=1)" ;;
+				test_c) echo "OK (expected failures=2, skipped=1)" ;;
+				*) echo OK ;;
+			esac
+			""",
+		)
+		self.assertEqual(called, modules)
+		self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 	def test_payload(self):
 		raw = (FIXTURES / "period_payload.v1.json").read_bytes()
