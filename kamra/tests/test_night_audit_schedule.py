@@ -435,6 +435,27 @@ class NightAuditScheduleTestCase(AuditTestCase):
 			with self.subTest(include_gl=include_gl, session=session, expected=expected):
 				self.assertEqual(self.alert.call_count, expected)
 
+	def test_a_new_or_changed_closing_failure_alerts_again(self):
+		till = dict(key="open_tills", title="Tills", action="Close till", count=1,
+		            items=[{"session": "UT-OPE-1", "source": "outlet"}])
+		failed = []
+		exists, get_all = frappe.db.exists, frappe.get_all
+
+		def has_pos(doctype, name=None, *args, **kwargs):
+			return (doctype, name) == ("DocType", "POS Closing Entry") or exists(doctype, name, *args, **kwargs)
+
+		def read(doctype, *args, **kwargs):
+			return list(failed) if doctype == "POS Closing Entry" else get_all(doctype, *args, **kwargs)
+
+		with patch.object(frappe.db, "exists", side_effect=has_pos), patch.object(frappe, "get_all", side_effect=read):
+			for error, expected in ((None, 1), (None, 1), ("Flour is short", 2), ("Flour is short", 2), ("Sugar is short", 3)):
+				failed[:] = [frappe._dict(name="UT-CLO-1", pos_opening_entry="UT-OPE-1", error_message=error)] if error else []
+				na_mod.record_run(PROP_A, "Scheduled", lambda: na_mod.hold_and_alert(PROP_A, YESTERDAY, [till]))
+				with self.subTest(error=error, expected=expected):
+					self.assertEqual(self.alert.call_count, expected)
+					self.assertIn(error or "Tills: 1", self.alert.call_args.args[-1])
+		self.assertIn("Sugar is short", self.logs()[-1].message)
+
 	def test_bridge_refusal_code_is_in_precheck_hold(self):
 		payload = {"status": "Variance", "controls": [{"status": "Variance"}], "category": "2",
 		           "approvable": True, "error_code": "HSP-NA-GL-004"}
