@@ -282,16 +282,25 @@ jobs:
           ' apps/kamra/kamra/tests/ci_modules.d/*.txt)
           if [[ -z "$modules" ]]; then echo "Empty CI module manifest" >&2; exit 1; fi
           mapfile -t module_list <<< "$modules"
+          # run every module, so one failure does not hide the ones after it
+          failed=()
           for m in "${module_list[@]}"; do
+            rc=0
             bench --site test.localhost run-tests --module kamra.tests.$m \
-              2>&1 | tee "$m.out"
+              2>&1 | tee "$m.out" || rc=$?
             # known bugs are pinned as expected failures and a few tests skip
             # by design, so OK may carry those counts
-            grep -qE "^OK( \(((expected failures|skipped)=[0-9]+(, )?)+\))?$" "$m.out" || exit 1
+            grep -qE "^OK( \(((expected failures|skipped)=[0-9]+(, )?)+\))?$" "$m.out" || rc=1
             # a module can print one summary per test runner (integration
             # and siteless): any FAILED summary fails it, whatever else is OK
-            if grep -qE "^FAILED" "$m.out"; then exit 1; fi
+            if grep -qE "^FAILED" "$m.out"; then rc=1; fi
+            if [[ $rc -ne 0 ]]; then failed+=("$m"); fi
           done
+          if [[ ${#failed[@]} -gt 0 ]]; then
+            echo "Failed modules (${#failed[@]} of ${#module_list[@]}):" >&2
+            printf '  %s\n' "${failed[@]}" >&2
+            exit 1
+          fi
 
       - name: Run front desk approval tests
         working-directory: frappe-bench
