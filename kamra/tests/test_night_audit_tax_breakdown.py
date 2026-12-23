@@ -8,7 +8,7 @@ Covers SAP S/4HANA + OPERA Cloud 1:1 backend contract:
   Tier 1b HRR Journal Entry, Tier 2 ERP Tax Rule + Item Tax Template (including 0% exempt
   vs unresolved distinction), same-day void cancellation, Room Levy conduit vs taxable,
   closed-bill credit notes, and bounded Day folio drill-down.
-- Tankhill AUDIT-2026-12-18 acceptance figures: 794,225 Room (18% incl.) + 2,000 LHT
+- Example Hotel AUDIT-2026-12-18 acceptance figures: 794,225 Room (18% incl.) + 2,000 LHT
   -> 673,072 Net + 121,153 VAT + 2,000 Room levy = 796,225 Gross (exact).
 - audit_pack_details.pms_sales_by_type + pack_warnings, audit_report._period taxes,
   night_audit.build_pack / _strip_figures RBAC / _render_audit_pack_pdf_html, and
@@ -142,7 +142,7 @@ from kamra import audit_pack_details, audit_report, dashboards, erp_bridge, nigh
 def _line(
 	name: str,
 	*,
-	folio: str = "FOLIO-2026-02960",
+	folio: str = "FOLIO-2026-00009",
 	room: str = "107",
 	guest_name: str = "Guest A",
 	posting_date: str = "2026-12-18",
@@ -176,13 +176,13 @@ def _line(
 
 def _tax_entry(
 	*,
-	folio: str = "FOLIO-2026-02960",
-	customer: str = "Walk-In Guest - THI",
+	folio: str = "FOLIO-2026-00009",
+	customer: str = "Walk-In Guest - EXH",
 	tax_status: str = "estimated",
 	source: str = "erp_tax_rule",
 	erp_document_type: str | None = None,
 	erp_document: str | None = None,
-	tax_template: str | None = "VAT 18% Inclusive - THI",
+	tax_template: str | None = "VAT 18% Inclusive - EXH",
 	tax_label: str = "VAT 18%",
 	effective_rate: float = 18.0,
 	inclusive: int = 1,
@@ -204,14 +204,14 @@ def _tax_entry(
 		"tax_template": tax_template,
 		"tax_label": tax_label,
 		"item_code": "HOTEL-ROOM-NIGHT",
-		"item_tax_template": "Uganda VAT 18% - THI",
+		"item_tax_template": "Uganda VAT 18% - EXH",
 		"inclusive": inclusive,
 		"effective_rate": effective_rate,
 		"is_levy_conduit": is_levy_conduit,
 		"posted_net": posted_net,
 		"posted_vat": posted_vat,
 		"posted_gross": posted_gross,
-		"tax_accounts": [{"account": "VAT Output - THI", "rate": effective_rate}] if effective_rate else [],
+		"tax_accounts": [{"account": "VAT Output - EXH", "rate": effective_rate}] if effective_rate else [],
 		"error_code": error_code,
 		"error_message": error_message,
 	}
@@ -220,8 +220,8 @@ def _tax_entry(
 def _breakdown(lines: dict, **overrides) -> dict:
 	base = {
 		"schema_version": 1,
-		"property": "Tankhill Inn By SEB",
-		"company": "Tankhill Inn Limited",
+		"property": "Example Hotel",
+		"company": "Example Hotel Ltd",
 		"currency": "UGX",
 		"precision": 0,
 		"as_of_date": "2026-12-18",
@@ -233,7 +233,7 @@ def _breakdown(lines: dict, **overrides) -> dict:
 			"label": "VAT 18%",
 			"rate": 18.0,
 			"inclusive": 1,
-			"template": "VAT 18% Inclusive - THI",
+			"template": "VAT 18% Inclusive - EXH",
 		},
 		"lines": lines,
 	}
@@ -241,29 +241,41 @@ def _breakdown(lines: dict, **overrides) -> dict:
 	return base
 
 
+def _folio_lines_sql(rows: list):
+	"""Answer the report's folio-line query with `rows` and leave every other query alone.
+
+	On a bench the report also loads DocType metadata through `frappe.db.sql`."""
+	real_sql = frappe.db.sql
+
+	def sql(query, *args, **kwargs):
+		return rows if "FROM `tabFolio Charge` fc" in str(query) else real_sql(query, *args, **kwargs)
+
+	return sql
+
+
 class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 	def _mod(self):
 		return importlib.import_module("kamra.audit_tax_basis")
 
-	def test_tankhill_2026_12_18_exact_vat_and_lht_conservation(self):
-		"""Tankhill AUDIT-2026-12-18: 794,225 Room (18% incl.) + 2,000 LHT = 673,072 Net + 121,153 VAT + 2,000 Levy."""
+	def test_example_hotel_2026_12_18_exact_vat_and_lht_conservation(self):
+		"""Example Hotel AUDIT-2026-12-18: 794,225 Room (18% incl.) + 2,000 LHT = 673,072 Net + 121,153 VAT + 2,000 Levy."""
 		mod = self._mod()
 		raw = [
-			_line("FC-149", folio="FOLIO-2026-01403", room="110", guest_name="Guest 110", amount=290333.0),
-			_line("FC-178", folio="FOLIO-2026-02896", room="104", guest_name="Guest 104", amount=255892.0),
-			_line("FC-181", folio="FOLIO-2026-02960", room="107", guest_name="Murungi Shallot", amount=248000.0),
+			_line("FC-1", folio="FOLIO-2026-00001", room="110", guest_name="Guest 110", amount=290333.0),
+			_line("FC-2", folio="FOLIO-2026-00005", room="104", guest_name="Guest 104", amount=255892.0),
+			_line("FC-3", folio="FOLIO-2026-00009", room="107", guest_name="Guest Two", amount=248000.0),
 			_line(
-				"FC-181-LHT",
-				folio="FOLIO-2026-02960",
+				"FC-3-LHT",
+				folio="FOLIO-2026-00009",
 				room="107",
-				guest_name="Murungi Shallot",
+				guest_name="Guest Two",
 				charge_type="Room Levy",
 				sales_type="room",
 				amount=2000.0,
 			),
 			_line(
-				"FC-178-MP",
-				folio="FOLIO-2026-02896",
+				"FC-2-MP",
+				folio="FOLIO-2026-00005",
 				room="104",
 				guest_name="Guest 104",
 				charge_type="Meal Plan",
@@ -272,17 +284,17 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			),
 		]
 		bd = _breakdown({
-			"FC-149": _tax_entry(folio="FOLIO-2026-01403"),
-			"FC-178": _tax_entry(folio="FOLIO-2026-02896"),
-			"FC-181": _tax_entry(folio="FOLIO-2026-02960"),
-			"FC-181-LHT": _tax_entry(
-				folio="FOLIO-2026-02960",
+			"FC-1": _tax_entry(folio="FOLIO-2026-00001"),
+			"FC-2": _tax_entry(folio="FOLIO-2026-00005"),
+			"FC-3": _tax_entry(folio="FOLIO-2026-00009"),
+			"FC-3-LHT": _tax_entry(
+				folio="FOLIO-2026-00009",
 				source="levy_conduit",
 				tax_label="Out of Scope",
 				effective_rate=0.0,
 				is_levy_conduit=1,
 			),
-			"FC-178-MP": _tax_entry(folio="FOLIO-2026-02896"),
+			"FC-2-MP": _tax_entry(folio="FOLIO-2026-00005"),
 		})
 
 		resolved = mod.resolve_charge_lines(raw, bd, places=0, room_levy_taxable=0)
@@ -305,14 +317,14 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		"""Mixed Sales Invoice (Tier 1a), HRR JE (Tier 1b), and open folio (Tier 2) produce exact mixed split + drill-down."""
 		mod = self._mod()
 		raw = [
-			_line("FC-SI", folio="FOLIO-2026-02951", room="104", guest_name="Jane Doe", amount=250000.0),
-			_line("FC-HRR", folio="FOLIO-2026-02955", room="105", guest_name="HRR Guest", amount=118000.0),
-			_line("FC-OPEN", folio="FOLIO-2026-02960", room="107", guest_name="John Smith", amount=248000.0),
+			_line("FC-SI", folio="FOLIO-2026-00007", room="104", guest_name="Guest One", amount=250000.0),
+			_line("FC-HRR", folio="FOLIO-2026-00008", room="105", guest_name="HRR Guest", amount=118000.0),
+			_line("FC-OPEN", folio="FOLIO-2026-00009", room="107", guest_name="Guest Two", amount=248000.0),
 			_line(
 				"FC-OPEN-LHT",
-				folio="FOLIO-2026-02960",
+				folio="FOLIO-2026-00009",
 				room="107",
-				guest_name="John Smith",
+				guest_name="Guest Two",
 				charge_type="Room Levy",
 				sales_type="room",
 				amount=2000.0,
@@ -320,28 +332,28 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		]
 		bd = _breakdown({
 			"FC-SI": _tax_entry(
-				folio="FOLIO-2026-02951",
+				folio="FOLIO-2026-00007",
 				tax_status="posted",
 				source="sales_invoice",
 				erp_document_type="Sales Invoice",
-				erp_document="ACC-SINV-2026-00075",
+				erp_document="ACC-SINV-2026-00002",
 				posted_net=211864.41,
 				posted_vat=38135.59,
 				posted_gross=250000.0,
 			),
 			"FC-HRR": _tax_entry(
-				folio="FOLIO-2026-02955",
+				folio="FOLIO-2026-00008",
 				tax_status="posted",
 				source="hrr_journal",
 				erp_document_type="Journal Entry",
-				erp_document="ACC-JV-2026-00412",
+				erp_document="ACC-JV-2026-00001",
 				posted_net=100000.0,
 				posted_vat=18000.0,
 				posted_gross=118000.0,
 			),
-			"FC-OPEN": _tax_entry(folio="FOLIO-2026-02960", tax_status="estimated", source="erp_tax_rule"),
+			"FC-OPEN": _tax_entry(folio="FOLIO-2026-00009", tax_status="estimated", source="erp_tax_rule"),
 			"FC-OPEN-LHT": _tax_entry(
-				folio="FOLIO-2026-02960",
+				folio="FOLIO-2026-00009",
 				tax_status="estimated",
 				source="levy_conduit",
 				effective_rate=0.0,
@@ -360,11 +372,11 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		self.assertEqual(room["net"] + room["vat"] + room["levy"], room["gross"])
 
 		folios_by_id = {f["folio"]: f for f in room["folios"]}
-		self.assertEqual(folios_by_id["FOLIO-2026-02951"]["erp_document"], "ACC-SINV-2026-00075")
-		self.assertEqual(folios_by_id["FOLIO-2026-02951"]["tax_status"], "posted")
-		self.assertEqual(folios_by_id["FOLIO-2026-02955"]["erp_document_type"], "Journal Entry")
-		self.assertEqual(folios_by_id["FOLIO-2026-02960"]["tax_status"], "estimated")
-		self.assertEqual(folios_by_id["FOLIO-2026-02960"]["levy"], 2000.0)
+		self.assertEqual(folios_by_id["FOLIO-2026-00007"]["erp_document"], "ACC-SINV-2026-00002")
+		self.assertEqual(folios_by_id["FOLIO-2026-00007"]["tax_status"], "posted")
+		self.assertEqual(folios_by_id["FOLIO-2026-00008"]["erp_document_type"], "Journal Entry")
+		self.assertEqual(folios_by_id["FOLIO-2026-00009"]["tax_status"], "estimated")
+		self.assertEqual(folios_by_id["FOLIO-2026-00009"]["levy"], 2000.0)
 
 	def test_exempt_customer_and_exempt_item_are_estimated_zero_not_unresolved(self):
 		"""Explicit 0% No VAT Tax Rule or 0% Item Tax Template -> estimated VAT=0 (distinct from unresolved)."""
@@ -374,7 +386,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			_line("FC-EXM", folio="FOLIO-EXM", charge_type="Laundry", sales_type="incidental", amount=50000.0),
 		]
 		bd = _breakdown({
-			"FC-DIP": _tax_entry(folio="FOLIO-DIP", tax_template="No VAT - THI", tax_label="No VAT", effective_rate=0.0),
+			"FC-DIP": _tax_entry(folio="FOLIO-DIP", tax_template="No VAT - EXH", tax_label="No VAT", effective_rate=0.0),
 			"FC-EXM": _tax_entry(folio="FOLIO-EXM", tax_label="VAT Exempt", effective_rate=0.0),
 		})
 		resolved = mod.resolve_charge_lines(raw, bd, places=0)
@@ -412,7 +424,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		# Case 1: Bridge unavailable (returns None)
 		frappe.local._kamra_audit_tax_cache = {}
 		with patch.object(erp_bridge, "bridge_call", return_value=None):
-			bd = mod.fetch_tax_breakdown("Tankhill Inn By SEB", "2026-12-18", ["FC-1", "FC-2"])
+			bd = mod.fetch_tax_breakdown("Example Hotel", "2026-12-18", ["FC-1", "FC-2"])
 		self.assertEqual(bd["lines"]["FC-1"]["tax_status"], "unresolved")
 		self.assertEqual(bd["lines"]["FC-1"]["error_code"], "KMR-NA-TAX-001")
 
@@ -429,7 +441,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 				tax_template=None,
 				effective_rate=None,
 				error_code="HSP-NA-TAX-002",
-				error_message="No ERP Tax Rule resolved for customer ACME Ltd",
+				error_message="No ERP Tax Rule resolved for customer Example Company",
 			),
 		})
 		resolved = mod.resolve_charge_lines(raw, bd_partial, places=0)
@@ -536,8 +548,8 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 
 		charge_ids = [f"FC-{i:04d}" for i in range(750)]
 		with patch.object(erp_bridge, "bridge_call", side_effect=fake_bridge):
-			first = mod.fetch_tax_breakdown("Tankhill Inn By SEB", "2026-12-18", charge_ids)
-			second = mod.fetch_tax_breakdown("Tankhill Inn By SEB", "2026-12-18", charge_ids[:50])
+			first = mod.fetch_tax_breakdown("Example Hotel", "2026-12-18", charge_ids)
+			second = mod.fetch_tax_breakdown("Example Hotel", "2026-12-18", charge_ids[:50])
 
 		self.assertEqual([len(c) for c in calls], [500, 250])
 		self.assertEqual(len(first["lines"]), 750)
@@ -579,7 +591,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			patch("kamra.net_basis.missing_si_warnings", return_value=[]),
 			patch("kamra.audit_pack_details.getdate", return_value=types.SimpleNamespace(replace=lambda **kw: "2026-12-01")),
 		):
-			warnings = audit_pack_details.pack_warnings("Tankhill Inn By SEB", "2026-12-18", pack, 1)
+			warnings = audit_pack_details.pack_warnings("Example Hotel", "2026-12-18", pack, 1)
 		codes = {w["code"] for w in warnings}
 		self.assertIn("HSP-NA-TAX-002", codes)
 
@@ -587,13 +599,13 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		"""pms_sales_by_type calls hospitality_kamra.audit_tax_breakdown on bridge sites and keeps standalone untouched."""
 		mod = self._mod()
 		raw_rows = [
-			frappe._dict(_line("FC-181", folio="FOLIO-2026-02960", room="107", guest_name="Murungi Shallot", amount=248000.0)),
+			frappe._dict(_line("FC-3", folio="FOLIO-2026-00009", room="107", guest_name="Guest Two", amount=248000.0)),
 			frappe._dict(
 				_line(
-					"FC-181-LHT",
-					folio="FOLIO-2026-02960",
+					"FC-3-LHT",
+					folio="FOLIO-2026-00009",
 					room="107",
-					guest_name="Murungi Shallot",
+					guest_name="Guest Two",
 					charge_type="Room Levy",
 					sales_type="room",
 					amount=2000.0,
@@ -601,9 +613,9 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			),
 		]
 		bd = _breakdown({
-			"FC-181": _tax_entry(folio="FOLIO-2026-02960"),
-			"FC-181-LHT": _tax_entry(
-				folio="FOLIO-2026-02960",
+			"FC-3": _tax_entry(folio="FOLIO-2026-00009"),
+			"FC-3-LHT": _tax_entry(
+				folio="FOLIO-2026-00009",
 				source="levy_conduit",
 				effective_rate=0.0,
 				is_levy_conduit=1,
@@ -613,13 +625,13 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		with (
 			patch.object(erp_bridge, "is_bridge_active", return_value=True),
 			patch.object(erp_bridge, "bridge_call", return_value=bd) as mock_call,
-			patch.object(frappe.db, "sql", return_value=raw_rows),
+			patch.object(frappe.db, "sql", side_effect=_folio_lines_sql(raw_rows)),
 			patch("kamra.ledger._currency_places", return_value=0),
 			patch("kamra.credit_note_basis.closed_bill_allowances", return_value=[]),
 			patch.object(frappe, "get_cached_doc", return_value=frappe._dict(room_levy_taxable=0, room_levy_label="Local Hotel Tax")),
 		):
 			rows, meta = audit_pack_details.pms_sales_by_type(
-				"Tankhill Inn By SEB",
+				"Example Hotel",
 				"2026-12-18",
 				"2026-12-18",
 				refs=[],
@@ -643,7 +655,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			patch.object(erp_bridge, "bridge_call") as mock_stand_call,
 			patch("kamra.net_basis.for_property", return_value=fake_stand),
 			patch("kamra.net_basis.STANDALONE", "standalone"),
-			patch.object(frappe.db, "sql", return_value=standalone_sql_rows),
+			patch.object(frappe.db, "sql", side_effect=_folio_lines_sql(standalone_sql_rows)),
 			patch("kamra.ledger._currency_places", return_value=0),
 			patch("kamra.credit_note_basis.closed_bill_allowances", return_value=[]),
 		):
@@ -673,7 +685,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			)
 		]
 		meta_mixed = {"status": "mixed", "room_levy_label": "Local Hotel Tax", "room_levy_taxable": 0}
-		pos_taxes = [{"account": "VAT Output - THI", "tax_amount": 24300.0}]
+		pos_taxes = [{"account": "VAT Output - EXH", "tax_amount": 24300.0}]
 		taxes = audit_report._build_period_taxes(sales_mixed, meta_mixed, pos_taxes, places=0)
 		self.assertEqual(taxes["status"], "mixed")
 		self.assertEqual(taxes["vat_pms"], 93967.0)
@@ -712,7 +724,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 		self.assertIn("tax_determination", night_audit.PACK_FIGURE_SECTIONS)
 		pack = {
 			"version": 3,
-			"property": "Tankhill Inn By SEB",
+			"property": "Example Hotel",
 			"business_date": "2026-12-18",
 			"pms_sales_by_type": [{"type": "room", "net": 673072, "vat": 121153, "levy": 2000, "gross": 796225}],
 			"tax_determination": {"version": 2, "status": "estimated", "estimated_gross": 796225},
@@ -725,9 +737,9 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 
 	def test_pdf_renders_status_totals_disclosure_taxes_table_and_unresolved_dash(self):
 		"""Server A4 Landscape PDF renders status, Totals tfoot, disclosure, Taxes & levies, and '—' for unresolved."""
-		run = frappe._dict(name="AUDIT-2026-12-18-THI", property="Tankhill Inn By SEB", business_date="2026-12-18", status="Completed")
+		run = frappe._dict(name="AUDIT-2026-12-18-EXH", property="Example Hotel", business_date="2026-12-18", status="Completed")
 		pack_mixed = {
-			"property_name": "Tankhill Inn By SEB",
+			"property_name": "Example Hotel",
 			"business_date": "2026-12-18",
 			"currency": "UGX",
 			"tax_determination": {
@@ -750,7 +762,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 							"vat_pms": 126950,
 							"vat_pms_posted": 38136,
 							"vat_pms_estimated": 88814,
-							"vat_pos": [{"account": "VAT Output - THI", "amount": 24300}],
+							"vat_pos": [{"account": "VAT Output - EXH", "amount": 24300}],
 							"vat_pos_total": 24300,
 							"vat_total": 151250,
 							"levy": 2000,
@@ -761,7 +773,7 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 				]
 			},
 		}
-		html_mixed = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-18-THI", run, pack_mixed, "landscape")
+		html_mixed = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-18-EXH", run, pack_mixed, "landscape")
 		self.assertIn("Posted + Estimated", html_mixed)
 		self.assertIn("<tfoot>", html_mixed)
 		self.assertIn("UGX 705,275", html_mixed)
@@ -774,13 +786,13 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 
 		# Unresolved pack must render "—" (never "UGX 0") for null Net and VAT
 		pack_unres = {
-			"property_name": "Tankhill Inn By SEB",
+			"property_name": "Example Hotel",
 			"business_date": "2026-12-18",
 			"currency": "UGX",
 			"tax_determination": {"version": 2, "status": "unresolved", "unresolved_count": 1, "unresolved_gross": 250000},
 			"pms_sales_by_type": [{"type": "room", "tax_status": "unresolved", "net": None, "vat": None, "levy": 0, "gross": 250000}],
 		}
-		html_unres = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-18-THI", run, pack_unres, "landscape")
+		html_unres = night_audit._render_audit_pack_pdf_html("AUDIT-2026-12-18-EXH", run, pack_unres, "landscape")
 		self.assertIn("Tax Unresolved", html_unres)
 		self.assertIn('<td class="num">—</td>', html_unres)
 		self.assertNotIn("UGX 0</td><td class=\"num\">UGX 0", html_unres)
@@ -951,20 +963,19 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 
 	def test_standalone_pms_sales_by_type_does_not_append_closed_credit_notes(self):
 		"""Standalone pms_sales_by_type preserves pre-PR behavior and does not append closed-bill credit_note rows."""
-		def fake_sql(query, params=None, as_dict=False):
-			return [
-				frappe._dict(
-					type="room", net=100000.0, vat=18000.0, levy=0.0,
-					discount=0.0, adjustment=0.0, gross=118000.0,
-				)
-			]
+		folio_rows = [
+			frappe._dict(
+				type="room", net=100000.0, vat=18000.0, levy=0.0,
+				discount=0.0, adjustment=0.0, gross=118000.0,
+			)
+		]
 
 		fake_stand = types.SimpleNamespace(
 			mode="standalone", net="fc.amount", vat="IFNULL(fc.gst_amount,0)", joins="", params={}
 		)
 		with (
 			patch.object(erp_bridge, "is_bridge_active", return_value=False),
-			patch.object(frappe.db, "sql", side_effect=fake_sql),
+			patch.object(frappe.db, "sql", side_effect=_folio_lines_sql(folio_rows)),
 			patch("kamra.ledger._currency_places", return_value=0),
 			patch(
 				"kamra.credit_note_basis.closed_bill_allowances",
@@ -1052,14 +1063,14 @@ class TestAuthoritativeNightAuditTaxBreakdown(unittest.TestCase):
 			patch("kamra.net_basis.missing_si_warnings", return_value=[]),
 			patch("kamra.audit_pack_details.getdate", return_value=types.SimpleNamespace(replace=lambda **kw: "2026-12-01")),
 		):
-			warnings = audit_pack_details.pack_warnings("Tankhill Inn By SEB", "2026-12-18", pack, 0)
+			warnings = audit_pack_details.pack_warnings("Example Hotel", "2026-12-18", pack, 0)
 		self.assertTrue(any(w.get("code") == "KMR-NA-TAX-001" for w in warnings), warnings)
 
 	def test_pdf_tax_headers_not_double_escaped_and_kwd_3dp_decimal_footer(self):
 		"""PDF Taxes & levies headers are escaped once (no &amp;amp;) and 3dp KWD formats to 3 decimals."""
-		run = frappe._dict(name="AUDIT-KWD", property="Gulf Hotel", business_date="2026-12-18", status="Completed")
+		run = frappe._dict(name="AUDIT-KWD", property="Example Hotel", business_date="2026-12-18", status="Completed")
 		pack = {
-			"property_name": "Gulf Hotel",
+			"property_name": "Example Hotel",
 			"business_date": "2026-12-18",
 			"currency": "KWD",
 			"tax_determination": {"version": 2, "status": "posted", "room_levy_taxable": 0},

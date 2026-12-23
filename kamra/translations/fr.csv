@@ -3592,18 +3592,6 @@ Meal plan policy,Règle relative aux formules repas
 Rate plan '{0}' is Room Only and cannot include a meal plan.,Le plan tarifaire « {0} » est en chambre seule et ne peut pas inclure de formule repas.
 Rate plan '{0}' requires meal plan '{1}'.,Le plan tarifaire « {0} » impose la formule repas « {1} ».
 The default meal plan for rate plan '{0}' is unavailable at this property.,La formule repas par défaut du plan tarifaire « {0} » est indisponible dans cet établissement.
-Unmatched accounting vouchers,Pièces comptables non rapprochées
-Party,Tiers
-Control account,Compte de contrôle
-Cause,Cause
-Unlinked direct receipt,Encaissement direct non lié
-Manual journal entry,Écriture manuelle
-Amount mismatch,Écart de montant
-Unlinked GL posting,Écriture du grand livre non liée
-Only some unmatched vouchers are shown. Review the full ledger in Accounting.,Seules certaines pièces non rapprochées sont affichées. Consultez le grand livre complet dans Comptabilité.
-"For a receipt without a folio link, cancel and record it on the guest folio, allocate it to an open invoice, or reclassify it to a non-hotel advance account.","Si un encaissement est sans lien avec un folio, annulez-le et enregistrez-le sur le folio du client, affectez-le à une facture ouverte ou reclassez-le dans un compte d’avances hors hôtellerie."
-Compare each voucher with the folio. Ask Finance to correct the source posting and rerun the tie-out.,Comparez chaque pièce au folio. Demandez au service financier de corriger l’écriture d’origine et de relancer le rapprochement.
-"For {date}, {n} accounting GL control bucket(s) have an unexplained variance of {amount}. Inspect unmatched vouchers {vouchers} and tell me how to reconcile each.","Au {date}, {n} groupes de contrôle du grand livre présentent un écart inexpliqué de {amount}. Examinez les pièces non rapprochées {vouchers} et expliquez comment rapprocher chacune."
 Includes {0},Inclut {0}
 Package night lines must move together with their room charge so the bundle and allowance stay intact.,Les lignes d'une nuit en forfait doivent être déplacées avec la chambre afin de préserver l'intégrité du forfait et du crédit.
 Voiding an inclusive package night must reverse the room charge and its included package elements together.,L'annulation d'une nuit en forfait inclus doit contre-passer ensemble la chambre et les prestations incluses.
@@ -3634,3 +3622,62 @@ Tax breakdown could not be determined.,Impossible de déterminer la ventilation 
 Tax breakdown response omitted charge {0}.,La réponse de ventilation fiscale a omis le frais {0}.
 "Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Les frais de point de vente ne peuvent pas être corrigés sur le folio de l'hôtel. Enregistrez le retour de la note au point de vente ou passez un dégrèvement sur le folio.
 "Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",Les frais de point de vente ne peuvent pas être annulés sur le folio de l'hôtel. Enregistrez le retour de la note au point de vente ou passez un dégrèvement sur le folio.
+Allowance,Dégrèvement
+Auditor notes,Notes de l'auditeur
+Billed today,Facturé aujourd'hui
+Billed-ahead room charges,Nuitées facturées d'avance
+Cashier journal,Journal de caisse
+Cashier sessions,Sessions de caisse
+Centre,Centre
+Charges (LHS),Frais (gauche)
+Check,Contrôle
+Checked-out folios,Folios des départs
+Closing,Clôture
+Collections,Encaissements
+Control,Contrôle
+Count,Nombre
+Counted,Compté
+Day,Jour
+Departmental reconciliation,Rapprochement par département
+Departmental revenue,Revenus par département
+Difference,Écart
+Direct tenders,Règlements directs
+Exception,Exception
+Exceptions,Exceptions
+Expected,Attendu
+Front desk,Réception
+GL balance,Solde grand livre
+GL control accounts,Comptes de contrôle du grand livre
+GL control tie-out,Rapprochement de contrôle du grand livre
+Gross,Montant brut
+House postings,Imputations maison
+"Invalid print orientation '{0}'. Choose landscape, portrait, or auto.","Orientation d'impression invalide '{0}'. Choisissez landscape, portrait ou auto."
+Ledger continuity,Continuité des soldes
+MTD,Cumul mensuel
+Metric,Indicateur
+Net,Net
+Night Audit Pack,Dossier d'audit de nuit
+No audit pack was saved for this run.,Aucun dossier d'audit enregistré pour cette exécution.
+Opening,Ouverture
+Outlet payments by mode,Encaissements des points de vente par mode
+Outlet reconciliation,Rapprochement des points de vente
+Outlets,Points de vente
+PMS balance,Solde PMS
+PMS sales by type,Ventes PMS par type
+POS reconciliation mismatches,Écarts de rapprochement PDV
+POS room postings,Imputations PDV aux chambres
+Period,Période
+Posted rate,Tarif comptabilisé
+Receipt detail,Détail des reçus
+Revenue centres,Centres de revenus
+Room charges posted,Nuitées comptabilisées
+Room postings,Imputations aux chambres
+Settlements (RHS),Règlements (droite)
+Stay date,Date de séjour
+Till reconciliation,Rapprochement de caisse
+Time,Heure
+Total variance,Écart total
+Txns,Opérations
+Unexplained,Inexpliqué
+Unmatched GL vouchers,Pièces du grand livre non rapprochées
+Voucher type,Type de bon

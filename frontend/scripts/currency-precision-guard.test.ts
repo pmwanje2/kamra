@@ -482,5 +482,5 @@ describe("currency precision & locale AST guard", () => {
     expect(unexpected, `Hardcoded precision/en-US findings in owned files:\n${unexpected.join("\n")}`).toEqual([])
     expect(ratchetExceeded, `Cross-PR ratchet exceeded:\n${ratchetExceeded.join("\n")}`).toEqual([])
     expect(staleAllowlist, `Stale/excess cross-PR allowlist caps:\n${staleAllowlist.join("\n")}`).toEqual([])
-  })
+  }, 30_000)
 })

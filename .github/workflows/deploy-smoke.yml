@@ -109,11 +109,15 @@ jobs:
       ADMIN_PASSWORD: ci-smoke-password-1
       INSTALL_DIR: /opt/kamra
       KAMRA_BUILD: "1"
-      # Bake the PR's own kamra code into the image
-      KAMRA_GIT_URL: https://github.com/${{ github.event.pull_request.head.repo.full_name || github.repository }}
-      KAMRA_BRANCH: ${{ github.head_ref || github.ref_name }}
+      # Bake the checked-out commit (a PR: merged with its base) into the image.
+      # Building from the checkout needs no access to the repository, so it
+      # also works while the repository is private.
+      KAMRA_GIT_URL: ${{ github.workspace }}
+      KAMRA_BRANCH: HEAD
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Free disk space
         run: |

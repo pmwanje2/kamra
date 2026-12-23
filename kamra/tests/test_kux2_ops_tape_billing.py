@@ -76,7 +76,7 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 			return []
 
 		res = _AttrDict(
-			name="RES-1", property="Tankhill Inn By SEB", room="JS-102",
+			name="RES-1", property="Example Hotel", room="JS-102",
 			room_type="JS", status=res_status, check_in_date=ci, check_out_date=co,
 		)
 		frappe_stub = SimpleNamespace(
@@ -199,8 +199,8 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 				return self
 
 		res_row = _AttrDict(
-			name="RES-CORP", property="Tankhill Inn By SEB",
-			guest="GST-1", company="Leo Africa Institute",
+			name="RES-CORP", property="Example Hotel",
+			guest="GST-1", company="Example Company",
 			group_booking=None, pays_own_charges=0,
 			**(res_extra or {}),
 		)
@@ -251,7 +251,7 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 			"now_datetime": lambda: "2026-12-10 10:00:00",
 			"_window_key": lambda reservation=None, group_booking=None: {"reservation": reservation},
 			"next_window": lambda key, prop, start=2, for_update=False: start,
-			"_company_credit": lambda company: company == "Leo Africa Institute" and bool(credit_allowed),
+			"_company_credit": lambda company: company == "Example Company" and bool(credit_allowed),
 			"existing_company_folio": lambda res, for_update=False: None,
 			"_recalculate": lambda doc: None,
 		}
@@ -270,7 +270,7 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 			name = ns["open_window"](reservation="RES-CORP", window_no=2)
 			self.assertEqual(name, "FOLIO-W2")
 			self.assertEqual(inserted[-1]["payee_type"], "Company")
-			self.assertEqual(inserted[-1]["payee_company"], "Leo Africa Institute")
+			self.assertEqual(inserted[-1]["payee_company"], "Example Company")
 			self.assertEqual(inserted[-1]["folio_type"], "Company")
 			self.assertEqual(inserted[-1]["payment_method"], "Company Credit")
 
@@ -299,10 +299,10 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 			# Explicit caller choice (e.g. + Window UI) still links Company under Nothing policy
 			ns["open_window"](
 				reservation="RES-CORP", window_no=3,
-				payee_type="Company", payee_company="Leo Africa Institute",
+				payee_type="Company", payee_company="Example Company",
 			)
 			self.assertEqual(inserted[-1]["payee_type"], "Company")
-			self.assertEqual(inserted[-1]["payee_company"], "Leo Africa Institute")
+			self.assertEqual(inserted[-1]["payee_company"], "Example Company")
 
 		# P1-2: Under Nothing policy WITH explicit Company Billing Rule(pay_by="Company"), W2 auto-links
 		ns_rule, inserted_rule, mods_rule = self._run_open_window_harness(
@@ -313,7 +313,7 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 		with patch.dict(sys.modules, mods_rule):
 			ns_rule["open_window"](reservation="RES-CORP", window_no=2)
 			self.assertEqual(inserted_rule[-1]["payee_type"], "Company")
-			self.assertEqual(inserted_rule[-1]["payee_company"], "Leo Africa Institute")
+			self.assertEqual(inserted_rule[-1]["payee_company"], "Example Company")
 
 		# P1-2: Non-credit company with no billing rules pays nothing -> W2 stays Guest
 		ns_nocred, inserted_nocred, mods_nocred = self._run_open_window_harness(
@@ -337,8 +337,8 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 
 	def test_p2_4_latest_folio_proforma_includes_stay_date_on_lines(self):
 		payload = {
-			"property": {"legal_name": "SEB HOTEL MUYENGA LTD", "currency": "UGX"},
-			"guest": {"name": "David Okello"},
+			"property": {"legal_name": "Example Hotel Ltd", "currency": "UGX"},
+			"guest": {"name": "Guest Two"},
 			"folio": {"name": "FOLIO-1", "payments_total": 0, "charges": []},
 			"stay": {
 				"reservation": "RES-1", "room": "102", "room_number": "102",
@@ -362,7 +362,7 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 		frappe_stub = SimpleNamespace(
 			db=SimpleNamespace(
 				get_value=lambda dt, filt, fields=None, as_dict=False, order_by=None, **kw: (
-					"Tankhill Inn By SEB" if dt == "Folio" else pf_row
+					"Example Hotel" if dt == "Folio" else pf_row
 				),
 			),
 		)
@@ -403,8 +403,8 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 		def fake_get_value(dt, name, fields=None, as_dict=False, **kw):
 			if dt == "Reservation":
 				row = _AttrDict(
-					name=name, property="Tankhill Inn By SEB", status="Checked Out",
-					company="Leo Africa Institute", group_booking=None, pays_own_charges=0,
+					name=name, property="Example Hotel", status="Checked Out",
+					company="Example Company", group_booking=None, pays_own_charges=0,
 				)
 				if isinstance(fields, str):
 					return row.get(fields)
@@ -436,7 +436,7 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 			"DAYS": ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"),
 			"assert_record_access": lambda *a, **kw: None,
 			"assert_property_access": lambda *a, **kw: None,
-			"_resolve_routing_scope": lambda res, gb: ("Tankhill Inn By SEB", {"reservation": res}),
+			"_resolve_routing_scope": lambda res, gb: ("Example Hotel", {"reservation": res}),
 			"_serialize_instruction": lambda doc: dict(doc),
 			"line_code": lambda ct, tc=None: tc,
 			"code_charge_type": lambda tc: None,
@@ -487,8 +487,8 @@ class TestKux2OpsTapeBillingSiteless(unittest.TestCase):
 		_load_functions("api.py", ("_proforma_pdf",), ns)
 
 		payload = {
-			"property": {"legal_name": "SEB HOTEL MUYENGA LTD", "currency": "UGX", "address": "Kampala"},
-			"guest": {"name": "David Okello"},
+			"property": {"legal_name": "Example Hotel Ltd", "currency": "UGX", "address": "Kampala"},
+			"guest": {"name": "Guest Two"},
 			"folio": {"name": "FOLIO-1", "payments_total": 0, "charges": []},
 			"stay": {"reservation": "RES-1", "room_number": "102", "room_type_name": "Junior Suite",
 			         "check_in": "2026-12-10", "check_out": "2026-12-12"},
@@ -541,7 +541,7 @@ if _real_frappe is not None:
 	)
 
 	PROP_KUX2 = "UT KUX2 Ops Tape Billing"
-	CORP_KUX2 = "UT Leo Africa Institute"
+	CORP_KUX2 = "UT Example Company"
 
 	class TestKux2OpsTapeBillingBench(AuditTestCase):
 		"""Real Frappe v16 + MariaDB 11.8.9 bench tests for K-UX-2."""
@@ -828,8 +828,8 @@ if _real_frappe is not None:
 			_real_frappe.db.set_value("Folio", folio, "status", "Closed")
 			fiscal = {
 				"state": "fiscalised",
-				"sales_invoice": "ACC-SINV-2026-00046",
-				"fdn": "322000123456",
+				"sales_invoice": "ACC-SINV-2026-00001",
+				"fdn": "100000000001",
 				"verification_code": "V-CODE-1",
 				"sandbox": False,
 				"charges_tax": True,
@@ -838,10 +838,10 @@ if _real_frappe is not None:
 			with patch("kamra.fiscal.fiscal_status", return_value=fiscal), patch.object(
 				_kamra_api,
 				"_resolve_accounting_invoice",
-				return_value=(_real_frappe._dict(name="ACC-SINV-2026-00046"), None, "submitted"),
+				return_value=(_real_frappe._dict(name="ACC-SINV-2026-00001"), None, "submitted"),
 			):
 				ctx = _kamra_api.checkout_context(res.name)
 			row = next(f for f in ctx["folios"] if f["folio"] == folio)
 			self.assertEqual(row["receipt_details"][p1], {"mode": "Cash", "amount": 438147.0})
 			self.assertEqual(row["receipt_details"][p2], {"mode": "Card", "amount": 438147.0})
-			self.assertEqual(row["fiscal_fdn"], "322000123456")
+			self.assertEqual(row["fiscal_fdn"], "100000000001")

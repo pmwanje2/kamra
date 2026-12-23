@@ -40,7 +40,7 @@ class TestBridgeQuoteTaxDisplay(AuditTestCase):
 		return result
 
 	def check_estimate(self, amount, expected, **options):
-		result = self.quote(amount, **options)
+		result = self.quote(amount, room_levy_per_night=0, **options)
 		self.assertEqual(result["day_use"], options.get("day_use", False))
 		self.assertEqual(result["amount_after_tax"], amount)
 		self.assertNotIn("levy_display", result)
@@ -63,7 +63,8 @@ class TestBridgeQuoteTaxDisplay(AuditTestCase):
 		self.check_estimate(100_000, 18_000, inclusive=False)
 
 	def test_percentage_levy(self):
-		result = self.quote(100_000, room_levy_percent=2)
+		# a levy added on top of the rate, not Uganda's default carved out of it
+		result = self.quote(100_000, room_levy_percent=2, room_levy_per_night=0, room_levy_inclusive=0)
 		self.assertEqual(result["room_levy"], 2_000)
 		self.assertEqual(result["levy_display"], {"label": "Local Hotel Tax", "amount": 2000})
 
@@ -73,10 +74,18 @@ class TestBridgeQuoteTaxDisplay(AuditTestCase):
 		self.assertEqual(result["levy_display"], {"label": "Local Hotel Tax", "amount": 500})
 
 	def test_standalone(self):
-		result = self.quote(100_000, inclusive=False, bridge=False)
+		result = self.quote(100_000, inclusive=False, bridge=False, room_levy_per_night=0)
 		self.assertIsNone(result.get("tax_display"))
 		self.assertEqual(result["tax_amount"], 18_000)
 		self.assertEqual(result["amount_after_tax"], 118_000)
+
+	def test_standalone_keeps_uganda_default_levy(self):
+		# no levy override: a new Uganda property gets the 2,000 a night from #212
+		result = self.quote(100_000, inclusive=False, bridge=False)
+		self.assertEqual(result["room_levy"], 2_000)
+		self.assertEqual(result["levy_display"], {"label": "Local Hotel Tax", "amount": 2000})
+		self.assertEqual(result["tax_amount"], 17_640)  # (100,000 - 2,000) * 18%
+		self.assertEqual(result["amount_after_tax"], 117_640)
 
 	def test_undetermined(self):
 		result = self.quote(125_000, determined=False)
@@ -114,7 +123,7 @@ class TestBridgeQuoteTaxDisplay(AuditTestCase):
 
 	def test_quote_with_minimal_bridge(self):
 		with patch("kamra.tax_display.erp_bridge", ModuleType("kamra.erp_bridge")):
-			result = self.quote(100_000, inclusive=False, bridge=False)
+			result = self.quote(100_000, inclusive=False, bridge=False, room_levy_per_night=0)
 		self.assertIsNone(result.get("tax_display"))
 		self.assertEqual(result["tax_amount"], 18_000)
 		self.assertEqual(result["amount_after_tax"], 118_000)

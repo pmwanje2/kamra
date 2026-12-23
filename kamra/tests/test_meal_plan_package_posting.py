@@ -569,8 +569,12 @@ class TestMealPlanPackagePosting(AuditTestCase):
 		self.assertEqual(sorted(c.amount for c in bill.charges), [20, 180])
 		row = frappe.get_doc("Reservation Package Allowance", {"reservation": res.name})
 		self.assertFalse(row.reconciled_sale)
-		for charge in bill.charges:
-			folio.void_charge(bill.name, charge.name, "Reverse the original package sale")
+		# An included breakfast can't leave the folio without its room night, so
+		# the bundle is reversed in one void.
+		with self.assertRaisesRegex(frappe.ValidationError, "included package elements together"):
+			folio.void_charge(bill.name, bill.charges[0].name, "Reverse half the package sale")
+		bill.reload()
+		folio.void_charges(bill, [c.name for c in bill.charges], "Reverse the original package sale")
 		diff = self.apply_preview(res)
 		self.assertEqual((row.reload().allocated_amount, row.status), (0, "Voided"))
 		self.assertEqual([(r["previous_amount"], r["amount"]) for r in diff["adjusted"]], [(20, 0)])
