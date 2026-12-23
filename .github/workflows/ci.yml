@@ -307,16 +307,27 @@ jobs:
         run: |
           set -o pipefail
           count=0
+          # run every module, so one failure does not hide the ones after it
+          failed=()
           for f in apps/kamra/kamra/tests/test_fdq_*.py; do
             [ -f "$f" ] || continue
             count=$((count + 1))
             m=$(basename "$f" .py)
-            bench --site test.localhost run-tests --module "kamra.tests.$m" 2>&1 | tee "$m.out"
-            grep -qE "^OK($| [(])" "$m.out"
-            if grep -q "^FAILED" "$m.out"; then exit 1; fi
+            rc=0
+            bench --site test.localhost run-tests --module "kamra.tests.$m" \
+              2>&1 | tee "$m.out" || rc=$?
+            # the same pass rule as the module loop above
+            grep -qE "^OK( \(((expected failures|skipped)=[0-9]+(, )?)+\))?$" "$m.out" || rc=1
+            if grep -qE "^FAILED" "$m.out"; then rc=1; fi
+            if [ "$rc" -ne 0 ]; then failed+=("$m"); fi
           done
           if [ "$count" -eq 0 ]; then
             echo "No front desk approval test modules matched test_fdq_*.py" >&2
+            exit 1
+          fi
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "Failed modules (${#failed[@]} of $count):" >&2
+            printf '  %s\n' "${failed[@]}" >&2
             exit 1
           fi
 
