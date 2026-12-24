@@ -19,7 +19,8 @@ from decimal import Decimal
 
 import frappe
 from frappe import _
-from frappe.utils import add_months, cint, flt, format_datetime, nowdate
+from frappe.utils import add_months, cint, escape_html, flt, format_datetime, nowdate
+from frappe.utils.html_utils import sanitize_html
 
 NO_REFERENCE = ("to-confirm", "no-ref")
 # Written by Kamra itself when the desk typed none.
@@ -36,7 +37,8 @@ Receipt = namedtuple("Receipt", "folio mode reference currency amount")
 def normalise_reference(value, idempotency_key=None) -> str:
 	"""The reference as it is compared: trimmed, single spaces, no case. Empty when there is none."""
 	def plain(text):
-		return " ".join(str(text or "").split()).casefold()
+		# as Frappe saves it, which cleans anything that looks like an HTML tag
+		return " ".join(sanitize_html(str(text or "")).split()).casefold()
 
 	text = plain(value)
 	if text in NO_REFERENCE or text.startswith(SYSTEM_REFERENCES) or text == plain(idempotency_key):
@@ -188,8 +190,9 @@ def _receipt(row, folio, home) -> Receipt:
 def _describe(doc, row, old, receipt):
 	from kamra.localization import money_text
 
-	return (row.reference, money_text(doc.property, receipt.amount, receipt.currency), _(old.mode), receipt.folio,
-	        format_datetime(old.creation))
+	# a message is HTML: an unescaped < would cut it off
+	return (escape_html(row.reference), money_text(doc.property, receipt.amount, receipt.currency), _(old.mode),
+	        receipt.folio, format_datetime(old.creation))
 
 
 def _request() -> str:
