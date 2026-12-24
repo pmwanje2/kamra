@@ -6,7 +6,7 @@ import {
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
-import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
+import TenderPicker, { TenderInput, resolveTender, takesExact, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
 import { RateOptionsCards, useRateOptions, readClosedPreference, type OverrideSignOff } from "./RateOptions"
 import { currencyText, formatFxRate, fxLockNote, TariffRoomTotal } from "./ContractTariff"
 import { useEffect, useRef, useState } from "react"
@@ -1446,7 +1446,7 @@ export function BookingDialog(props: {
     addonsGross === 0,
   )
   const suggestedAmount = quote && paymentReady
-    ? tenderAmount(grandTotal, payCurrency, loc.currency, settlementRates) : ""
+    ? tenderAmount(grandTotal, payCurrency, loc.currency, settlementRates, undefined, takesExact(loc, tender.mode)) : ""
   const matchingManualPayment = manualPayment?.key === rateCurKey && manualPayment.currency === payCurrency
   const paymentInput = quote && matchingManualPayment ? manualPayment.amount : suggestedAmount
   const payAmount = Number(paymentInput) || 0

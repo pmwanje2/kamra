@@ -997,6 +997,7 @@ function LiveFolioView() {
   const stayDue = Math.max(0, position?.estimated_balance_due ?? 0)
   const fullBalance = fillStay && showStayFill ? stayDue : displayedBalance
   const exactTender = takesExact(tenderLocale, tender.mode)
+  const fillFor = (choice: typeof tender) => tenderAmount(fullBalance, choice.currency, home, settlementRates, decimals, takesExact(tenderLocale, choice.mode))
   const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates, decimals, exactTender)
   const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates, decimals, exactTender)
   const tendered = Number(payment.amount)
@@ -3019,8 +3020,7 @@ function LiveFolioView() {
               <TenderPicker home={home} chosen={tender} modes={paymentTenders} rates={settlementRates} rateDetails={fxRates}
                 onChange={(choice) => setPayment({
                   ...payment, ...choice,
-                  amount: choice.currency === tender.currency ? payment.amount : tenderAmount(fullBalance, choice.currency, home, settlementRates, decimals,
-                    takesExact(tenderLocale, choice.mode)),
+                  amount: choice.currency === tender.currency && payment.amount !== fillFor(tender) ? payment.amount : fillFor(choice),
                 })} />
               <TenderInput currency={tender.currency} decimals={decimals[tender.currency]} value={payment.amount}
                 fullLabel={showStayFill ? t("Full stay") : undefined}

@@ -16,6 +16,7 @@ import {
 } from "../lib/api"
 import { useRealtime } from "../lib/realtime"
 import { serverError, type Row } from "../lib/resource"
+import { clearSettlementDifference, type SettlementDifference } from "../lib/settlementDifference"
 import LinkedRecords from "./LinkedRecords"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
@@ -397,18 +398,27 @@ export default function GroupControl({
   function settleBill() {
     if (!settle) return
     const pending = settle.cityLedger ? null : prepare()
+    // the balance moves with the payment, a repeat must not
+    if (!settle.cityLedger) setSettle({ ...settle, amount: settleTender.amount })
     return act(async () => {
-      const out = await call<{ closed: boolean; invoice_number?: string; warning?: string; rows?: ReceiptRow[] }>(
-        "kamra.api.settle_group_bill", {
-          group_booking: name, idempotency_key: settle.cityLedger ? undefined : settle.key, ...(settle.cityLedger ? { mode: null } : settleTender.args),
-          amount: settle.cityLedger ? null : Number(settleTender.amount) || null, to_city_ledger: settle.cityLedger ? 1 : 0,
-        })
-      const payment = out.rows?.[0]
+      type Settled = { closed: boolean; balance: number; window_no: number; invoice_number?: string; warning?: string
+        rows?: ReceiptRow[]; difference?: SettlementDifference | null }
+      const paid = await call<Settled>("kamra.api.settle_group_bill", {
+        group_booking: name, idempotency_key: settle.cityLedger ? undefined : settle.key, ...(settle.cityLedger ? { mode: null } : settleTender.args),
+        amount: settle.cityLedger ? null : Number(settleTender.amount) || null, to_city_ledger: settle.cityLedger ? 1 : 0,
+      })
+      // A foreign payment can leave a few units of rounding. They are cleared on their own, and then the bill closes.
+      // After a failure here the same button repeats the steps: the payment keeps its key and is not taken again.
+      const rounding = paid.difference
+      if (rounding?.clearable) await clearSettlementDifference(rounding, `${settle.key}:rounding`)
+      const out = !paid.closed && (rounding?.clearable || paid.balance === 0)
+        ? await call<Settled>("kamra.api.settle_group_bill", { group_booking: name, window_no: paid.window_no }) : paid
+      const payment = paid.rows?.[0]
       if (payment && preference) show(payment.folio, payment.payment, preference, pending)
       else pending?.close()
       setSettle(null)
       setNotice([out.closed ? translate("Group bill closed, invoice {v0}.", { v0: out.invoice_number ?? "" }) : "",
-        out.warning ?? ""].filter(Boolean).join(" ") || null)
+        (!out.closed && rounding?.reason_if_not_clearable) || "", out.warning ?? ""].filter(Boolean).join(" ") || null)
     }, true, pending)
   }
 

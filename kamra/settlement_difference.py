@@ -1258,10 +1258,3 @@ def clear(folio, key, expected_modified):
 		)}, after_snapshot=dict(line=line.name, balance=doc.balance, actor=frappe.session.user,
 			business_date=date, stay_date=stay_date), strict=True)
 	return dict(folio=folio, line=line.name, kind=view["kind"], transaction_code=line.transaction_code, balance=doc.balance)
-
-
-def clear_conversion_rounding(folio, key):
-	"""Clear what is left only because the last payment was converted, so the bill can close at once."""
-	view = preview(frappe.get_doc("Folio", folio))
-	if view["clearable"] and view["reason"] == "translation_rounding":
-		clear(folio, f"{key or frappe.generate_hash(length=12)}:rounding", None)

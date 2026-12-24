@@ -4536,7 +4536,8 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	credit, move the balance to the city ledger. Pass `window_no` (1-8) to
 	target a specific group window; when omitted, prefers open Window 1 then
 	the lowest open window. The bill closes (and is invoiced) once nothing is
-	left on it. Allowed while rooms are still in house: the reply warns, and
+	left on it. What only conversion left on it comes back as `difference`: clear
+	it, then call this again without a payment to close the bill. Allowed while rooms are still in house: the reply warns, and
 	their later charges open a new group bill."""
 	gb, locked, key, replay = _lock_group_settlement(
 		group_booking, window_no, None if int(to_city_ledger or 0) else idempotency_key,
@@ -4570,8 +4571,6 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 		if frappe.has_permission("Folio", "read", doc=locked):
 			payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key) if key else posted["payments"][-1]
 			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
-		from kamra.settlement_difference import clear_conversion_rounding
-		clear_conversion_rounding(folio, key)
 	if not replay:
 		balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
 	out = {
@@ -4588,6 +4587,13 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 		out["closed"] = True
 	in_house = frappe.db.count("Reservation", {"group_booking": gb.name,
 	                                           "status": "Checked In"})
+	out["difference"] = None
+	if not out["closed"] and balance and locked.status == "Open":
+		# The desk clears conversion rounding with clear_settlement_difference, then closes the bill.
+		from kamra.settlement_difference import preview
+		view = preview(frappe.get_doc("Folio", folio))
+		if view["reason"] == "translation_rounding":
+			out["difference"] = view
 	if in_house and out["closed"]:
 		out["warning"] = _("{0} room(s) of the group are still in house. "
 		                   "Their new charges open a new group bill.").format(in_house)

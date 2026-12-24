@@ -10,7 +10,7 @@ export type PayLine = {
   currency?: string
   folio?: string
   /** `unit` is the hotel value of the smallest coin of the line's currency */
-  quote?: { home_amount: number; quote_id: string; unit: number }
+  quote?: { home_amount: number; quote_id: string; rate: number; unit: number }
 }
 export type Owed = { folio: string; amount: number }
 
@@ -33,6 +33,14 @@ export function lineDue(line: PayLine, due: Owed[], currency?: string, decimals?
   return roundMoney(sum((bills.length ? bills : due.slice(0, 1)).map((bill) => bill.amount)), currency, decimals)
 }
 
+/** Whether the hotel clears `left` on the bill as rounding: the line is the nearest amount to what the bill needed.
+ *  The server decides it the same way, in settlement_difference._conversion_rounding. */
+const clears = ({ amount, quote }: PayLine, left: number) => {
+  if (!quote) return false
+  const off = (left + quote.home_amount - Number(amount) * quote.rate) / quote.unit
+  return off > -0.5 - 1e-9 && off < 0.5 - 1e-9
+}
+
 /** What each folio still owes after the foreign lines, and whether one of those lines pays too much.
  *  A foreign line pays the nearest amount its smallest coin allows. The few units it is off by are cleared as
  *  rounding after the payment, so the hotel-currency lines keep the amount that was typed. */
@@ -43,12 +51,12 @@ function afterForeign(lines: PayLine[], due: number | Owed[], currency?: string,
   const owed = bills.map(({ folio, amount }) => {
     const paying = folio === undefined ? foreign : foreign.filter((l) => l.folio === folio)
     const left = amount - sum(paying.map((l) => lineAmount(l, currency, decimals)))
-    const rounding = paying.length ? Math.max(...paying.map((l) => l.quote?.unit ?? 0)) / 2 + moneyEps(currency, decimals) : 0
-    if (paying.length && -left > rounding) over = true
-    return { folio, rounding, left: Math.abs(left) <= rounding ? 0 : paying.length ? Math.max(0, left) : left }
+    const paid = paying.length > 0 && (Math.abs(left) <= moneyEps(currency, decimals) || paying.some((l) => clears(l, left)))
+    if (paying.length && left < 0 && !paid) over = true
+    return { folio, paying, left: paid ? 0 : paying.length ? Math.max(0, left) : left }
   })
   const rest = sum(lines.filter((l) => !l.currency).map((l) => lineAmount(l, currency, decimals))) - sum(owed.map((bill) => bill.left))
-  const rounded = owed.find((bill) => bill.left > 0 && rest !== 0 && Math.abs(rest) <= bill.rounding)
+  const rounded = owed.find((bill) => bill.left > 0 && rest !== 0 && bill.paying.some((l) => clears(l, -rest)))
   if (rounded) rounded.left += rest
   return { owed, over }
 }
