@@ -5,12 +5,14 @@ currency decides what the card terminal may charge. The bridge reports those
 currencies in the tender matrix.
 """
 
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
 
 from kamra import api, audit_pack_details, cashier, ledger, localization, refunds
 from kamra import folio as folio_mod
+from kamra.kamra.doctype.folio import folio as folio_controller
 from kamra.tests.audit_fixtures import (
 	PROP_A,
 	TODAY,
@@ -242,3 +244,62 @@ class TestForeignPaymentRounding(CardForeignCurrencyCase):
 		api.add_folio_charge(folio_mod.open_group_folio(gb), "Room", "Group night", 235_280, gst_rate=0)
 		out = api.settle_group_bill(gb, mode="Card", amount=63.58, currency="USD", reference="AUTH-5")
 		self.assertEqual((out["closed"], out["difference"]), (False, None))
+
+
+class TestCardRoundingUnderTheERPFence(CardForeignCurrencyCase):
+	"""A bridged hotel's ERP refuses a clearing line from any action but the clearing one."""
+
+	def setUp(self):
+		super().setUp()
+		ledger.ensure_default_transaction_codes()
+		frappe.db.set_value("Transaction Code", "9400", "gl_code", "SET-9400")
+
+		def fence(doc, *_args):
+			old = doc.get_doc_before_save()
+			known = {row.name for row in old.charges} if old else set()
+			if frappe.form_dict.get("cmd") != "kamra.api.clear_settlement_difference" and any(
+					row.transaction_code == "9400" and row.name not in known for row in doc.charges):
+				frappe.throw("HSP-SET-001")
+		self.enterContext(patch.object(folio_controller.Folio, "before_save", fence, create=True))
+
+	def desk(self, action, *args, **fields):
+		with patch.object(frappe.local, "form_dict", frappe._dict(cmd=f"kamra.api.{action}")):
+			return getattr(api, action)(*args, **fields)
+
+	def clear_the_rest(self, folio, usd, left):
+		doc = frappe.get_doc("Folio", folio)
+		self.assertEqual([(p.mode, p.currency, float(p.fx_amount)) for p in doc.payments], [("Card", "USD", usd)])
+		self.assertEqual((doc.balance, [c.name for c in doc.charges if c.transaction_code == "9400"]), (left, []))
+		view = self.desk("settlement_difference_preview", folio)
+		self.assertEqual((view["residual"], view["reason"], view["clearable"]), (left, "translation_rounding", True))
+		self.assertEqual(self.desk("clear_settlement_difference", folio, f"{folio}:rounding", view["modified"])["balance"], 0)
+
+	def test_a_group_bill(self):
+		for due, usd, left in ((235_250, 63.58, 4), (235_280, 63.59, -3)):
+			gb = self.group()
+			bill = folio_mod.open_group_folio(gb)
+			api.add_folio_charge(bill, "Room", "Group night", due, gst_rate=0)
+			out = self.desk("settle_group_bill", gb, mode="Card", amount=usd, currency="USD", reference=f"AUTH-{due}")
+			self.assertFalse(out["closed"])
+			self.clear_the_rest(bill, usd, left)
+			self.assertTrue(self.desk("settle_group_bill", gb, window_no=out["window_no"])["closed"])
+
+	def test_a_walk_in(self):
+		frappe.db.set_value("Property", PROP_A, "rates_include_tax", 1)
+		self.at(TODAY, "kamra.api")
+		self.enterContext(patch("kamra.no_show.property_now", return_value=datetime.fromisoformat(f"{TODAY} 14:00")))
+		self.enterContext(patch("kamra.kamra.doctype.reservation.reservation.today", return_value=TODAY))
+		for due, usd, left in ((100_050, 27.04, 2), (100_000, 27.03, -11)):
+			frappe.db.set_value("Room Type", self.rt, "base_price", due)
+			res = self.desk("walk_in", PROP_A, self.rt, next(self.rooms), d(1), "Guest One", payment_mode="Card",
+			                payment_amount=usd, currency="USD", payment_reference=f"AUTH-{due}")["reservation"]
+			folio = guest_folio(res)
+			folio_mod.post_room_night(frappe.get_doc("Reservation", res), TODAY)
+			self.clear_the_rest(folio, usd, left)
+
+	def test_a_booking_deposit(self):
+		for due, usd, left in ((235_250, 63.58, 4), (235_280, 63.59, -3)):
+			res = self.stay(status="Confirmed")
+			folio = self.desk("record_advance", res.name, usd, "Card", currency="USD", reference=f"AUTH-{due}")["folio"]
+			api.add_folio_charge(folio, "Misc", "Stay", due, gst_rate=0)
+			self.clear_the_rest(folio, usd, left)
