@@ -187,6 +187,23 @@ class TestFreedReference(PaymentReferenceCase):
 		self.refused(DUPLICATE, self.pay, folio, reference="AUTH 76")
 		self.pay(folio)
 
+	def test_a_refund_without_a_receipt_does_not_touch_later_payments(self):
+		folio = self.folio()
+		self.pay(folio, reference="AUTH 76")
+		api.refund_folio_payment(folio, amount=74_000, mode="Card", reason="Typed twice")
+		self.pay(folio)
+		self.refused(DUPLICATE, self.pay, folio)
+		self.pay(folio, reference="AUTH 76")
+
+	def test_a_returned_security_deposit_frees_its_own_reference_only(self):
+		stay = self.stay()
+		folio = guest_folio(stay.name)
+		api.collect_security_deposit(stay.name, 74_000, "Card", reference="AUTH 70")
+		self.pay(folio)
+		api.refund_security_deposit(stay.name, amount=74_000, mode="Card")
+		self.refused(DUPLICATE, self.pay, folio)
+		self.pay(folio, reference="AUTH 70")
+
 	def test_a_corrected_method_moves_the_reference_with_the_money(self):
 		folio = self.folio()
 		self.pay(folio)
@@ -268,12 +285,60 @@ class TestOtherBills(PaymentReferenceCase):
 		api.add_folio_payments([{**piece, "shared_reference_reason": SPLIT} for piece in pieces])
 		self.assertEqual([self.last(f).shared_reference_reason for f in (second, third)], [SPLIT, SPLIT])
 
+	def test_an_assistant_cannot_split_a_charge_by_itself(self):
+		first, second = self.folio(), self.folio()
+		pieces = [dict(folio=f, mode="Card", amount=50_000, reference="AUTH 77") for f in (first, second)]
+		with patch("kamra.credit._is_agent", return_value=True):
+			self.refused(SHARED, api.add_folio_payments, pieces)
+
 	def test_one_request_cannot_repeat_a_line_on_one_bill(self):
 		folio = self.folio()
 		line = dict(folio=folio, mode="Card", amount=50_000, reference="AUTH 77")
 		self.refused(DUPLICATE, api.add_folio_payments, [line, line])
 		api.add_folio_payments([line])
 		self.assertFalse(self.last(folio).shared_reference_reason)
+
+
+class TestServerOwnedFields(PaymentReferenceCase):
+	"""A direct save of the folio cannot write the confirmation or go around the rule."""
+
+	def save(self, folio, row=0, **values):
+		doc = frappe.get_doc("Folio", folio)
+		doc.payments[row].update(values)
+		doc.save()
+
+	def add(self, folio, **values):
+		doc = frappe.get_doc("Folio", folio)
+		doc.append("payments", {"posting_date": TODAY, "payment_kind": "Payment", "mode": "Card", "amount": 74_000,
+		                        "reference": "AUTH 77", "currency": "UGX", **values})
+		doc.save()
+
+	def test_a_saved_confirmation_stays_as_it_was_given(self):
+		first, second = self.folio(), self.folio()
+		self.pay(first)
+		self.pay(second, shared_reference_reason=SPLIT)
+		self.save(first, shared_reference_reason="Made up", reference_key="")
+		self.save(second, shared_reference_reason="", reference_key="other")
+		self.assertEqual([(row.reference_key, row.shared_reference_reason or None) for f in (first, second)
+		                  for row in self.rows(f)], [("auth 77", None), ("auth 77", SPLIT)])
+
+	def test_a_changed_reference_needs_its_own_confirmation(self):
+		first, second = self.folio(), self.folio()
+		self.pay(first)
+		self.pay(first, reference="AUTH 78")
+		self.pay(second, shared_reference_reason=SPLIT)
+		self.refused(SHARED, self.save, second, reference="AUTH 78")
+		self.save(second, reference="AUTH 78", shared_reference_reason="One slip for both")
+		self.assertEqual(self.last(second).shared_reference_reason, "One slip for both")
+
+	def test_a_line_cannot_claim_money_that_never_moved(self):
+		folio, other = self.folio(), self.folio()
+		self.pay(folio)
+		self.pay(folio, 5_000, mode="Cash", reference="")
+		slip, cash = (row.name for row in self.rows(folio))
+		for source in (slip, cash):
+			self.refused(DUPLICATE, self.add, folio, repost_of=source)
+			self.refused(SHARED, self.add, other, transferred_from=folio, transfer_group_key=f"PT:{source}:made-up")
 
 
 class TestEarlierPayments(PaymentReferenceCase):
