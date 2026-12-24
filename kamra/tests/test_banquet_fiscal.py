@@ -322,6 +322,19 @@ class TestEventFolio(BanquetFiscalCase):
 		finally:
 			frappe.set_user("Administrator")  # nosemgrep: frappe-setuser -- restore admin
 
+	def test_event_money_on_a_used_card_slip_needs_a_confirmed_split(self):
+		mapping("Venue Rental", revenue_code("UT-BQ-HALL"))
+		mapping("Menu", revenue_code("UT-BQ-FOOD", charge_type="Food & Beverage"))
+		first, second = confirmed(self.f), confirmed(self.f)
+		slip = dict(mode="Card", reference="UT-BQ-SLIP-1")
+		with accounting_bridge():
+			bq.record_receipt(first, 500, **slip)
+			with self.assertRaisesRegex(frappe.ValidationError, "KMR-PAY-004"):
+				bq.record_receipt(second, 500, **slip)
+			bq.record_receipt(second, 500, **slip, shared_reference_reason="Two events, one slip")
+			row = frappe.get_doc("Folio", sheet(second).folio).payments[-1]
+			self.assertEqual(row.shared_reference_reason, "Two events, one slip")
+
 	def test_corporate_event_settles_to_city_ledger_and_invoices_company(self):
 		"""Hydrogen P1-4b (probe6/6b): corporate event settles on credit to city ledger like OPERA."""
 		from kamra import api, ledger

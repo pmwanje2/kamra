@@ -207,6 +207,23 @@ class TestFreedReference(PaymentReferenceCase):
 		self.pay(folio)
 
 
+	def test_a_cancelled_refund_puts_the_payment_back(self):
+		folio = self.folio()
+		self.pay(folio)
+		doc = frappe.get_doc("Folio", folio)
+		row = dict(posting_date=TODAY, mode="Card", currency="UGX")
+		doc.append("payments", {**row, "payment_kind": "Refund", "amount": -74_000, "refund_of": doc.payments[0].name,
+		                        "payment_entry": "ACC-PAY-0009"})
+		again = {**row, "payment_kind": "Payment", "amount": 74_000, "reference": "AUTH 77"}
+		doc.append("payments", again)
+		doc.run_method("before_validate")
+		doc.payments.pop()
+		doc.append("payments", {**row, "payment_kind": "Payment", "amount": 74_000, "reversal_of": "ACC-PAY-0009"})
+		doc.append("payments", again)
+		with self.assertRaisesRegex(frappe.ValidationError, DUPLICATE):
+			doc.run_method("before_validate")
+
+
 class TestOtherBills(PaymentReferenceCase):
 	def test_another_bill_needs_a_confirmed_split(self):
 		first, second = self.folio(), self.folio()
@@ -257,6 +274,19 @@ class TestOtherBills(PaymentReferenceCase):
 		self.refused(DUPLICATE, api.add_folio_payments, [line, line])
 		api.add_folio_payments([line])
 		self.assertFalse(self.last(folio).shared_reference_reason)
+
+
+class TestEarlierPayments(PaymentReferenceCase):
+	def test_payments_taken_before_this_rule_are_compared(self):
+		from kamra.patches.v48 import backfill_payment_reference_key
+		first, second = self.folio(), self.folio()
+		self.pay(first)
+		self.pay(first, 5_000, mode="Cash", reference="AUTH 78")
+		frappe.db.sql("UPDATE `tabFolio Payment` SET reference_key = NULL WHERE parent = %s", first)
+		backfill_payment_reference_key.execute()
+		self.assertEqual([row.reference_key or None for row in self.rows(first)], ["auth 77", None])
+		self.refused(SHARED, self.pay, second)
+		self.pay(second, reference="AUTH 78")
 
 
 class TestEveryWriter(PaymentReferenceCase):

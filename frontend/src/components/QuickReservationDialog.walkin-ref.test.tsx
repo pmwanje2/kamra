@@ -6,6 +6,7 @@ import QuickReservationDialog from "./QuickReservationDialog"
 
 const apiMock = vi.hoisted(() => ({
   calls: [] as { method: string; args: Record<string, unknown> }[],
+  sharedReference: false,
 }))
 
 vi.mock("../lib/api", async (original) => {
@@ -54,6 +55,10 @@ vi.mock("../lib/api", async (original) => {
       if (method === "kamra.cashier.my_till") {
         return { property: "Tankhill Inn", required: false, open: true, can_open: true, who_can_open: [] }
       }
+      if (apiMock.sharedReference && method === "kamra.api.walk_in" && !args.shared_reference_reason) {
+        throw Object.assign(new Error(), { status: 417, body: JSON.stringify({ exc_type: "ValidationError",
+          _server_messages: JSON.stringify([JSON.stringify({ message: "KMR-PAY-004: AUTH-4455 is already used." })]) }) })
+      }
       if (method === "kamra.api.walk_in" || method === "kamra.api.create_booking") {
         return { reservation: "RES-1" }
       }
@@ -93,6 +98,7 @@ let root: Root
 beforeEach(() => {
   vi.useFakeTimers()
   apiMock.calls = []
+  apiMock.sharedReference = false
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
   host = document.createElement("div")
   document.body.append(host)
@@ -204,5 +210,17 @@ describe("QuickReservationDialog walk-in reference submit block (P2-3, P3-4)", (
       el.textContent?.includes("Enter the transaction reference"),
     )
     expect(refAlertsAfter).toHaveLength(0)
+
+    // the slip was used on another bill: the desk says why, and only then is it taken
+    apiMock.sharedReference = true
+    const reason = () => host.querySelector<HTMLInputElement>('input[aria-label="Reason for the split"]')
+    expect(reason()).toBeNull()
+    await act(async () => submitBtn.click())
+    expect(submitBtn.disabled).toBe(true)
+    await act(async () => setInputValue(reason()!, "One slip for two rooms"))
+    await act(async () => submitBtn.click())
+    expect(apiMock.calls.filter((c) => c.method === "kamra.api.walk_in").map((c) => c.args.shared_reference_reason))
+      .toEqual([undefined, "One slip for two rooms"])
+    expect(onBooked).toHaveBeenCalledOnce()
   })
 })
