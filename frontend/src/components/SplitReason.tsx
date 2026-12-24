@@ -13,16 +13,20 @@ export function useSplitReason(error: string | null | undefined, reference: stri
   useEffect(() => {
     // the refused reference follows the code: "KMR-PAY-004: AUTH 77 is already used: ..."
     const refusal = error?.match(/KMR-PAY-004\s*[:：]\s*(.+)/s)?.[1]
-    if (refusal) setAsked(last => ({ reference, refusals: [...last?.reference === reference ? last.refusals : [], plain(refusal)] }))
+    if (!refusal) return
+    if (asked?.reference !== reference) setReason("")
+    setAsked(last => ({ reference, refusals: [...last?.reference === reference ? last.refusals : [], plain(refusal)] }))
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the reference that was refused, not the next one typed
   }, [error])
-  const open = asked?.reference === reference
+  const refused = (used: string) => !!plain(used) && !!asked?.refusals.some(text => text.startsWith(`${plain(used)} `))
+  // two forms can show the same error: only the one that holds the refused reference asks
+  const open = asked?.reference === reference && reference.split("\n").some(refused)
   return {
     open, reason, setReason,
     /** the server waits for a reason that is not typed yet */
     missing: open && !reason.trim(),
     /** request fields for a payment with this reference */
-    args: (used: string) => open && reason.trim() && plain(used) && asked.refusals.some(text => text.startsWith(`${plain(used)} `))
+    args: (used: string) => open && reason.trim() && refused(used)
       ? { shared_reference_reason: reason.trim() } : {},
     clear: () => { setAsked(null); setReason("") },
   }

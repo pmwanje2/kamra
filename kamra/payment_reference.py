@@ -80,7 +80,8 @@ def one_charge(pieces):
 def split_reason(folio: str, reference: str) -> str:
 	"""Why this reference pays more than one bill, or "" when nobody confirmed a split.
 
-	The ERP asks this while it posts the payment, before the folio row is saved."""
+	The ERP asks this while it posts the payment, before the folio row is saved. A saved reason belongs to
+	the payment it was given for: it says nothing about a later payment with the same reference."""
 	key = normalise_reference(reference)
 	if not key:
 		return ""
@@ -99,23 +100,31 @@ def guard_references(doc) -> None:
 	changed = []
 	for row in doc.payments or ():
 		old = saved.get(row.name)
-		if not old or (old.reference or "", old.mode) != (row.reference or "", row.mode):
-			row.reference_key = reference_key(row, doc.property, doc.payments)
-			if row.reference_key and not _origin(row):
-				changed.append(row)
+		if old and (old.reference or "", old.mode) == (row.reference or "", row.mode):
+			# Only this module writes them. A direct save cannot.
+			row.update({field: old.get(field) for field in ("reference_key", "shared_reference_reason")})
+			continue
+		moved = bool(_origin(row)) and _left_its_receipt(doc, row)
+		row.reference_key = reference_key(row, doc.property, doc.payments, moved)
+		if old and old.reference_key != row.reference_key and old.shared_reference_reason == row.shared_reference_reason:
+			row.shared_reference_reason = None  # it was given for the earlier reference
+		if row.reference_key and not moved:
+			changed.append(row)
 	for i, row in enumerate(changed):
 		waiting = {id(later) for later in changed[i:]}
 		_check(doc, row, [other for other in doc.payments if id(other) not in waiting])
 
 
-def reference_key(row, property, siblings=()) -> str:
+def reference_key(row, property, siblings=(), moved=True) -> str:
 	"""The reference this row's money came in with. It stays with the money when a receipt is moved to
-	another bill or its method is corrected. Money going out has none."""
+	another bill or its method is corrected. Money going out has none.
+
+	`moved` is False when the row only claims to carry on another receipt's money."""
 	from kamra.masters import payment_tender_type
 
 	if flt(row.amount) <= 0 or row.get("reversal_of") or payment_tender_type(row.mode, property) in UNCHECKED_TENDERS:
 		return ""
-	if name := _origin(row):
+	if moved and (name := _origin(row)):
 		source = next((other for other in siblings if other.name == name), None) or frappe.db.get_value(
 			"Folio Payment", name, ["reference", "reference_key", "idempotency_key"], as_dict=True)
 		return source.reference_key or normalise_reference(source.reference, source.idempotency_key) if source else ""
@@ -128,6 +137,17 @@ def _origin(row):
 	if row.get("transferred_from") and group.startswith("PT:"):
 		return group.split(":")[1]
 	return row.get("repost_of")
+
+
+def _left_its_receipt(doc, row) -> bool:
+	"""Whether a line really took this row's money off the receipt it names."""
+	if row.get("transferred_from"):
+		taken = frappe.get_all("Folio Payment", filters={
+			"parent": row.transferred_from, "transferred_to": doc.name, "transfer_group_key": row.transfer_group_key,
+		}, pluck="amount")
+	else:
+		taken = [back.amount for back in doc.payments if back.get("refund_of") == row.repost_of]
+	return any(abs(flt(amount) + flt(row.amount)) < 1 for amount in taken)
 
 
 def _check(doc, row, siblings) -> None:
@@ -194,20 +214,24 @@ def _confirmed(reason) -> str:
 
 def _active(rows, property):
 	"""The receipts on one folio that still hold money, each with its reference."""
+	from kamra.folio import _security_deposit_row_ids
 	from kamra.payment_transfers import _remaining_transferable
 
 	restored = {row.get("reversal_of") for row in rows if flt(row.amount) > 0} - {None, ""}
 	rows = [row for row in rows if not (flt(row.amount) > 0 and row.get("reversal_of"))
 	        and not (flt(row.amount) < 0 and row.get("payment_entry") in restored)]
-	folio = frappe._dict(payments=rows)
+	folio = frappe._dict(name=rows[0].parent if rows else None, payments=rows)
 	left = {row.name: _remaining_transferable(folio, row, 3) for row in rows if flt(row.amount) > 0}
-	for back in rows:
+	deposits = None
+	for i, back in enumerate(rows):
 		if flt(back.amount) >= 0 or back.get("refund_of") or back.get("reversal_of") or back.get("transferred_to"):
 			continue
-		# A refund that names no receipt returns the latest money of its method.
+		# A refund that names no receipt returns the latest money of its method that was there. A security
+		# deposit is given back on its own: it never returns a payment, and a payment's refund never returns it.
+		deposits = _security_deposit_row_ids(folio) if deposits is None else deposits
 		owed = -Decimal(str(back.amount))
-		for row in reversed(rows):
-			if row.mode == back.mode and left.get(row.name):
+		for j, row in reversed(list(enumerate(rows[:i]))):
+			if row.mode == back.mode and (j in deposits) == (i in deposits) and left.get(row.name):
 				taken = min(owed, left[row.name])
 				left[row.name] -= taken
 				owed -= taken

@@ -2205,10 +2205,13 @@ def add_folio_payments(payments, pin: str | None = None):
 	_with_snapshot_retry(lambda: _lock_folio_scope(
 		folios=[row["folio"] for row in payments], include_guest_windows=True,
 	))
+	from kamra.credit import _is_agent
 	from kamra.payment_reference import one_charge
+	# an assistant cannot decide that one charge pays several bills
+	pieces = [] if _is_agent() else [(row["folio"], row.get("reference")) for row in payments]
 	frappe.db.savepoint("split_payment")
 	try:
-		with one_charge([(row["folio"], row.get("reference")) for row in payments]):
+		with one_charge(pieces):
 			for row in payments:
 				posted = add_folio_payment(
 					row["folio"], row["mode"], float(row["amount"]),

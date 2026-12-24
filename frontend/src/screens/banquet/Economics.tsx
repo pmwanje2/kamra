@@ -36,7 +36,7 @@ import { moneyStep, sellsAlcohol, taxLabel } from "../../lib/money"
 import { Empty, ErrorNote, Field, inputCls, inr, Select, type BanquetMoneyCtx } from "./shared"
 import { t as translate, useUILanguage } from "../../lib/i18n"
 
-type Act = (work: () => Promise<unknown>) => Promise<void>
+type Act = (work: () => Promise<unknown>) => Promise<unknown>
 
 export default function Economics({
   fn,

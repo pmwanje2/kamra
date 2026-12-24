@@ -198,7 +198,7 @@ export default function GroupControl({
     setCompSupervisor("")
     setCompPin("")
   }, [name])
-  const [settle, setSettle] = useState<{ mode: string; currency?: string; amount?: string; reference?: string; cityLedger: boolean; key: string } | null>(null)
+  const [settle, setSettle] = useState<{ mode: string; currency?: string; amount?: string; reference?: string; cityLedger: boolean; key: string; paid?: boolean } | null>(null)
   const [checkingIn, setCheckingIn] = useState<string | null>(null)
   const [checkingOut, setCheckingOut] = useState<string | null>(null)
   // rooms checked in by the group button that still have steps to finish
@@ -416,6 +416,7 @@ export default function GroupControl({
       })
       // A foreign payment can leave a few units of rounding. They are cleared on their own, and then the bill closes.
       // After a failure here the same button repeats the steps: the payment keeps its key and is not taken again.
+      setSettle(form => form && !form.cityLedger ? { ...form, paid: true } : form)
       const rounding = paid.difference
       if (rounding?.clearable) await clearSettlementDifference(rounding, `${settle.key}:rounding`)
       const out = !paid.closed && (rounding?.clearable || paid.balance === 0)
@@ -1524,13 +1525,13 @@ export default function GroupControl({
                   )}
                   {g.company && (
                     <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={settle.cityLedger} onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), cityLedger: e.target.checked })} />
+                      <input type="checkbox" checked={settle.cityLedger} disabled={settle.paid} onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), cityLedger: e.target.checked })} />
                       {translate("Send to the company account (they pay later)")}
                     </label>
                   )}
                   <div className="flex flex-wrap items-center gap-2">
                     {!settle.cityLedger && (
-                      <>
+                      <fieldset disabled={settle.paid} className="contents">
                         <select aria-label={translate("Payment mode")} className={inputSm} value={settleTender.mode}
                           onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), ...settleTender.choose(e.target.value) })}>
                           {settleTender.modes.map(({ mode }) => <option key={mode} value={mode}>{translate(mode)}</option>)}
@@ -1546,7 +1547,7 @@ export default function GroupControl({
                         <SplitReason {...settleSplit} className={inputSm} />
                         {settleTender.foreign && <SettlementPreview result={settleTender.result} amount={Number(settleTender.amount)}
                           balance={settleDue} decimals={settleTender.decimals} />}
-                      </>
+                      </fieldset>
                     )}
                     {!settle.cityLedger && !settleTender.modes.length && <NoPaymentMethods currency={loc.currency} />}
                     <Button

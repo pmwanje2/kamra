@@ -60,7 +60,7 @@
    "reqd": 1
   },
   {
-   "description": "Txn id / card last-4 / transfer ref",
+   "description": "Approval code on the card slip, transaction id or transfer reference",
    "fieldname": "reference",
    "fieldtype": "Data",
    "in_list_view": 1,
