@@ -19,8 +19,8 @@ class FolioLedgerEntry(Document):
 		# reversal supplies the link to the original security deposit.
 		if not self._is_payment_reversal():
 			return
-		from kamra.folio import _payments_total, sync_deposit_payment_totals
-		from kamra.ledger import _money
+		from kamra.folio import _payments_total, reconcile_reservation_advance, sync_deposit_payment_totals
+		from kamra.ledger import ADVANCE_REFUND, _money
 
 		folio = frappe.get_doc("Folio", self.folio, for_update=True)
 		paid = _payments_total(folio)
@@ -28,3 +28,6 @@ class FolioLedgerEntry(Document):
 		if (paid, balance) != (_money(folio.payments_total), _money(folio.balance)):
 			frappe.db.set_value("Folio", folio.name, {"payments_total": paid, "balance": balance})
 		sync_deposit_payment_totals(folio)
+		# The ERP saves its refund on the folio first. Only this line tells that it returned an advance.
+		if folio.reservation and folio.folio_type != "Group" and (self.description or "").startswith(ADVANCE_REFUND):
+			reconcile_reservation_advance(folio.reservation, folio.property)

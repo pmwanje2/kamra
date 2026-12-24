@@ -1,7 +1,8 @@
-"""A refund that Finance cancels puts the money back on the receipt it came from.
+"""Refunds that the ERP writes on the folio, and their cancellation.
 
-The ERP writes both lines on the folio: the refund names the receipt (`refund_of`), and its
-cancellation is a second line with the same amount and `reversal_of`.
+A refund from Kamra's own dialog names the receipt (`refund_of`). A refund made on the ERP's payment
+form does not: only the Deposit ledger tells which advance it came from. The cancellation of either is a
+second line with the same amount and `reversal_of`.
 """
 
 import frappe
@@ -21,7 +22,7 @@ from kamra.tests.audit_fixtures import (
 )
 
 
-class TestCancelledRefund(AuditTestCase):
+class ErpLinesCase(AuditTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -62,6 +63,8 @@ class TestCancelledRefund(AuditTestCase):
 		doc = frappe.get_doc("Folio", self.folio)
 		return _remaining_transferable(doc, next(p for p in doc.payments if p.name == receipt), 2)
 
+
+class TestCancelledRefund(ErpLinesCase):
 	def cancelled(self, receipt, **links):
 		self.line(-50, "Refund", refund_of=receipt, payment_entry="PE-R")
 		self.assertEqual(self.paid(), 100)
@@ -151,3 +154,57 @@ class TestCancelledRefund(AuditTestCase):
 		self.assertEqual(self.paid(), 100)
 		folio_mod.reconcile_reservation_advance(self.stay.name, self.prop)
 		self.assertEqual(self.paid(), 100)
+
+
+class TestRefundFromTheErpForm(ErpLinesCase):
+	def ledger(self, row, **values):
+		return write_ledger_entry(property=self.prop, folio=self.folio, ledger="Deposit",
+		                          source_doctype="Folio Payment", source_name=row, **values)
+
+	def booked_advances(self):
+		"""Advances of 100 and 50 with their Deposit credits, as (receipt, credit) pairs."""
+		return [(row, self.ledger(row, credit=amount, transaction_code="9002"))
+		        for row, amount in zip(self.advances(100, 50), (100, 50), strict=True)]
+
+	def refund(self, *parts, **links):
+		"""The folio line first, then one Deposit debit on each advance the money came from."""
+		row = self.line(-sum(amount for _, amount in parts), "Refund", payment_entry="PE-R", **links)
+		for (receipt, credit), amount in parts:
+			self.ledger(receipt, debit=amount, transaction_code="9004", reversal_of=credit,
+			            description=f"Advance refund {row}")
+
+	def assert_deposits(self, expected, payments=0):
+		self.assertEqual((self.paid(), stay_position._receipts(self.stay.name)), (expected, (expected, payments, 0)))
+
+	def test_the_counter_goes_down(self):
+		_, second = self.booked_advances()
+		self.refund((second, 50))
+		self.assert_deposits(100)
+
+	def test_the_counter_goes_down_when_the_guest_also_paid(self):
+		_, second = self.booked_advances()
+		self.line(80, "Payment", payment_entry="PE-G")
+		self.refund((second, 50))
+		self.assert_deposits(100, payments=80)
+
+	def test_a_refund_from_two_advances(self):
+		first, second = self.booked_advances()
+		self.refund((first, 100), (second, 20))
+		self.assert_deposits(30)
+
+	def test_the_cancelled_refund_counts_again(self):
+		_, second = self.booked_advances()
+		self.refund((second, 50))
+		self.line(50, "Payment", reversal_of="PE-R")
+		self.assert_deposits(150)
+
+	def test_a_refund_that_names_its_receipt_counts_once(self):
+		_, second = self.booked_advances()
+		self.refund((second, 50), refund_of=second[0])
+		self.assert_deposits(100)
+
+	def test_a_refund_of_an_ordinary_payment_leaves_the_deposits(self):
+		self.booked_advances()
+		self.line(80, "Payment", payment_entry="PE-G")
+		self.line(-30, "Refund", payment_entry="PE-R")
+		self.assert_deposits(150, payments=50)

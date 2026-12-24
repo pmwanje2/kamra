@@ -228,6 +228,23 @@ def _typed_advance_total(payments):
 	return sum((amount for _, amount in _typed_advance_rows(payments)), Decimal(0))
 
 
+def refunds_from_the_erp_form(payments):
+	"""Deposit money each refund took back that names no receipt, by payment row. The ERP's payment form
+	cannot name one. Only the ERP's ledger lines tell that the money came from an advance."""
+	from kamra.ledger import ADVANCE_REFUND, _money
+
+	refunds = {ADVANCE_REFUND + p.name: p for p in payments if p.get("payment_kind") == "Refund"
+	           and p.get("payment_entry") and p.get("name") and not p.get("refund_of")}
+	returned = defaultdict(Decimal)
+	if refunds:
+		for entry in frappe.get_all("Folio Ledger Entry", filters={
+				"folio": ["in", sorted({p.parent for p in refunds.values()})], "ledger": "Deposit",
+				"source_doctype": "Folio Payment", "description": ["in", list(refunds)]},
+				fields=["description", "debit"]):
+			returned[refunds[entry.description].name] += _money(entry.debit)
+	return returned
+
+
 def reservation_advance_position(reservation, property, legacy_basis, *, changed_folio=None, lock=False):
 	"""Replay signed Deposit receipts and allocations without changing the reservation."""
 	from kamra.ledger import _currency_places, _money, _round_currency
@@ -280,6 +297,8 @@ def reservation_advance_position(reservation, property, legacy_basis, *, changed
 			absorbed = min(covered, debits[row.name])
 			covered -= absorbed
 			amounts[row.name] = absorbed - debits[row.name]
+	for name, returned in refunds_from_the_erp_form(payments).items():
+		amounts[name] = amounts.get(name, Decimal(0)) - returned
 	lines = [(row, amounts[row.name]) for row in payments if amounts.get(row.name)]
 	subtotal = sum((amount for _, amount in lines), Decimal(0))
 	remaining = min(collected, subtotal)
