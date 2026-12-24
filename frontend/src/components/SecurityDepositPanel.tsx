@@ -5,6 +5,7 @@
     server call; cashier PIN is checked where money or holds move. */
 
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
+import SplitReason, { useSplitReason } from "./SplitReason"
 import TenderCurrency, { useTenderCurrency } from "./TenderCurrency"
 import { SettlementPreview } from "./SettlementPreview"
 import { PendingRequest, type RefundOptions } from "./CheckoutRefund"
@@ -176,6 +177,7 @@ export default function SecurityDepositPanel(props: {
   const [reasonCode, setReasonCode] = useState("")
   const [refundLaneChoice, setRefundLaneChoice] = useState<"desk" | "treasury">("desk")
   const [text, setText] = useState("")
+  const split = useSplitReason(error, mode === "collect" ? text : "")
   const [gatewayRef, setGatewayRef] = useState("")
   const [cardBrand, setCardBrand] = useState("")
   const [cardLast4, setCardLast4] = useState("")
@@ -309,7 +311,7 @@ export default function SecurityDepositPanel(props: {
           Object.assign(args, {
             amount: Number(amount),
             ...collectTender.args,
-            reference: text.trim() || undefined,
+            reference: text.trim() || undefined, ...split.args(text),
             idempotency_key: collectKey,
           })
         } else if (mode === "waive") {
@@ -406,7 +408,10 @@ export default function SecurityDepositPanel(props: {
         if (mode === "capture" && result?.capture_mode === "draft_pending_submit" && result.pending_payment_entry) {
           setNewCaptureDraft({ deposit: d, name: result.pending_payment_entry })
         }
-        if (mode === "collect") setCollectKey(newIdempotencyKey())
+        if (mode === "collect") {
+          setCollectKey(newIdempotencyKey())
+          split.clear()
+        }
       }
       if (mode === "refund" && isNativeRefund && cashierStatus?.required && typeof withPin === "function") {
         await withPin(invoke, true)
@@ -878,6 +883,8 @@ export default function SecurityDepositPanel(props: {
             </label>
           )}
 
+          <SplitReason {...split} className={inputCls} />
+
           {mode === "capture" && (
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-secondary-ink">
@@ -935,7 +942,7 @@ export default function SecurityDepositPanel(props: {
           )}
 
           <div className="flex flex-wrap gap-2">
-            <Button className="min-h-11" disabled={busy || !ready} onClick={submit}>
+            <Button className="min-h-11" disabled={busy || split.missing || !ready} onClick={submit}>
               {busy ? t("Saving…") : label[mode]}
             </Button>
             <Button className="min-h-11" variant="ghost" onClick={() => setMode(null)}>

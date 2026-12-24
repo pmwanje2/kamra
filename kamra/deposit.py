@@ -565,7 +565,8 @@ def collect_deposit(reservation: str, amount: float, *, mode: str = "Cash",
                     reference: str | None = None,
                     pin: str | None = None,
                     idempotency_key: str | None = None,
-                    currency: str | None = None, quote_id: str | None = None) -> dict:
+                    currency: str | None = None, quote_id: str | None = None,
+                    shared_reference_reason: str | None = None) -> dict:
 	"""Take the security deposit: a Security Deposit payment on the guest
 	folio (opened early if the guest hasn't arrived), held as a liability.
 	With a foreign `currency`, amount is the foreign money taken.
@@ -605,7 +606,8 @@ def collect_deposit(reservation: str, amount: float, *, mode: str = "Cash",
 	# record_collected all happen in there
 	posted = add_folio_payment(folio, mode, amt,
 	                  reference=reference or f"security-deposit:{res.name}",
-	                  pin=pin, kind="Security Deposit", idempotency_key=key, currency=currency, quote_id=quote_id)
+	                  pin=pin, kind="Security Deposit", idempotency_key=key, currency=currency, quote_id=quote_id,
+	                  shared_reference_reason=shared_reference_reason)
 	amt = flt(posted["payments"][-1]["amount"])
 	from kamra.ledger import _fmt_currency
 	from kamra.savings import log_action

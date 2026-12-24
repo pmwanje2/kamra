@@ -1,4 +1,5 @@
 import { NoPaymentMethods } from "./TenderPicker"
+import SplitReason, { useSplitReason } from "./SplitReason"
 import TenderCurrency, { useTenderCurrency } from "./TenderCurrency"
 import { SettlementPreview } from "./SettlementPreview"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -187,7 +188,7 @@ export default function GroupControl({
   const [blocks, setBlocks] = useState<BlockDraft[]>([])
   const [cutoff, setCutoff] = useState("")
   const [terms, setTerms] = useState({ attrition_pct: "", deposit_due: "" })
-  const [deposit, setDeposit] = useState<{ amount?: string; mode: string; currency?: string } | null>(null)
+  const [deposit, setDeposit] = useState<{ amount?: string; mode: string; currency?: string; reference?: string } | null>(null)
   // one key per Take deposit press; reused on retry (#550)
   const [depositKey, setDepositKey] = useState(newIdempotencyKey)
   const [pick, setPick] = useState({ room_type: "", guest_name: "", phone: "" })
@@ -197,7 +198,7 @@ export default function GroupControl({
     setCompSupervisor("")
     setCompPin("")
   }, [name])
-  const [settle, setSettle] = useState<{ mode: string; currency?: string; amount?: string; cityLedger: boolean; key: string } | null>(null)
+  const [settle, setSettle] = useState<{ mode: string; currency?: string; amount?: string; reference?: string; cityLedger: boolean; key: string } | null>(null)
   const [checkingIn, setCheckingIn] = useState<string | null>(null)
   const [checkingOut, setCheckingOut] = useState<string | null>(null)
   // rooms checked in by the group button that still have steps to finish
@@ -213,6 +214,9 @@ export default function GroupControl({
   const depositTender = useTenderCurrency(property, loc, deposit ?? noPayment, { balance: depositDue, folio: masterFolio, refusal: error })
   const settleTender = useTenderCurrency(property, loc, settle && !settle.cityLedger ? settle : noPayment,
     { balance: settleDue, folio: masterFolio, refusal: error })
+  // one of the two forms is refused at a time
+  const depositSplit = useSplitReason(error, deposit?.reference ?? "")
+  const settleSplit = useSplitReason(error, settle?.reference ?? "")
   const { ensureUnlocked, status: cashierPinStatus } = useCashierAuth(property)
   const [names, setNames] = useState<Record<string, { guest_name: string; phone: string }>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -386,10 +390,12 @@ export default function GroupControl({
       const { folio } = await call<{ folio: string }>("kamra.api.group_master_folio", { group_booking: name })
       await call("kamra.api.add_folio_payment", {
         folio, ...depositTender.args, amount, kind: "Advance", idempotency_key: depositKey,
+        reference: deposit?.reference?.trim() || undefined, ...depositSplit.args(deposit?.reference ?? ""),
       })
       await posted(folio, depositKey, pending)
       setDepositKey(newIdempotencyKey())
       setDeposit(null)
+      depositSplit.clear()
       setNotice(translate("Deposit of {v0} received on the group bill.",
         { v0: depositTender.foreign ? `${depositTender.currency} ${amount}` : formatMoney(amount) }))
     }, true, pending)
@@ -406,6 +412,7 @@ export default function GroupControl({
       const paid = await call<Settled>("kamra.api.settle_group_bill", {
         group_booking: name, idempotency_key: settle.cityLedger ? undefined : settle.key, ...(settle.cityLedger ? { mode: null } : settleTender.args),
         amount: settle.cityLedger ? null : Number(settleTender.amount) || null, to_city_ledger: settle.cityLedger ? 1 : 0,
+        ...(!settle.cityLedger && { reference: settle.reference?.trim() || undefined, ...settleSplit.args(settle.reference ?? "") }),
       })
       // A foreign payment can leave a few units of rounding. They are cleared on their own, and then the bill closes.
       // After a failure here the same button repeats the steps: the payment keeps its key and is not taken again.
@@ -417,6 +424,7 @@ export default function GroupControl({
       if (payment && preference) show(payment.folio, payment.payment, preference, pending)
       else pending?.close()
       setSettle(null)
+      settleSplit.clear()
       setNotice([out.closed ? translate("Group bill closed, invoice {v0}.", { v0: out.invoice_number ?? "" }) : "",
         (!out.closed && rounding?.reason_if_not_clearable) || "", out.warning ?? ""].filter(Boolean).join(" ") || null)
     }, true, pending)
@@ -1481,7 +1489,10 @@ export default function GroupControl({
                     {!depositTender.modes.length && <NoPaymentMethods currency={loc.currency} />}
                     {depositTender.foreign && <SettlementPreview result={depositTender.result} amount={Number(depositTender.amount)}
                       balance={depositDue} decimals={depositTender.decimals} />}
-                    <Button disabled={busy || !preference || !depositTender.ready} onClick={() => takeDeposit(Number(depositTender.amount))}>
+                    <input aria-label={translate("Reference")} placeholder={translate("Reference (optional)")} className={`${inputSm} w-40`}
+                      value={deposit.reference ?? ""} onChange={(e) => setDeposit({ ...deposit, reference: e.target.value })} />
+                    <SplitReason {...depositSplit} className={inputSm} />
+                    <Button disabled={busy || depositSplit.missing || !preference || !depositTender.ready} onClick={() => takeDeposit(Number(depositTender.amount))}>
                       {translate("Receive")}
                     </Button>
                     <Button variant="outline" onClick={() => setDeposit(null)}>{translate("Cancel")}</Button>
@@ -1529,13 +1540,17 @@ export default function GroupControl({
                         <input type="number" min={0} step={settleTender.step} inputMode="decimal" aria-label={translate("Amount")}
                           className={`${inputSm} w-32`} value={settleTender.amount}
                           onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), amount: e.target.value })} />
+                        <input aria-label={translate("Reference")} placeholder={translate("Reference (optional)")} className={`${inputSm} w-40`}
+                          value={settle.reference ?? ""}
+                          onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), reference: e.target.value })} />
+                        <SplitReason {...settleSplit} className={inputSm} />
                         {settleTender.foreign && <SettlementPreview result={settleTender.result} amount={Number(settleTender.amount)}
                           balance={settleDue} decimals={settleTender.decimals} />}
                       </>
                     )}
                     {!settle.cityLedger && !settleTender.modes.length && <NoPaymentMethods currency={loc.currency} />}
                     <Button
-                      disabled={busy || !loc.currency || (!settle.cityLedger && (!settleTender.mode || (settleTender.foreign && !settleTender.ready) || !preference))}
+                      disabled={busy || !loc.currency || (!settle.cityLedger && (settleSplit.missing || !settleTender.mode || (settleTender.foreign && !settleTender.ready) || !preference))}
                       onClick={settleBill}
                     >{settle.cityLedger ? translate("Send to company") : translate("Collect and close")}</Button>
                     <Button variant="outline" onClick={() => setSettle(null)}>{translate("Cancel")}</Button>

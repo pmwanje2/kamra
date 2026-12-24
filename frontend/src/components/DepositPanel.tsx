@@ -1,4 +1,5 @@
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
+import SplitReason, { useSplitReason } from "./SplitReason"
 import TenderPicker, { TenderInput, resolveTender, takesExact, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
 /*  Take a deposit on a booking before arrival (#114): record it as paid at
     the desk, or send the guest a payment link. Either way it lands on the
@@ -206,6 +207,7 @@ export default function DepositPanel(props: {
   decimals[loc.currency] = homeDecimals
   const fmt = (n: number) => props.property && !loc.currency ? "—" : fmtMoney(n || 0, loc, homeDecimals)
   const [reference, setReference] = useState("")
+  const split = useSplitReason(error, reference)
   // one key per "Take advance": a retry after a lost response replays
   const [advKey, setAdvKey] = useState(newIdempotencyKey)
   const [busy, setBusy] = useState(false)
@@ -244,13 +246,14 @@ export default function DepositPanel(props: {
         reservation: props.reservation,
         amount: Number(amount),
         mode: tender.mode, currency: foreign ? payCurrency : undefined, quote_id: fx?.quote?.quote_id,
-        reference: reference.trim() || undefined,
+        reference: reference.trim() || undefined, ...split.args(reference),
         idempotency_key: advKey,
       })
       setAdvKey(newIdempotencyKey())
       props.onChanged(r.deposit)
       setMode(null)
       setReference("")
+      split.clear()
       await posted(r.folio, advKey, pending)
     } catch (e) {
       pending?.close()
@@ -401,9 +404,10 @@ export default function DepositPanel(props: {
                   onChange={(e) => setReference(e.target.value)}
                 />
               )}
+              <SplitReason {...split} className={inputCls} />
               {foreign && <SettlementPreview result={fx} amount={Number(amount)} balance={deposit.due} decimals={decimals} />}
               <div className="flex gap-2">
-                <Button disabled={busy || preference === undefined || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
+                <Button disabled={busy || split.missing || preference === undefined || !paymentReady || !(Number(amount) > 0) || (foreign && !fx?.quote)} onClick={record}>
                   {busy ? t("Saving…") : t("Record {amt}", { amt: foreign?`${payCurrency} ${amount}`:fmt(Number(amount) || 0) })}
                 </Button>
                 <Button variant="ghost" onClick={() => setMode(null)}>

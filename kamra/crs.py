@@ -674,10 +674,12 @@ def record_trip_advance(itinerary: str, amount: float, mode: str = "Cash",
 		require_cashier_pin(prop, pin)
 		require_open_session(prop)
 	ref = reference or f"trip:{plan['itinerary']}"
-	posted = _savepoint(lambda: [
-		record_advance(reservation=leg["reservation"], amount=leg["share"],
-		               mode=mode, reference=ref, pin=pin, idempotency_key=key)
-		for leg in paying])
+	from kamra.payment_reference import one_charge
+	with one_charge([(leg["reservation"], ref) for leg in paying]):
+		posted = _savepoint(lambda: [
+			record_advance(reservation=leg["reservation"], amount=leg["share"],
+			               mode=mode, reference=ref, pin=pin, idempotency_key=key)
+			for leg in paying])
 	from kamra.savings import log_action
 	log_action("record_trip_advance", "Itinerary", plan["itinerary"],
 	           paying[0]["property"],
