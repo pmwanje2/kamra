@@ -37,6 +37,10 @@ vi.mock("../src/lib/money", async (original) => {
 vi.mock("../src/lib/api", async (original) => ({
   ...await original<typeof import("../src/lib/api")>(), call: vi.fn(),
 }))
+const live = vi.hoisted(() => ({ reload: () => {} }))
+vi.mock("../src/lib/realtime", async (original) => ({
+  ...await original<typeof import("../src/lib/realtime")>(), useRealtime: (reload: () => void) => { live.reload = reload },
+}))
 vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Hotel Admin"] }) }))
 vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({ ensureUnlocked: async () => {} }) }))
 
@@ -180,6 +184,35 @@ describe("card currency on the other payment screens", () => {
       { folio: "F", expected_modified: "m1", idempotency_key: `${paid.idempotency_key}:rounding` }])
     expect(closed).toEqual({ group_booking: "G", window_no: 2 })
     expect(host.textContent).toContain("Group bill closed, invoice INV-7.")
+  })
+
+  it("finishes a group bill after the clearing failed, without a second payment", async () => {
+    const answer = vi.mocked(call).getMockImplementation()!
+    let failing = true, due = 74_000
+    vi.mocked(call).mockImplementation(async (method, args) => {
+      if (method.endsWith(".group_detail")) {
+        const detail = await answer(method, args) as { money: object }
+        return { ...detail, money: { ...detail.money, due }, master_folio_balance: due }
+      }
+      if (method.endsWith(".settle_group_bill")) {
+        due = -3
+        return args?.mode ? { closed: false, balance: -3, window_no: 1, rows: [], difference: { folio: "F", modified: "m1", clearable: true, kind: "fx" } }
+          : { closed: true, balance: 0, window_no: 1, rows: [], invoice_number: "INV-8" }
+      }
+      if (method.endsWith(".clear_settlement_difference") && failing) throw new Error("offline")
+      return answer(method, args)
+    })
+    await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
+    await click("Settle group bill")
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(CURRENCY, "USD")
+    await click("Collect and close")
+    await act(async () => live.reload())
+    failing = false
+    await click("Collect and close")
+    const payments = sent(".settle_group_bill").filter(args => args.mode)
+    expect(payments.map(args => [args.amount, args.idempotency_key])).toEqual(Array(2).fill([20, payments[0].idempotency_key]))
+    expect(host.textContent).toContain("Group bill closed, invoice INV-8.")
   })
 
   it("says why the rounding of a group card payment stays on the bill", async () => {
