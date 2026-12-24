@@ -30,8 +30,9 @@ function askQuote(key: string, args: Record<string, unknown>): Promise<Result> {
     .catch((e) => ({ key, error: serverError(e) }))
 }
 
-/** One quote for each payment line in another currency. */
-export function useSettlementQuotes(property: string, lines: { currency?: string; amount: string; folio?: string }[]) {
+/** One quote for each payment line in another currency. A new `refusal` asks again: the rate may have changed. */
+export function useSettlementQuotes(property: string, lines: { currency?: string; amount: string; folio?: string }[],
+  refusal?: string | null) {
   const [results, setResults] = useState<Record<string, Result>>({})
   const keyOf = ({ currency, amount, folio }: (typeof lines)[number]) =>
     property && currency && Number(amount) > 0 ? JSON.stringify([property, currency, Number(amount), folio]) : ""
@@ -45,7 +46,7 @@ export function useSettlementQuotes(property: string, lines: { currency?: string
         .then((result) => { if (active) setResults((known) => ({ ...known, [key]: result })) })
     }
     return () => { active = false }
-  }, [keys])
+  }, [keys, refusal])
   return (line: (typeof lines)[number]) => results[keyOf(line)] as Result | undefined
 }
 
@@ -53,7 +54,7 @@ export function useSettlementQuote(
   property: string,
   currency: string,
   amount: number,
-  { folio, reservation }: { folio?: string; reservation?: string } = {},
+  { folio, reservation, refusal }: { folio?: string; reservation?: string; refusal?: string | null } = {},
 ) {
   const key = JSON.stringify([property, currency, amount, folio, reservation])
   const [result, setResult] = useState<Result>()
@@ -65,7 +66,7 @@ export function useSettlementQuote(
     return () => {
       active = false
     }
-  }, [property, currency, amount, folio, reservation, key])
+  }, [property, currency, amount, folio, reservation, key, refusal])
   return result?.key === key ? result : undefined
 }
 

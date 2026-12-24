@@ -2084,8 +2084,8 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 			frappe.throw(_("Foreign Cash needs the currency of the notes received."))
 	if foreign:
 		if kind == "Security Deposit":
-			from kamra.refunds import native_ready_deposit
-			if not native_ready_deposit():
+			from kamra.refunds import foreign_deposit_ready
+			if not foreign_deposit_ready():
 				frappe.throw("Take a security deposit in the hotel's currency: "
 				             "it is refunded in that currency.")
 		r = payment_rate(doc.property, currency, amount, folio=doc.name, mode=mode)
@@ -2433,8 +2433,6 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 	payment's mode (or the home Cash tender for home-currency refunds of a
 	Foreign Cash tender) and amount to what is left of it. Pass currency for
 	a foreign-currency refund so the foreign drawer and tender stay aligned.
-	A card returns the currency it charged: without a currency, amount is the
-	hotel-currency value to return and the card gets its share at the receipt's rate.
 	A retry with the same idempotency_key returns the first refund instead of
 	paying out twice."""
 	from kamra.folio import payment_folio_for_update
@@ -2458,7 +2456,7 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		payment_rate,
 	)
 	from kamra.cashier import authorized_posting_mode
-	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, assert_payment_mode, money_text, takes_currency
+	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, assert_payment_mode, money_text
 	from kamra.masters import default_mode_for_tender, payment_tender_type
 	from kamra.pricing import _minor_unit
 
@@ -2480,28 +2478,14 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 		if left_dec <= 0:
 			frappe.throw(_("This payment is already refunded in full."))
 		pay_tender = payment_tender_type(pay.mode, doc.property)
-		original_card = pay_tender == "Card" and bool(flt(pay.get("fx_amount")))
-		if original_card and not foreign and (mode or pay.mode) == pay.mode:
-			amount_dec = (left_dec if amount in (None, "")
-			              else _home_refund_amount(doc, amount, raw_places, receipt_remaining=left_dec))
-			if amount_dec > left_dec:
-				frappe.throw(_("Only {0} of this payment is left to refund.").format(
-					money_text(doc.property, float(left_dec))))
-			from kamra.corrections import receipt_fx_share
-			mode, amount, foreign = pay.mode, float(amount_dec), True
-			fx_meta = receipt_fx_share(doc, pay, amount_dec, left_dec)
-		elif foreign:
+		if foreign:
 			fx_places = _minor_unit(req_ccy)
-			same_currency = original_card and (pay.get("currency") or "").upper() == req_ccy
 			mode = mode or (
-				pay.mode if same_currency or pay_tender in FOREIGN_CURRENCY_TENDER_TYPES
+				pay.mode if pay_tender in FOREIGN_CURRENCY_TENDER_TYPES
 				else default_mode_for_tender(doc.property, "Foreign Cash")
 			)
 			mode = authorized_posting_mode(doc.property, mode, foreign=True)
-			# the receipt's own card stays refundable after its account is switched off
-			if not (same_currency and mode == pay.mode) \
-			   and payment_tender_type(mode, doc.property) not in FOREIGN_CURRENCY_TENDER_TYPES \
-			   and not takes_currency(doc.property, mode, req_ccy):
+			if payment_tender_type(mode, doc.property) not in FOREIGN_CURRENCY_TENDER_TYPES:
 				frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 			if amount in (None, ""):
 				if pay.get("exchange_rate") and (pay.get("currency") or "").upper() == req_ccy:
@@ -2551,6 +2535,8 @@ def refund_folio_payment(folio: str, amount: float | None = None,
 			frappe.throw(_("Give the amount and the mode to refund."))
 		assert_payment_mode(doc.property, mode, req_ccy)
 		mode = authorized_posting_mode(doc.property, mode, foreign=True)
+		if payment_tender_type(mode, doc.property) not in FOREIGN_CURRENCY_TENDER_TYPES:
+			frappe.throw(_("{0} cannot refund in foreign currency {1}.").format(mode, req_ccy))
 		fx_places = _minor_unit(req_ccy)
 		fx_refund = float(_parse_currency_amount(amount, fx_places))
 		r = payment_rate(doc.property, req_ccy, fx_refund, mode=mode, for_refund=True)
@@ -4584,6 +4570,8 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 		if frappe.has_permission("Folio", "read", doc=locked):
 			payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key) if key else posted["payments"][-1]
 			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
+		from kamra.settlement_difference import clear_conversion_rounding
+		clear_conversion_rounding(folio, key)
 	if not replay:
 		balance = _round_currency(settlement_balance(frappe.get_doc("Folio", folio, for_update=True)), places)
 	out = {

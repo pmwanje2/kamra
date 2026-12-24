@@ -8365,5 +8365,6 @@
   "You requested this allowance; another manager must approve it.": "Usted solicitó esta bonificación; debe aprobarla otro gerente.",
   "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "Los gerentes aprueban o rechazan las bonificaciones aquí o en la cuenta del huésped. Nadie aprueba su propia solicitud.",
   "Back Office": "Back office",
-  "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} solo acepta {home}. Para cobrar {currencies}, Finanzas añade un método {mode} con una cuenta de liquidación en esa moneda, en Métodos de pago."
+  "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} solo acepta {home}. Para cobrar {currencies}, Finanzas añade un método {mode} con una cuenta de liquidación en esa moneda, en Métodos de pago.",
+  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} solo acepta {home}. Elija {method} para cobrar {currencies}."
 }

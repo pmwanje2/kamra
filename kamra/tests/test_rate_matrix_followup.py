@@ -155,7 +155,6 @@ class LegacyReopenThenPayBalanceTest(QuotePatches, RateMatrixHarness):
 		self.frappe.db.set_value = lambda *a, **kw: None
 		loc = sys.modules["kamra.localization"]
 		loc.FOREIGN_CURRENCY_TENDER_TYPES = ("Cash", "Foreign Cash", "Bank Transfer")
-		loc.takes_currency = lambda prop, mode, currency: mode in loc.FOREIGN_CURRENCY_TENDER_TYPES
 		loc.on_invoice_cancelled = lambda *a, **kw: None
 		loc.on_invoice_issued = lambda *a, **kw: None
 		loc.assert_payment_mode = lambda *a, **kw: None
@@ -201,7 +200,6 @@ class LegacyReopenThenPayBalanceTest(QuotePatches, RateMatrixHarness):
 		self.frappe.db.set_value = lambda *a, **kw: None
 		loc = sys.modules["kamra.localization"]
 		loc.FOREIGN_CURRENCY_TENDER_TYPES = ("Cash", "Foreign Cash", "Bank Transfer")
-		loc.takes_currency = lambda prop, mode, currency: mode in loc.FOREIGN_CURRENCY_TENDER_TYPES
 		loc.on_invoice_cancelled = lambda *a, **kw: None
 
 		harness_get_doc = self.frappe.get_doc
@@ -1151,7 +1149,6 @@ class KwdRefundCorrectionCheckoutReceivablesTest(QuotePatches, RateMatrixHarness
 		)
 		loc = sys.modules["kamra.localization"]
 		loc.FOREIGN_CURRENCY_TENDER_TYPES = ("Cash", "Foreign Cash", "Bank Transfer")
-		loc.takes_currency = lambda prop, mode, currency: mode in loc.FOREIGN_CURRENCY_TENDER_TYPES
 		loc.on_invoice_issued = lambda *a, **kw: None
 		loc.assert_payment_mode = lambda *a, **kw: None
 

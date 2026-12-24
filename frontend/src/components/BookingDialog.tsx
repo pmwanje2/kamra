@@ -1450,7 +1450,7 @@ export function BookingDialog(props: {
   const matchingManualPayment = manualPayment?.key === rateCurKey && manualPayment.currency === payCurrency
   const paymentInput = quote && matchingManualPayment ? manualPayment.amount : suggestedAmount
   const payAmount = Number(paymentInput) || 0
-  const fx = useSettlementQuote(getCurrentProperty(), foreign && paymentReady ? payCurrency : "", payAmount)
+  const fx = useSettlementQuote(getCurrentProperty(), foreign && paymentReady ? payCurrency : "", payAmount, { refusal: error })
   // taking the walk-in's money needs the operator's till open
   const { till, refresh: refreshTill } = useTill(undefined, walkIn)
   const tillClosed = walkIn && payAmount > 0 && !!till && !till.open

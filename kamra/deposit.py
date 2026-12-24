@@ -1448,6 +1448,7 @@ def deposit_state(res, *, include_refund_options: bool = True) -> dict:
 		"folio": folio.name if guest_visible else None,
 		"folio_credit": max(0.0, -flt(folio.balance)) if folio else 0.0,
 		"refund_lane": refund_lane,
+		"foreign_currency": refund_mod.foreign_deposit_ready(),
 		"refund_options": refund_options,
 		"refund_policy": refund_policy,
 		"preauth_hold": eff["preauth_hold"],

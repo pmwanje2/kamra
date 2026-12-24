@@ -46,6 +46,8 @@ export interface SecurityDepositState {
   folio: string | null
   folio_credit: number
   refund_lane?: "native" | "legacy"
+  /** a deposit can be taken, and refunded, in another currency than the hotel's */
+  foreign_currency?: boolean
   refund_options?: RefundOptions | null
   refund_policy?: { limit: number; approver_role: string; within_limit: boolean } | null
   preauth_hold?: string | null
@@ -162,10 +164,11 @@ export default function SecurityDepositPanel(props: {
   const [amount, setAmount] = useState("")
   const [requestedMode, setPayMode] = useState("")
   const [requestedCurrency, setPayCurrency] = useState("")
-  // only the refund request keeps the currency a deposit was taken in
+  const [error, setError] = useState<string | null>(null)
+  // the server says when a deposit can be refunded in the currency it was taken in
   const collectTender = useTenderCurrency(mode === "collect" ? props.property ?? getCurrentProperty() : "", loc,
     { mode: requestedMode, currency: requestedCurrency, amount },
-    { balance: Number(d.due || d.policy_amount || 0), homeOnly: !isNativeRefund, reservation: props.reservation })
+    { balance: Number(d.due || d.policy_amount || 0), homeOnly: !d.foreign_currency, reservation: props.reservation, refusal: error })
   const collectForeign = mode === "collect" && collectTender.foreign
   const payMode = mode !== "refund" ? collectTender.mode
     : refundModes.includes(requestedMode) ? requestedMode : refundModes[0] ?? ""
@@ -184,7 +187,6 @@ export default function SecurityDepositPanel(props: {
     (newCaptureDraft?.deposit === d ? newCaptureDraft.name : null)
   const [refundNotice, setRefundNotice] = useState<{ deposit: SecurityDepositState; message: string } | null>(null)
   const activeRefundNotice = refundNotice?.deposit === d ? refundNotice.message : null
-  const [error, setError] = useState<string | null>(null)
   // one key per Collect / native Refund press; reused on retry (#550)
   const [collectKey, setCollectKey] = useState(newIdempotencyKey)
   const [refundKey, setRefundKey] = useState(newIdempotencyKey)

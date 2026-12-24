@@ -195,7 +195,9 @@ export default function DepositPanel(props: {
   const payCurrency = tender.currency
   const foreign = mode === "record" && !!payCurrency && payCurrency !== loc.currency
   const paymentReady = tenderReady(tender, loc.currency, settlementRates)
-  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount), { reservation: props.reservation })
+  const [error, setError] = useState<string | null>(null)
+  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount),
+    { reservation: props.reservation, refusal: error })
   const settlementDecimals = fx?.quote?.home_decimals ?? deposit.home_decimals
   const homeDecimals = Math.max(
     moneyDigits(loc.currency, settlementDecimals ?? loc.decimals ?? decimals[loc.currency]),
@@ -207,7 +209,6 @@ export default function DepositPanel(props: {
   // one key per "Take advance": a retry after a lost response replays
   const [advKey, setAdvKey] = useState(newIdempotencyKey)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [link, setLink] = useState<{ url: string; message: string; test_mode: boolean } | null>(
     null,
   )

@@ -586,22 +586,20 @@ def _currency_allows(tender_type, code, home, *, mapped=False) -> bool:
 	return tender_type in FOREIGN_CURRENCY_TENDER_TYPES or (mapped and tender_type == "Card")
 
 
-def takes_currency(property: str, mode: str, currency: str) -> bool:
-	"""Whether `mode` can post `currency` at this property today."""
-	from kamra.ledger import home_currency
+def _refuse_tender_currency(property, matrix, mode, code, tender, *, home) -> None:
 	from kamra.masters import payment_tender_type
 
-	return _matrix_allows(_enabled_tender_matrix(property), mode, currency, payment_tender_type(mode, property),
-	                      property=property, home=home_currency(property))
-
-
-def _refuse_tender_currency(mode, code, tender, *, mapped, home) -> None:
 	if tender != "Card":
 		frappe.throw(frappe._("{0} is not available for payments in {1}.").format(mode, code))
-	if not mapped:
+	if matrix is None:
 		frappe.throw(frappe._(
 			"KMR-FX-004: {0} is charged in {1} at this property. Take {2} as cash or a bank transfer. "
 			"Nothing was recorded.").format(mode, home, code))
+	card = next((row["mode"] for row in matrix
+	             if code in row["currencies"] and payment_tender_type(row["mode"], property) == "Card"), None)
+	if card:
+		frappe.throw(frappe._("KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. "
+		                      "Nothing was recorded.").format(mode, code, card))
 	frappe.throw(frappe._(
 		"KMR-FX-004: {0} cannot be charged in {1} yet. It needs an enabled payment method with a "
 		"settlement account in {1}. Finance adds it under Payment Methods. Until then, charge the card in {2}. "
@@ -638,7 +636,7 @@ def assert_payment_mode(property: str, mode: str | None, currency: str | None = 
 			if not _matrix_allows(None, mode, code, tender, property=property, home=home):
 				if code == home:
 					frappe.throw(frappe._("Foreign Cash needs the currency of the notes received."))
-				_refuse_tender_currency(mode, code, tender, mapped=False, home=home)
+				_refuse_tender_currency(property, None, mode, code, tender, home=home)
 		return
 	from kamra.ledger import home_currency
 
@@ -649,7 +647,7 @@ def assert_payment_mode(property: str, mode: str | None, currency: str | None = 
 			frappe.throw(frappe._("Foreign Cash needs the currency of the notes received."))
 		if code == home:
 			frappe.throw(frappe._("{0} is not available for payments in {1}.").format(mode, code))
-		_refuse_tender_currency(mode, code, tender, mapped=True, home=home)
+		_refuse_tender_currency(property, mapped, mode, code, tender, home=home)
 
 
 def _matrix_allows(matrix, mode, currency, tender_type, *, property, home) -> bool:

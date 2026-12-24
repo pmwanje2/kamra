@@ -169,6 +169,13 @@ def native_ready_deposit():
 	return bool(script and "deposit_refund" in _script_text(script))
 
 
+def foreign_deposit_ready():
+	"""A deposit in another currency needs the ERP to refund it, and its typed rates to price both ways."""
+	from kamra.erp_bridge import get_bridge_script
+
+	return native_ready_deposit() and get_bridge_script("siteops_fx.get_rate_by_type") is not None
+
+
 def _pe_has_payment_kind():
 	if not frappe.db.exists("DocType", "Payment Entry"):
 		return False

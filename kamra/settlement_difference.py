@@ -544,6 +544,44 @@ def decompose_residual(
 	}
 
 
+def _contract_fx(doc, charges):
+	"""Each charge with the contract currency and rate it was priced in, if any."""
+	contract = None
+	for row in charges:
+		cur, rate = row.contract_currency, _money(row.contract_fx_rate)
+		legacy_contract_line = (
+			row.auto_posted
+			and doc.reservation
+			and not row.share_snapshot
+			and not row.transfer_origin
+			and (row.charge_type == "Room" or _is_legacy_package_element(row, doc.reservation))
+		)
+		if not cur and legacy_contract_line:
+			if contract is None:
+				stay = frappe.get_doc("Reservation", doc.reservation)
+				contract = {} if stay.is_day_use else billing.contract_posting_fx(stay)
+			cur, rate = contract.get("contract_currency"), _money(contract.get("contract_fx_rate"))
+		yield row, cur, rate
+
+
+def _conversion_rounding(doc, charges, payments, home, residual):
+	"""What is left on a hotel-currency bill whose rest was paid in the nearest amount of another currency.
+
+	At 3,700 no USD amount pays UGX 235,280 exactly: 63.59 posts 235,283. The paid amount is what was due,
+	converted and rounded to the currency's smallest coin, so the UGX 3 is conversion rounding, not money owed."""
+	if any(cur and cur != home for _row, cur, _rate in _contract_fx(doc, charges)):
+		return {}
+	for p in payments:
+		rate = _money(p.exchange_rate)
+		if (p.currency or home) == home or not rate.is_finite() or rate <= 0 or _money(p.fx_amount) <= 0:
+			continue
+		due = round_rate_amount((residual + _money(p.amount)) / rate, 0, currency=p.currency)
+		if due == _money(p.fx_amount):
+			return dict(foreign_currency=p.currency, foreign_charges=float(due), foreign_payments=float(due),
+			            posting_rate=float(rate), payment_rate=float(rate))
+	return {}
+
+
 def _foreign_analysis(doc, charges, payments, home):
 	"""Use each posting's FX evidence. Legacy contract room and package-element lines may lack a stamp."""
 	if not any(p.currency and p.currency != home for p in payments):
@@ -559,25 +597,11 @@ def _foreign_analysis(doc, charges, payments, home):
 		return {}, None
 	if sum(_money(p.amount) for p in payments) != _money(doc.payments_total):
 		return {}, None  # e.g. a held security deposit is outside the bill
-	contract = None
 	foreign = Decimal(0)
 	rates = set()
 	all_charges_match_contract = True
 	any_charge_has_contract = False
-	for row in charges:
-		cur, rate = row.contract_currency, _money(row.contract_fx_rate)
-		legacy_contract_line = (
-			row.auto_posted
-			and doc.reservation
-			and not row.share_snapshot
-			and not row.transfer_origin
-			and (row.charge_type == "Room" or _is_legacy_package_element(row, doc.reservation))
-		)
-		if not cur and legacy_contract_line:
-			if contract is None:
-				stay = frappe.get_doc("Reservation", doc.reservation)
-				contract = {} if stay.is_day_use else billing.contract_posting_fx(stay)
-			cur, rate = contract.get("contract_currency"), _money(contract.get("contract_fx_rate"))
+	for row, cur, rate in _contract_fx(doc, charges):
 		if cur:
 			any_charge_has_contract = True
 		if cur != currency or not rate.is_finite() or rate <= 0:
@@ -866,6 +890,8 @@ def preview(doc, *, for_update=False, include_cleared=False, user=None):
 	payments = _active_payments(doc, home)
 	foreign, fx_meta = _foreign_analysis(doc, charges, payments, home)
 	is_fx_present = foreign is not None
+	conversion_rounding = is_fx_present and not foreign and _conversion_rounding(doc, charges, payments, home, residual)
+	foreign = conversion_rounding or foreign
 
 	# Mixed or undocumented foreign tender cannot be decomposed safely; fail closed.
 	if is_fx_present and not foreign:
@@ -900,7 +926,10 @@ def preview(doc, *, for_update=False, include_cleared=False, user=None):
 		)
 		return result
 
-	if is_fx_present and fx_meta:
+	if conversion_rounding:
+		fx_h, p_h = residual, Decimal(0)
+		fx_material, payment_material, both_material, p_direction = True, False, False, None
+	elif is_fx_present and fx_meta:
 		tenders = []
 		for p, p_q in zip(payments, fx_meta["payment_quote_rates"], strict=True):
 			tenders.append({
@@ -1021,7 +1050,7 @@ def preview(doc, *, for_update=False, include_cleared=False, user=None):
 		code = "9400"
 		tolerance = _fx_tolerance(doc)
 		within_limit = tolerance > 0 and max_abs_residual <= tolerance
-		is_rounding = False
+		is_rounding = bool(conversion_rounding)
 		if fx_meta:
 			single_rate = fx_meta["single_posting_rate"]
 			if single_rate is not None and fx_meta["single_rate_match"] and fx_meta["fx_equal"]:
@@ -1226,3 +1255,10 @@ def clear(folio, key, expected_modified):
 		)}, after_snapshot=dict(line=line.name, balance=doc.balance, actor=frappe.session.user,
 			business_date=date, stay_date=stay_date), strict=True)
 	return dict(folio=folio, line=line.name, kind=view["kind"], transaction_code=line.transaction_code, balance=doc.balance)
+
+
+def clear_conversion_rounding(folio, key):
+	"""Clear what is left only because the last payment was converted, so the bill can close at once."""
+	view = preview(frappe.get_doc("Folio", folio))
+	if view["clearable"] and view["reason"] == "translation_rounding":
+		clear(folio, f"{key or frappe.generate_hash(length=12)}:rounding", None)

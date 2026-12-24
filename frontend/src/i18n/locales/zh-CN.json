@@ -8299,5 +8299,6 @@
   "You requested this allowance; another manager must approve it.": "此减免由你申请，须由另一位经理批准。",
   "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "经理可在此处或宾客账单上批准或拒绝减免。任何人都不能批准自己的申请。",
   "Back Office": "后台",
-  "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} 仅接受 {home}。如需收取 {currencies}，请由财务在“支付方式”中添加结算账户为该币种的 {mode} 方式。"
+  "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} 仅接受 {home}。如需收取 {currencies}，请由财务在“支付方式”中添加结算账户为该币种的 {mode} 方式。",
+  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} 仅接受 {home}。如需收取 {currencies}，请选择 {method}。"
 }

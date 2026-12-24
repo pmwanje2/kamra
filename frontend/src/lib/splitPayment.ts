@@ -27,7 +27,15 @@ export const lineAmount = (line: PayLine, currency?: string, decimals?: number):
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
 
-/** What each folio still owes after the foreign lines, and whether one of those lines pays too much. */
+/** What a single line pays: every bill in the hotel's currency, its own bill in another. */
+export function lineDue(line: PayLine, due: Owed[], currency?: string, decimals?: number): number {
+  const bills = line.currency ? due.filter((bill) => bill.folio === line.folio) : due
+  return roundMoney(sum((bills.length ? bills : due.slice(0, 1)).map((bill) => bill.amount)), currency, decimals)
+}
+
+/** What each folio still owes after the foreign lines, and whether one of those lines pays too much.
+ *  A foreign line pays the nearest amount its smallest coin allows. The few units it is off by are cleared as
+ *  rounding after the payment, so the hotel-currency lines keep the amount that was typed. */
 function afterForeign(lines: PayLine[], due: number | Owed[], currency?: string, decimals?: number) {
   const foreign = lines.filter((l) => l.currency)
   const bills = typeof due === "number" ? [{ folio: undefined, amount: due }] : due
@@ -35,10 +43,13 @@ function afterForeign(lines: PayLine[], due: number | Owed[], currency?: string,
   const owed = bills.map(({ folio, amount }) => {
     const paying = folio === undefined ? foreign : foreign.filter((l) => l.folio === folio)
     const left = amount - sum(paying.map((l) => lineAmount(l, currency, decimals)))
-    // The smallest foreign coin can be worth more than what is left, so a full payment may pass it by that much.
-    if (paying.length && -left > Math.max(...paying.map((l) => l.quote?.unit ?? 0)) + moneyEps(currency, decimals)) over = true
-    return { folio, left: paying.length ? Math.max(0, left) : left }
+    const rounding = paying.length ? Math.max(...paying.map((l) => l.quote?.unit ?? 0)) / 2 + moneyEps(currency, decimals) : 0
+    if (paying.length && -left > rounding) over = true
+    return { folio, rounding, left: Math.abs(left) <= rounding ? 0 : paying.length ? Math.max(0, left) : left }
   })
+  const rest = sum(lines.filter((l) => !l.currency).map((l) => lineAmount(l, currency, decimals))) - sum(owed.map((bill) => bill.left))
+  const rounded = owed.find((bill) => bill.left > 0 && rest !== 0 && Math.abs(rest) <= bill.rounding)
+  if (rounded) rounded.left += rest
   return { owed, over }
 }
 

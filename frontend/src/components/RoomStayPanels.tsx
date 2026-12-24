@@ -269,7 +269,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
     { folio: "", mode: "", currency: "", amount: "", reference: "" })
   const payFolio = folios?.find((f) => f.name === pay.folio)
   const payDue = payFolio ? Math.max(0, collectible(payFolio)) : 0
-  const tender = useTenderCurrency(d.room?.property ?? "", loc, pay, { balance: payDue, folio: pay.folio || undefined })
+  const tender = useTenderCurrency(d.room?.property ?? "", loc, pay, { balance: payDue, folio: pay.folio || undefined, refusal: error })
   // one key per Collect press: a retry after a lost response replays (#550)
   const { receipt, posted, prepare, preference } = usePostedReceipt(d.room?.property || null)
   const [payKey, setPayKey] = useState(newIdempotencyKey)

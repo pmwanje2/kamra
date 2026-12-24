@@ -209,9 +209,9 @@ export default function GroupControl({
   const depositDue = d ? roundMoney(Math.max(0, d.money.deposit_due - d.money.deposits), loc.currency, loc.decimals) : 0
   const settleDue = d?.master_folio_status === "Open" ? Math.max(0, d.master_folio_balance) : 0
   const noPayment = { mode: "", amount: "" }
-  const depositTender = useTenderCurrency(property, loc, deposit ?? noPayment, { balance: depositDue, folio: masterFolio })
+  const depositTender = useTenderCurrency(property, loc, deposit ?? noPayment, { balance: depositDue, folio: masterFolio, refusal: error })
   const settleTender = useTenderCurrency(property, loc, settle && !settle.cityLedger ? settle : noPayment,
-    { balance: settleDue, folio: masterFolio })
+    { balance: settleDue, folio: masterFolio, refusal: error })
   const { ensureUnlocked, status: cashierPinStatus } = useCashierAuth(property)
   const [names, setNames] = useState<Record<string, { guest_name: string; phone: string }>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())

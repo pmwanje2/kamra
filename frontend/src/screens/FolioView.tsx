@@ -6,7 +6,7 @@ import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
 import { PriorSystemAdvance, usePostedReceipt } from "../components/DepositPanel"
 import { SettlementBalance, SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
-import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
+import TenderPicker, { TenderInput, resolveTender, takesExact, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
 import { AgreedTermsNote, currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
 import RowCorrection from "../components/RowCorrection"
 import { FiscalDocument, type Fiscal } from "../components/FiscalDocument"
@@ -618,7 +618,7 @@ function LiveFolioView() {
     grand_total: number; balance: number
   } | null>(null)
   const quote = useSettlementQuote(folioProperty, foreign && paymentReady ? tender.currency : "",
-    Number(payment.amount), { folio: data?.currency_decimals != null ? name : undefined })
+    Number(payment.amount), { folio: data?.currency_decimals != null ? name : undefined, refusal: error })
   const [showCreditRebill, setShowCreditRebill] = useState(false)
   const [showRouting, setShowRouting] = useState(false)
   const [showAdvanceBill, setShowAdvanceBill] = useState(false)
@@ -734,7 +734,8 @@ function LiveFolioView() {
         setPayment((p) => ({
           ...p,
           kind: arrival ? "Advance" : "Payment",
-          amount: tenderAmount(initial, p.currency || d.property.currency, d.property.currency, scoped?.rates ?? {}, decimals),
+          amount: tenderAmount(initial, p.currency || d.property.currency, d.property.currency, scoped?.rates ?? {}, decimals,
+            takesExact(scoped?.locale, p.mode)),
         }))
         const [ov, sibs] = await Promise.all([
           call<{
@@ -995,8 +996,9 @@ function LiveFolioView() {
   const showStayFill = position?.estimated_balance_due != null && (folio.folio_type || "Guest") === "Guest"
   const stayDue = Math.max(0, position?.estimated_balance_due ?? 0)
   const fullBalance = fillStay && showStayFill ? stayDue : displayedBalance
-  const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates, decimals)
-  const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates, decimals)
+  const exactTender = takesExact(tenderLocale, tender.mode)
+  const fullTender = tenderAmount(showStayFill ? stayDue : displayedBalance, tender.currency, home, settlementRates, decimals, exactTender)
+  const postedTender = tenderAmount(displayedBalance, tender.currency, home, settlementRates, decimals, exactTender)
   const tendered = Number(payment.amount)
   const homePayment = payment.kind === "Payment" && tender.currency === home
   const homeCash = homePayment && tenderTypeOf(tenderLocale, tender.mode) === "Cash"
@@ -3017,7 +3019,8 @@ function LiveFolioView() {
               <TenderPicker home={home} chosen={tender} modes={paymentTenders} rates={settlementRates} rateDetails={fxRates}
                 onChange={(choice) => setPayment({
                   ...payment, ...choice,
-                  amount: choice.currency === tender.currency ? payment.amount : tenderAmount(fullBalance, choice.currency, home, settlementRates, decimals),
+                  amount: choice.currency === tender.currency ? payment.amount : tenderAmount(fullBalance, choice.currency, home, settlementRates, decimals,
+                    takesExact(tenderLocale, choice.mode)),
                 })} />
               <TenderInput currency={tender.currency} decimals={decimals[tender.currency]} value={payment.amount}
                 fullLabel={showStayFill ? t("Full stay") : undefined}

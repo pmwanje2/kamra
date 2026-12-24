@@ -340,7 +340,6 @@ def _make_siteless_env(
 
 	loc_mod = ModuleType("kamra.localization")
 	loc_mod.assert_payment_mode = lambda *a, **kw: None
-	loc_mod.takes_currency = lambda *a: False
 
 	pricing_mod = ModuleType("kamra.pricing")
 	pricing_mod._minor_unit = lambda c: 0

@@ -138,28 +138,6 @@ def options(doc, name):
 	return out
 
 
-def receipt_fx_share(doc, row, home_amount, left):
-	"""The foreign money that returning `home_amount` of this receipt gives back, at the receipt's own rate.
-
-	Returning everything that is left gives back all the foreign money that is left."""
-	from kamra.pricing import _minor_unit
-
-	home, places = _money(home_amount), _minor_unit(row.currency)
-	refunds = [p for p in doc.payments if p.get("refund_of") == row.name]
-	fx_left = _money(row.fx_amount) + sum((_money(p.fx_amount) for p in refunds), Decimal(0))
-	only_same_currency = (
-		all(p.currency == row.currency and p.fx_amount for p in refunds)
-		and _money(row.amount) + sum((_money(p.amount) for p in refunds), Decimal(0)) == _money(left))
-	if only_same_currency and home == _money(left):
-		share = fx_left
-	else:
-		share = min(fx_left, _money(_round_currency(_money(row.fx_amount) * home / _money(row.amount), places)))
-	if share <= 0:
-		frappe.throw(frappe._("Refund amount must be positive."))
-	return dict(currency=row.currency, exchange_rate=row.exchange_rate,
-	            exchange_rate_date=row.exchange_rate_date, fx_amount=-float(share))
-
-
 def _open_original_session(doc, entry, *, lock=False):
 	if (
 		entry
@@ -302,7 +280,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	from kamra.cashier import authorized_posting_mode, record_cashier_txn, require_open_session
 	from kamra.folio import _recalculate, reconcile_reservation_advance, settlement_balance, void_charge, void_charges
 	from kamra.ledger import home_currency, record_payment_ledger
-	from kamra.localization import assert_payment_mode, takes_currency
+	from kamra.localization import assert_payment_mode
 	from kamra.pricing import _minor_unit
 
 	if action not in LABELS or not key or len(key) > 100 or not code or not (note or "").strip():
@@ -454,22 +432,17 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 			dest_tender = payment_tender_type(destination, doc.property)
 		if not destination or destination == row.mode or (not row.fx_amount and dest_tender == "Foreign Cash"):
 			frappe.throw("Choose a different valid destination tender.")
-		# Foreign notes, a wire, or a card with an account in that currency keep the original FX snapshot.
-		keeps_fx = bool(row.fx_amount) and (
-			dest_tender in ("Foreign Cash", "Bank Transfer")
-			or (dest_tender == "Card" and takes_currency(doc.property, destination, row.currency)))
-		currency = row.currency if keeps_fx else home_currency(doc.property)
+		# Only Foreign Cash / Bank Transfer retain the original FX snapshot when reposted.
+		currency = (row.currency if row.fx_amount and dest_tender in ("Foreign Cash", "Bank Transfer")
+		            else home_currency(doc.property))
 		assert_payment_mode(doc.property, requested, currency, pack_only=True)
 		if any(p.get("idempotency_key") == key + ":repost" for p in doc.payments):
 			frappe.throw("Repost retry key already used.")
-	# Partial refunds pay out home money, except to a card, which returns the currency it charged.
-	# Bookkeeping reversals negate the original tender.
+	# Partial refunds pay out home money. Bookkeeping reversals negate the original tender.
 	is_refund = action == "partial_refund"
 	mode = default_mode_for_tender(doc.property, "Cash") if is_refund and row_tender == "Foreign Cash" else row.mode
 	fx = {}
-	if row.fx_amount and is_refund and row_tender == "Card":
-		fx = receipt_fx_share(doc, row, amount, opts["residual"])
-	elif row.fx_amount and not is_refund:
+	if row.fx_amount and not is_refund:
 		fx_places = _minor_unit(row.currency)
 		fx = dict(
 			currency=row.currency,
@@ -501,7 +474,7 @@ def correct(folio, name, action, code, note, key, pin, supervisor_user, supervis
 	)
 	if repost:
 		doc.reload()
-		if not keeps_fx:
+		if dest_tender not in ("Foreign Cash", "Bank Transfer"):
 			fx = {"currency": home_currency(doc.property)}
 		elif fx:
 			fx["fx_amount"] *= -1

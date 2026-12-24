@@ -3684,3 +3684,4 @@ Voucher type,Type de bon
 Enter the amount taken in {0}.,Saisissez le montant encaissé en {0}.
 "KMR-FX-004: {0} cannot be charged in {1} yet. It needs an enabled payment method with a settlement account in {1}. Finance adds it under Payment Methods. Until then, charge the card in {2}. Nothing was recorded.","KMR-FX-004 : {0} ne peut pas encore être débité en {1}. Il faut un mode de paiement actif avec un compte de règlement en {1}. La finance l'ajoute dans Modes de paiement. En attendant, débitez la carte en {2}. Rien n'a été enregistré."
 KMR-FX-004: {0} is charged in {1} at this property. Take {2} as cash or a bank transfer. Nothing was recorded.,KMR-FX-004 : {0} est débité en {1} dans cet établissement. Encaissez {2} en espèces ou par virement bancaire. Rien n'a été enregistré.
+KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recorded.,KMR-FX-004 : {0} n'est pas débité en {1} ici. Choisissez {2} pour cela. Rien n'a été enregistré.
