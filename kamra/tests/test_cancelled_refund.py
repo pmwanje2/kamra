@@ -120,6 +120,16 @@ class TestCancelledRefund(AuditTestCase):
 		doc.save(ignore_permissions=True)
 		self.assertEqual((self.paid(), self.left(second)), (150, 50))
 
+	def test_the_counter_is_never_too_high(self):
+		_, second = self.advances(100, 50)
+		self.line(-50, "Refund", refund_of=second, payment_entry="PE-R")
+		# The ERP cancels a payment entry as a whole. A line for less does not undo the refund.
+		self.line(20, "Payment", reversal_of="PE-R")
+		self.assertEqual((self.paid(), self.left(second)), (100, 0))
+		for _ in range(2):  # the same cancellation copied twice counts once
+			self.line(50, "Payment", reversal_of="PE-R")
+			self.assertEqual((self.paid(), self.left(second)), (150, 50))
+
 	def test_a_deposit_from_before_advances_were_marked_counts_once(self):
 		receipt = post_legacy_advance(frappe.get_doc("Folio", self.folio), 100)
 		folio_mod.reconcile_reservation_advance(self.stay.name, self.prop)
