@@ -912,8 +912,9 @@ TOOLS: tuple[ToolSpec, ...] = (
 		"folio_in_currency",
 		"ledger.folio_in_currency",
 		"""A folio's total and balance shown in a foreign currency at
-		today's rate, rounded up to the cent. Display only: the bill and
-		tax invoice stay in the hotel's currency. Read-only.""",
+		today's rate, rounded to the nearest cent, which is what a card is
+		charged. Paying it can leave a few units open. Display only: the
+		bill and tax invoice stay in the hotel's currency. Read-only.""",
 		{"folio": _p("string"), "currency": _p("string")},
 		required=("folio", "currency"),
 		group="Billing",

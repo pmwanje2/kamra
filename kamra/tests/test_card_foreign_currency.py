@@ -237,7 +237,7 @@ class TestForeignPaymentRounding(CardForeignCurrencyCase):
 				self.assertEqual(frappe.get_doc("Folio", folio).balance, left)
 
 	def test_each_card_payment_has_its_own_limit(self):
-		"""A stay that pays by card twice may leave half a cent twice, but no payment covers for a third charge."""
+		"""A stay that pays by card twice may leave half a cent twice. Together that is the most that is ever cleared."""
 		folio, view = self.bill(235_295, ("Card", 63.59, "USD"))
 		self.assertEqual(api.clear_settlement_difference(folio, "first")["balance"], 0)
 		api.add_folio_charge(folio, "Misc", "Second night", 235_295, gst_rate=0)

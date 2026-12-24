@@ -675,8 +675,8 @@ pay in USD, EUR, AED or any other currency you set a rate for.
    rate from an earlier day is not used: set a new one each business day.
 2. On the folio, under **Record a payment**, pick the currency next to the
    mode. Only currencies with a rate for today are listed.
-3. Pick **Cash** or **Bank Transfer** and type the foreign amount the guest
-   hands over. The form shows about how much that is in your currency.
+3. Pick **Cash**, **Bank Transfer** or **Card** and type the foreign amount the
+   guest pays. The form shows about how much that is in your currency.
 4. Press **Record**. Maximus converts at today's rate and posts your
    currency to the folio and the ledgers. The payment line keeps the
    foreign amount and the rate it used, so later rate changes never
@@ -684,17 +684,22 @@ pay in USD, EUR, AED or any other currency you set a rate for.
 
 Rules worth knowing:
 
-- **Rounding.** The posted amount is rounded half up to the cent. When you
-  show a balance in a foreign currency it is rounded **up** to the cent, so
-  paying the shown figure always clears the bill.
+- **Rounding.** The posted amount is rounded half up to the cent. A balance
+  shown in a foreign currency is rounded to the **nearest** cent, and a card is
+  charged the same amount. That can leave up to half a cent on the bill, either
+  way. Clear it on the folio or at check-out: it goes to Exchange Difference
+  (9400). A larger difference stays on the bill.
 - **Change and refunds are in your currency.** If the guest overpays,
   refund the difference as usual (mode Cash for notes from the drawer).
 - **Foreign notes are kept out of the drawer count.** The till records a
   foreign cash payment under **Other**, with the currency and rate in the
   note, so the expected cash in your own currency stays right.
-- **Not for cards or security deposits.** A card terminal charges your
-  currency, and a deposit is refunded in your currency, so take both in
-  your currency.
+- **Cards follow their settlement account.** A card can be charged in a
+  foreign currency when your accounts have a card payment method with a
+  settlement account in that currency. Finance sets it up under Payment
+  Methods. Without it, charge the card in your currency.
+- **Security deposits stay in your currency** unless your accounts can refund
+  them in the currency they were taken in.
 
 **Show a bill in another currency.** Under the grand total, **Show in**
 lists the currencies with a rate for today. Picking one adds a line such as
