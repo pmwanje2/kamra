@@ -3485,3 +3485,5 @@ KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recor
 "KMR-PAY-004: {0} is already used: {1} by {2} on {3}, {4}. Nothing was recorded. If one charge pays several bills, confirm that and give the reason.",KMR-PAY-004: {0} مستخدَم بالفعل: {1} عبر {2} على {3}، {4}. لم يُسجَّل شيء. إذا كانت عملية تحصيل واحدة تدفع عدة فواتير، فأكّد ذلك واذكر السبب.
 Another payment with this reference is being recorded. Try again.,يجري تسجيل دفعة أخرى بهذا المرجع. حاول مرة أخرى.
 One payment split over several bills,دفعة واحدة موزعة على عدة فواتير
+Reference Key,مفتاح المرجع
+Split Charge Reason,سبب تقسيم الدفعة

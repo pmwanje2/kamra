@@ -337,3 +337,5 @@ KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recor
 "KMR-PAY-004: {0} is already used: {1} by {2} on {3}, {4}. Nothing was recorded. If one charge pays several bills, confirm that and give the reason.","KMR-PAY-004: {0} wird bereits verwendet: {1} mit {2} auf {3}, {4}. Es wurde nichts gebucht. Wenn eine Belastung mehrere Rechnungen bezahlt, bestätigen Sie das und nennen Sie den Grund."
 Another payment with this reference is being recorded. Try again.,Eine andere Zahlung mit dieser Referenz wird gerade gebucht. Versuchen Sie es erneut.
 One payment split over several bills,Eine Zahlung auf mehrere Rechnungen aufgeteilt
+Reference Key,Referenzschlüssel
+Split Charge Reason,Grund für die Aufteilung der Zahlung

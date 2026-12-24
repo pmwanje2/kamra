@@ -405,3 +405,5 @@ KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recor
 "KMR-PAY-004: {0} is already used: {1} by {2} on {3}, {4}. Nothing was recorded. If one charge pays several bills, confirm that and give the reason.","KMR-PAY-004: {0} ay nagamit na: {1} sa {2} sa {3}, {4}. Walang naitala. Kung isang singil ang nagbabayad ng ilang bill, kumpirmahin ito at ibigay ang dahilan."
 Another payment with this reference is being recorded. Try again.,May isa pang bayad na may ganitong reference na itinatala. Subukan muli.
 One payment split over several bills,Isang bayad na hinati sa ilang bill
+Reference Key,Susi ng Sanggunian
+Split Charge Reason,Dahilan ng Paghahati ng Singil

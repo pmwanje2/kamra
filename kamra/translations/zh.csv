@@ -2666,3 +2666,5 @@ KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recor
 "KMR-PAY-004: {0} is already used: {1} by {2} on {3}, {4}. Nothing was recorded. If one charge pays several bills, confirm that and give the reason.",KMR-PAY-004: {0} 已被使用：{3} 上以 {2} 收取 {1}，{4}。未登记任何内容。如果一笔收款支付多张账单，请确认并说明原因。
 Another payment with this reference is being recorded. Try again.,正在登记使用此参考号的另一笔付款。请重试。
 One payment split over several bills,一笔付款分摊到多张账单
+Reference Key,参考号键
+Split Charge Reason,拆分收款原因
