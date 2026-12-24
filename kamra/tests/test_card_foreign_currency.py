@@ -9,10 +9,19 @@ from unittest.mock import patch
 
 import frappe
 
-from kamra import api, audit_pack_details, cashier, folio as folio_mod, ledger, localization
+from kamra import api, audit_pack_details, cashier, ledger, localization
+from kamra import folio as folio_mod
 from kamra.tests.audit_fixtures import (
-	PROP_A, TODAY, AuditTestCase, d, ensure_user, guest_folio, make_property, make_reservation,
-	make_room, make_room_type,
+	PROP_A,
+	TODAY,
+	AuditTestCase,
+	d,
+	ensure_user,
+	guest_folio,
+	make_property,
+	make_reservation,
+	make_room,
+	make_room_type,
 )
 from kamra.tests.test_payment_rate_window import BookRateFixture
 
