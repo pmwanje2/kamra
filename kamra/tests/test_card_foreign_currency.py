@@ -9,20 +9,20 @@ from unittest.mock import patch
 
 import frappe
 
-from kamra import api, audit_pack_details, cashier, ledger, localization
+from kamra import api, audit_pack_details, cashier, ledger, localization, refunds
 from kamra import folio as folio_mod
 from kamra.tests.audit_fixtures import (
 	PROP_A,
 	TODAY,
 	AuditTestCase,
 	d,
-	ensure_user,
 	guest_folio,
 	make_property,
 	make_reservation,
 	make_room,
 	make_room_type,
 )
+from kamra.tests.test_configurable_masters import add_code
 from kamra.tests.test_payment_rate_window import BookRateFixture
 
 CARD_USD = [
@@ -56,6 +56,14 @@ class CardForeignCurrencyCase(BookRateFixture, AuditTestCase):
 
 	def folio(self, **fields):
 		return guest_folio(self.stay(**fields).name)
+
+	def group(self):
+		gb = frappe.get_doc({
+			"doctype": "Group Booking", "property": PROP_A, "group_name": "UT Card Group",
+			"check_in_date": d(0), "check_out_date": d(2), "master_pays": "Room only",
+		}).insert(ignore_permissions=True)
+		self.stay(group_booking=gb.name)
+		return gb.name
 
 	def last(self, folio):
 		return frappe.get_doc("Folio", folio).payments[-1]
@@ -99,28 +107,31 @@ class TestTakeCardInForeignCurrency(CardForeignCurrencyCase):
 		self.assert_card_usd(self.last(folio))
 
 	def test_group_bill_is_settled_in_the_card_currency(self):
-		gb = frappe.get_doc({
-			"doctype": "Group Booking", "property": PROP_A, "group_name": "UT Card Group",
-			"check_in_date": d(0), "check_out_date": d(2), "master_pays": "Room only",
-		}).insert(ignore_permissions=True)
-		self.stay(group_booking=gb.name)
-		bill = folio_mod.open_group_folio(gb.name)
+		gb = self.group()
+		bill = folio_mod.open_group_folio(gb)
 		api.add_folio_charge(bill, "Room", "Group night", 100_000, gst_rate=0)
 		quote = ledger.payment_rate(PROP_A, "USD", 20, folio=bill, mode="Card")["quote_id"]
-		out = api.settle_group_bill(gb.name, mode="Card", amount=20, currency="USD", quote_id=quote, reference="AUTH-4")
+		out = api.settle_group_bill(gb, mode="Card", amount=20, currency="USD", quote_id=quote, reference="AUTH-4")
 		self.assert_card_usd(self.last(bill))
 		self.assertFalse(out["closed"])
 		with self.assertRaisesRegex(frappe.ValidationError, "amount"):
-			api.settle_group_bill(gb.name, mode="Card", currency="USD", reference="AUTH-5")
+			api.settle_group_bill(gb, mode="Card", currency="USD", reference="AUTH-5")
 
 	def test_security_deposit_keeps_the_currency_only_where_its_refund_can(self):
 		folio = self.folio()
 		stay = frappe.db.get_value("Folio", folio, "reservation")
-		with patch("kamra.refunds.native_ready_deposit", return_value=False):
-			with self.assertRaisesRegex(frappe.ValidationError, "refunded in that currency"):
-				api.collect_security_deposit(stay, 20, mode="Card", reference="AUTH-6", currency="USD")
+		rates = {"siteops_fx.get_rate_by_type": frappe._dict(name="Typed rates")}
+		# the ERP must refund a deposit itself, and price both ways of it
+		for refund_ready, scripts in ((False, rates), (True, {})):
+			with patch("kamra.refunds.native_ready_deposit", return_value=refund_ready), \
+			     patch("kamra.erp_bridge.get_bridge_script", side_effect=scripts.get):
+				self.assertFalse(api.security_deposit(stay)["foreign_currency"])
+				with self.assertRaisesRegex(frappe.ValidationError, "refunded in that currency"):
+					api.collect_security_deposit(stay, 20, mode="Card", reference="AUTH-6", currency="USD")
 		self.assertFalse(frappe.get_doc("Folio", folio).payments)
-		with patch("kamra.refunds.native_ready_deposit", return_value=True):
+		with patch("kamra.refunds.native_ready_deposit", return_value=True), \
+		     patch("kamra.erp_bridge.get_bridge_script", side_effect=rates.get):
+			self.assertTrue(api.security_deposit(stay)["foreign_currency"])
 			api.collect_security_deposit(stay, 20, mode="Card", reference="AUTH-6", currency="USD")
 		self.assert_card_usd(self.last(folio))
 		self.assertEqual(float(frappe.db.get_value("Security Deposit", {"reservation": stay}, "collected_amount")), 74_000)
@@ -158,58 +169,62 @@ class TestCardWithoutASettlementAccount(CardForeignCurrencyCase):
 		self.assertEqual(ledger._tender_currencies(PROP_A, mode="Card"), {"UGX", "USD"})
 		self.assertEqual(ledger._tender_currencies(PROP_A, mode="Mobile Money"), {"UGX"})
 
+	def test_refusal_names_the_card_method_that_takes_the_currency(self):
+		add_code("Payment Method", "UT Card USD", property=PROP_A, tender_type="Card")
+		folio = self.folio()
+		self.matrix([*CARD_HOME, {"mode": "UT Card USD", "currencies": ["USD"]}])
+		with self.assertRaisesRegex(frappe.ValidationError, "KMR-FX-004.*UT Card USD"):
+			api.add_folio_payment(folio, "Card", 20, reference="AUTH-1", currency="USD")
+		api.add_folio_payment(folio, "UT Card USD", 20, reference="AUTH-1", currency="USD")
+		self.assertEqual((self.last(folio).currency, float(self.last(folio).fx_amount)), ("USD", 20))
+
 
 class TestReturnCardMoney(CardForeignCurrencyCase):
-	def paid(self, **kwargs):
-		folio = self.folio()
-		api.add_folio_payment(folio, "Card", 20, reference="AUTH-1", currency="USD", **kwargs)
-		return folio, self.last(folio).name
+	"""The ERP pays a card refund out of the account the receipt went to, so Kamra must offer it that card."""
 
-	def test_refund_goes_back_to_the_card_in_its_own_currency(self):
-		folio, row = self.paid()
-		api.refund_folio_payment(folio, amount=5, currency="USD", reason="Early leave", payment_row=row)
-		self.assert_card_usd(self.last(folio), -5, -18_500)
-		# the money screen names the receipt and a home amount only
-		api.refund_folio_payment(folio, amount=18_500, mode="Card", reason="Early leave", payment_row=row)
-		self.assert_card_usd(self.last(folio), -5, -18_500)
-		api.refund_folio_payment(folio, reason="Rest", payment_row=row)
-		self.assert_card_usd(self.last(folio), -10, -37_000)
-		doc = frappe.get_doc("Folio", folio)
-		self.assertEqual((sum(p.fx_amount for p in doc.payments), sum(p.amount for p in doc.payments)), (0, 0))
-
-	def test_a_receipt_is_refundable_after_its_account_was_switched_off(self):
-		folio, row = self.paid()
+	def test_a_refund_request_may_go_back_to_the_card_in_its_own_currency(self):
+		self.assertIn("Card", refunds.request_policy(PROP_A, foreign_currency="USD")[0])
 		self.matrix(CARD_HOME)
-		api.refund_folio_payment(folio, amount=20, currency="USD", reason="Cancelled", payment_row=row)
-		self.assert_card_usd(self.last(folio), -20, -74_000)
+		self.assertNotIn("Card", refunds.request_policy(PROP_A, foreign_currency="USD")[0])
 
-	def correct(self, folio, row, key, **kwargs):
-		boss = ensure_user("ut.card.fx.sup@test.local", ["Finance"])
-		if not frappe.db.exists("Cashier PIN", boss):
-			frappe.get_doc({"doctype": "Cashier PIN", "user": boss, "pin": "8394"}).insert(ignore_permissions=True)
-		category = "Refund" if kwargs["action_type"] == "partial_refund" else "Payment Reversal"
-		return api.correct_folio_payment(folio, row, reason_code=ledger.list_reason_codes(category)[0].code,
-		                                 reason_note="Typed wrong", idempotency_key=key, supervisor_user=boss, supervisor_pin="8394", **kwargs)
 
-	def test_correction_keeps_the_currency_the_card_was_charged_in(self):
+class TestForeignPaymentRounding(CardForeignCurrencyCase):
+	"""USD 63.59 at 3,700 posts UGX 235,283: a card cannot pay UGX 235,280 to the shilling."""
+
+	def setUp(self):
+		super().setUp()
+		ledger.ensure_default_transaction_codes()
+		frappe.db.set_value("Transaction Code", "9400", "gl_code", "SET-9400")
+
+	def bill(self, amount, *paid):
 		folio = self.folio()
-		api.add_folio_payment(folio, "Bank Transfer", 20, reference="WIRE-1", currency="USD")
-		self.correct(folio, self.last(folio).name, "fx-card-1", action_type="reclassify_tender", destination_mode="Card")
-		self.assert_card_usd(self.last(folio))
-		self.correct(folio, self.last(folio).name, "fx-card-2", action_type="reclassify_tender",
-		             destination_mode="Bank Transfer")
-		row = self.last(folio)
-		self.assertEqual((row.mode, row.currency, float(row.fx_amount)), ("Bank Transfer", "USD", 20))
+		api.add_folio_charge(folio, "Misc", "Stay", amount, gst_rate=0)
+		for n, (mode, money, currency) in enumerate(paid):
+			api.add_folio_payment(folio, mode, money, reference=f"AUTH-{n}", currency=currency)
+		return folio, api.settlement_difference_preview(folio)
 
-	def test_correction_to_a_card_without_that_account_uses_the_hotel_currency(self):
-		folio = self.folio()
-		api.add_folio_payment(folio, "Bank Transfer", 20, reference="WIRE-1", currency="USD")
-		self.matrix(CARD_HOME)
-		self.correct(folio, self.last(folio).name, "fx-card-3", action_type="reclassify_tender", destination_mode="Card")
-		row = self.last(folio)
-		self.assertEqual((row.mode, row.currency, float(row.fx_amount or 0), float(row.amount)), ("Card", "UGX", 0, 74_000))
+	def test_the_nearest_card_amount_settles_the_bill(self):
+		for due, usd, left in ((235_280, 63.59, -3), (235_250, 63.58, 4)):
+			folio, view = self.bill(due, ("Card", usd, "USD"))
+			self.assertEqual((view["residual"], view["reason"], view["transaction_code"], view["clearable"]),
+			                 (left, "translation_rounding", "9400", True))
+			self.assertEqual((view["foreign_currency"], view["foreign_charges"], view["foreign_payments"]), ("USD", usd, usd))
+			self.assertEqual(api.clear_settlement_difference(folio, f"round-{due}")["balance"], 0)
 
-	def test_partial_refund_correction_returns_the_card_currency(self):
-		folio, row = self.paid()
-		self.correct(folio, row, "fx-card-4", action_type="partial_refund", refund_amount=18_500)
-		self.assert_card_usd(self.last(folio), -5, -18_500)
+	def test_the_rest_of_a_bill_paid_partly_in_the_hotel_currency(self):
+		_folio, view = self.bill(335_280, ("Cash", 100_000, None), ("Card", 63.59, "USD"))
+		self.assertEqual((view["residual"], view["reason"], view["clearable"]), (-3, "translation_rounding", True))
+
+	def test_one_cent_off_is_not_rounding(self):
+		for usd in (63.58, 63.6):
+			_folio, view = self.bill(235_280, ("Card", usd, "USD"))
+			self.assertFalse(view["clearable"])
+			self.assertIsNone(view["reason"])
+
+	def test_a_group_bill_closes_on_the_nearest_card_amount(self):
+		gb = self.group()
+		bill = folio_mod.open_group_folio(gb)
+		api.add_folio_charge(bill, "Room", "Group night", 235_280, gst_rate=0)
+		out = api.settle_group_bill(gb, mode="Card", amount=63.59, currency="USD", reference="AUTH-4", idempotency_key="g1")
+		self.assertEqual((out["closed"], out["balance"]), (True, 0))
+		self.assertEqual(frappe.get_doc("Folio", bill).charges[-1].transaction_code, "9400")

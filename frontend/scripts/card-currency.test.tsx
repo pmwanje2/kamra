@@ -8,10 +8,10 @@ import CheckOutDialog from "../src/components/CheckOutDialog"
 import GroupControl from "../src/components/GroupControl"
 import { StayBilling } from "../src/components/RoomStayPanels"
 import SecurityDepositPanel, { type SecurityDepositState } from "../src/components/SecurityDepositPanel"
-import TenderPicker, { tenderModes } from "../src/components/TenderPicker"
+import TenderPicker, { tenderAmount, tenderModes } from "../src/components/TenderPicker"
 import { call } from "../src/lib/api"
 import type { RoomDetail } from "../src/lib/rooms"
-import { allocate, splitProblem, splitTotals, type PayLine } from "../src/lib/splitPayment"
+import { allocate, lineDue, splitProblem, splitTotals, type PayLine } from "../src/lib/splitPayment"
 
 const TYPES = { Cash: "Cash", Card: "Card", "Card USD": "Card", "Bank Transfer": "Bank Transfer", "Mobile Money": "Instant" }
 const vocabulary = {
@@ -133,6 +133,19 @@ describe("payment method currencies", () => {
     await show("Card", null)
     expect(host.textContent).toContain("Card accepts UGX only.")
   })
+
+  it("points to the card method that already takes the currency", async () => {
+    await render(<TenderPicker home="UGX" chosen={{ mode: "Card", currency: "UGX" }} rates={{ USD: 3700 }} onChange={vi.fn()}
+      modes={tenderModes({ ...vocabulary, tender_modes: [...CARD_HOME, { mode: "Card USD", currencies: ["USD"] }] }, "UGX")} />)
+    expect(host.textContent).toContain("Card takes UGX only. Choose Card USD to take USD.")
+    expect(host.textContent).not.toContain("Finance")
+  })
+
+  it("fills the nearest card amount, as notes that get change fill the next one up", () => {
+    const fill = (due: number, nearest?: boolean) => tenderAmount(due, "USD", "UGX", { USD: 3700 }, undefined, nearest)
+    expect([fill(235_280), fill(235_280, true)]).toEqual(["63.59", "63.59"])
+    expect([fill(235_250), fill(235_250, true)]).toEqual(["63.59", "63.58"])
+  })
 })
 
 describe("card currency on the other payment screens", () => {
@@ -173,15 +186,52 @@ describe("card currency on the other payment screens", () => {
     expect(sent(".add_folio_payment")[0].currency).toBeUndefined()
   })
 
+  it("says on every screen which account the card is missing", async () => {
+    matrix = CARD_HOME
+    const missing = "Card takes UGX only. To take USD, Finance adds a Card method with a settlement account in that currency, under Payment Methods."
+    await render(<StayBilling d={{ stay: { name: "R" }, room: { property: "Hotel" } } as RoomDetail} onChanged={vi.fn()} />)
+    expect(host.textContent).not.toContain(missing)
+    await set('select[aria-label="Payment mode"]', "Card")
+    expect(host.textContent).toContain(missing)
+    await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
+    await click("Settle group bill")
+    await set('select[aria-label="Payment mode"]', "Card")
+    expect(host.textContent).toContain(missing)
+    await render(<CheckOutDialog reservation="R" property="Hotel" onDone={vi.fn()} onClose={vi.fn()} />)
+    await click(/Payment/)
+    await set('select[aria-label="Payment mode"]', "Card")
+    expect(host.textContent).toContain(missing)
+  })
+
+  it("asks for the new rate after the old one was refused", async () => {
+    const answer = vi.mocked(call).getMockImplementation()!
+    let published = "old"
+    vi.mocked(call).mockImplementation(async (method, args) => {
+      if (method.endsWith(".payment_rate")) return { ...quote(args), quote_id: published }
+      if (method.endsWith(".add_folio_payment") && args?.quote_id === "old")
+        throw Object.assign(new Error(), { status: 417, body: JSON.stringify({ exc_type: "ValidationError", _server_messages: JSON.stringify(
+          [JSON.stringify({ message: "HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again." })]) }) })
+      return answer(method, args)
+    })
+    await render(<StayBilling d={{ stay: { name: "R" }, room: { property: "Hotel" } } as RoomDetail} onChanged={vi.fn()} />)
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(CURRENCY, "USD")
+    published = "new"
+    await click("Record payment")
+    expect(host.textContent).toContain("The published rate changed.")
+    await click("Record payment")
+    expect(sent(".add_folio_payment").map(args => args.quote_id)).toEqual(["old", "new"])
+  })
+
   it("takes a security deposit in the card currency only where its refund keeps it", async () => {
-    const deposit = { history: [], status: "Required", can_collect: true, due: 74000, refund_lane: "native" } as unknown as SecurityDepositState
+    const deposit = { history: [], status: "Required", can_collect: true, due: 74000, refund_lane: "native", foreign_currency: true } as unknown as SecurityDepositState
     await render(<SecurityDepositPanel reservation="R" property="Hotel" deposit={deposit} canStart onChanged={vi.fn()} />)
     await click("Collect deposit")
     await click("Card")
     await set(CURRENCY, "USD")
     await click(/^Collect USD 20/)
     expect(sent(".collect_security_deposit")[0]).toMatchObject({ mode: "Card", amount: 20, currency: "USD", quote_id: "q-20" })
-    await render(<SecurityDepositPanel key="legacy" reservation="R" property="Hotel" deposit={{ ...deposit, refund_lane: "legacy" }} canStart onChanged={vi.fn()} />)
+    await render(<SecurityDepositPanel key="legacy" reservation="R" property="Hotel" deposit={{ ...deposit, foreign_currency: false }} canStart onChanged={vi.fn()} />)
     await click("Collect deposit")
     await click("Card")
     expect(host.querySelector(CURRENCY)).toBeNull()
@@ -217,10 +267,31 @@ describe("a check-out split with a foreign line", () => {
     ])
   })
 
-  it("allows less than one foreign cent of rounding, and nothing more", () => {
-    expect(splitProblem([usd("20.28", 75036)], [{ folio: "F1", amount: 75000 }], say, "UGX")).toBeNull()
-    expect(splitProblem([usd("20.29", 75073)], [{ folio: "F1", amount: 75000 }], say, "UGX"))
-      .toBe("The lines add up to more than the balance.")
+  it("accepts the nearest foreign amount, under or over, and nothing further off", () => {
+    const problem = (due: number, amount: string, home: number) => splitProblem([usd(amount, home)], [{ folio: "F1", amount: due }], say, "UGX")
+    expect(problem(235_280, "63.59", 235_283)).toBeNull()
+    expect(problem(235_250, "63.58", 235_246)).toBeNull()
+    expect(problem(235_250, "63.59", 235_283)).toBe("The lines add up to more than the balance.")
+    expect(problem(235_280, "63.58", 235_246)).toBe("The lines do not cover the balance yet.")
+  })
+
+  it("records the hotel-currency money as typed next to a rounded foreign line", () => {
+    for (const [due, amount, home] of [[335_280, "63.59", 235_283], [335_250, "63.58", 235_246]] as const) {
+      const lines = [line({ mode: "Cash", amount: "100000" }), usd(amount, home)]
+      const bills = [{ folio: "F1", amount: due }, { folio: "F2", amount: 0 }]
+      expect(splitTotals(lines, bills, "UGX").left).toBe(0)
+      expect(splitProblem(lines, bills, say, "UGX")).toBeNull()
+      expect(allocate(lines, bills, "UGX")).toEqual([
+        expect.objectContaining({ folio: "F1", amount: Number(amount), currency: "USD" }),
+        expect.objectContaining({ folio: "F1", amount: 100_000, mode: "Cash" }),
+      ])
+    }
+  })
+
+  it("fills a single line with its own bill in another currency, with every bill in the hotel's", () => {
+    const bills = [{ folio: "F1", amount: 74_000 }, { folio: "F2", amount: 37_000 }]
+    expect(lineDue(line({}), bills, "UGX")).toBe(111_000)
+    expect(lineDue(usd("10", 37_000, "F2"), bills, "UGX")).toBe(37_000)
   })
 
   it("asks for the preview, and for one line per bill", () => {
