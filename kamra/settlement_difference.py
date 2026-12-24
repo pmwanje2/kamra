@@ -7,6 +7,7 @@ siteops.refusal/v2 fail-closed refusals.
 """
 import json
 from decimal import Decimal
+from functools import cache
 
 import frappe
 from frappe import _
@@ -546,7 +547,11 @@ def decompose_residual(
 
 def _contract_fx(doc, charges):
 	"""Each charge with the contract currency and rate it was priced in, if any."""
-	contract = None
+	@cache
+	def stay_contract():
+		stay = frappe.get_doc("Reservation", doc.reservation)
+		return {} if stay.is_day_use else billing.contract_posting_fx(stay)
+
 	for row in charges:
 		cur, rate = row.contract_currency, _money(row.contract_fx_rate)
 		legacy_contract_line = (
@@ -557,9 +562,7 @@ def _contract_fx(doc, charges):
 			and (row.charge_type == "Room" or _is_legacy_package_element(row, doc.reservation))
 		)
 		if not cur and legacy_contract_line:
-			if contract is None:
-				stay = frappe.get_doc("Reservation", doc.reservation)
-				contract = {} if stay.is_day_use else billing.contract_posting_fx(stay)
+			contract = stay_contract()
 			cur, rate = contract.get("contract_currency"), _money(contract.get("contract_fx_rate"))
 		yield row, cur, rate
 
