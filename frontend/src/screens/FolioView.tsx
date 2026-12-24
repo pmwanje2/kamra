@@ -6,6 +6,7 @@ import { ProformaDocument, type Proforma } from "../components/ProformaDocument"
 import { DocumentLetterhead, DocumentLegend } from "../components/DocumentLetterhead"
 import { PriorSystemAdvance, usePostedReceipt } from "../components/DepositPanel"
 import { SettlementBalance, SettlementPreview, useSettlementQuote } from "../components/SettlementPreview"
+import SplitReason, { useSplitReason } from "../components/SplitReason"
 import TenderPicker, { TenderInput, resolveTender, takesExact, tenderAmount, tenderModes, tenderReady, tenderTypeOf, useTenderRates } from "../components/TenderPicker"
 import { AgreedTermsNote, currencyText, formatFxRate, ReferenceCurrencyNote, StayRateNote } from "../components/ContractTariff"
 import RowCorrection from "../components/RowCorrection"
@@ -611,6 +612,7 @@ function LiveFolioView() {
   const paymentReady = tenderReady(tender, home, settlementRates)
   const needsReference = tenderNeedsReference(tenderLocale, tender.mode)
   const missingReference = needsReference && !payment.reference.trim()
+  const split = useSplitReason(error, payment.reference)
   const foreign = !!tender.currency && tender.currency !== home
   const [showIn, setShowIn] = useState("")
   const [shown, setShown] = useState<{
@@ -3047,13 +3049,14 @@ function LiveFolioView() {
                   setPayment({ ...payment, reference: e.target.value })
                 }
               />
+              <SplitReason {...split} className={inputCls} />
               {homePayment && fullBalance > 0 && tendered > 0 && <dl aria-live="polite">
                 <SettlementBalance currency={home} decimals={decimals[home]} amount={tendered} balance={fullBalance} cash={homeCash} />
               </dl>}
               {missingReference && <span id="payment-reference-error" className="text-sm text-danger-text">{t("Enter the transaction reference")}</span>}
               {foreign && <SettlementPreview result={quote} decimals={decimals} amount={Number(payment.amount)} balance={fullBalance} />}
               <Button className="min-h-11 sm:min-h-0"
-                disabled={busy || missingReference || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
+                disabled={busy || split.missing || missingReference || !paymentReady || !(Number(payment.amount) > 0) || (foreign && !quote?.quote)}
                 onClick={() => {
                   let pending: Window | null = null
                   void act(async () => {
@@ -3065,11 +3068,14 @@ function LiveFolioView() {
                       mode: tender.mode,
                       kind: payment.kind,
                       amount: paymentAmount,
-                      reference: payment.reference.trim() || undefined,
+                      reference: payment.reference.trim() || undefined, ...split.args(payment.reference),
                       currency: tender.currency, quote_id: quote?.quote?.quote_id,
                       idempotency_key: paymentKey,
                     }))
                     setPaymentKey(newIdempotencyKey())
+                    // the next payment has its own reference; the reloaded folio fills what is still due
+                    setPayment(p => ({ ...p, amount: "", reference: "" }))
+                    split.clear()
                     await posted(folio.name, paymentKey, pending)
                   }, message => { pending?.close(); setError(message) })
                 }}

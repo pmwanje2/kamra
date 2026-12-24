@@ -1015,7 +1015,7 @@ def _deposit_reservation(reservation: str):
 def record_advance(reservation: str, amount: float, mode: str = "Cash",
                    reference: str | None = None, pin: str | None = None,
                    idempotency_key: str | None = None, currency: str | None = None,
-                   quote_id: str | None = None):
+                   quote_id: str | None = None, shared_reference_reason: str | None = None):
 	"""Take a deposit / advance on a booking before arrival (#114). Opens
 	the guest folio early so the money sits on the stay from day one and
 	the balance at check-in is right; recorded through the shared receipt writer,
@@ -1055,7 +1055,8 @@ def record_advance(reservation: str, amount: float, mode: str = "Cash",
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	posted = add_folio_payment(folio, mode, amount,
 	                  reference=reference or f"deposit:{res.name}", pin=pin,
-	                  kind="Advance", idempotency_key=key, currency=currency, quote_id=quote_id)
+	                  kind="Advance", idempotency_key=key, currency=currency, quote_id=quote_id,
+	                  shared_reference_reason=shared_reference_reason)
 	amount = posted["payments"][-1]["amount"]
 	from kamra.ledger import _currency_places
 	places = max(_currency_places(res.property), 2)
@@ -1133,7 +1134,8 @@ def collect_security_deposit(reservation: str, amount: float,
                              mode: str = "Cash", reference: str | None = None,
                              pin: str | None = None,
                              idempotency_key: str | None = None,
-                             currency: str | None = None, quote_id: str | None = None):
+                             currency: str | None = None, quote_id: str | None = None,
+                             shared_reference_reason: str | None = None):
 	"""Take a refundable security deposit (villas: the damage deposit). Lands
 	on the guest folio as a Security Deposit payment and in the Deposit
 	ledger - a liability held for the guest, never revenue. Cashier PIN and
@@ -1144,7 +1146,8 @@ def collect_security_deposit(reservation: str, amount: float,
 	returns the first result instead of posting again."""
 	from kamra.deposit import collect_deposit
 	return collect_deposit(reservation, amount, mode=mode, reference=reference,
-	                       pin=pin, idempotency_key=idempotency_key, currency=currency, quote_id=quote_id)
+	                       pin=pin, idempotency_key=idempotency_key, currency=currency, quote_id=quote_id,
+	                       shared_reference_reason=shared_reference_reason)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -2008,7 +2011,8 @@ def _receipt_transaction(fn):
 def add_folio_payment(folio: str, mode: str, amount: float,
                       reference: str | None = None, pin: str | None = None,
                       kind: str = "Payment", currency: str | None = None,
-                      idempotency_key: str | None = None, quote_id: str | None = None):
+                      idempotency_key: str | None = None, quote_id: str | None = None,
+                      shared_reference_reason: str | None = None):
 	"""Record money received on the stay ledger. kind labels WHY it came
 	in - Payment (against the bill), Advance (collected before/at
 	check-in) or Security Deposit (held, refundable). Refunds go through
@@ -2019,6 +2023,9 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 	transfer, or a card with a settlement account in that currency); the server
 	converts it at the published settlement rate, posts the
 	home amount and keeps the foreign amount and rate on the row.
+	A reference that is already used is refused: the same money on the same
+	folio always (KMR-PAY-003), another folio or amount (KMR-PAY-004) until
+	shared_reference_reason says why one charge pays several bills.
 	A retry with the same idempotency_key returns the folio without
 	posting again."""
 	if kind not in ("Payment", "Advance", "Security Deposit"):
@@ -2036,7 +2043,8 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 		out["idempotent_replay"] = 1
 		return out
 	with payment_savepoint():
-		return _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess)
+		return _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess,
+		                           shared_reference_reason)
 
 
 def _prepare_direct_receipt(name, key):
@@ -2057,7 +2065,7 @@ def _prepare_direct_receipt(name, key):
 	return doc, session, False
 
 
-def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess):
+def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote_id, sess, shared_reference_reason=None):
 	if doc.status == "Closed":
 		frappe.throw(_("This folio is closed. Record corrections through a credit note or reopen per policy."))
 	from kamra.traces import assert_no_blocking_alerts
@@ -2103,6 +2111,7 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		"mode": mode,
 		"amount": float(amount),
 		"reference": reference,
+		"shared_reference_reason": shared_reference_reason,
 		"currency": currency,
 		**(fx or {}),  # an FX row keeps the foreign currency, amount and rate
 		"idempotency_key": key,
@@ -2171,10 +2180,11 @@ def add_folio_payments(payments, pin: str | None = None):
 	part by cash, part by card, part by UPI.
 
 	`payments` is a list of {folio, mode, amount, currency?, quote_id?,
-	reference?, kind?, idempotency_key?}. Each row is posted exactly as add_folio_payment
+	reference?, shared_reference_reason?, kind?, idempotency_key?}. Each row is posted exactly as add_folio_payment
 	posts it (till, ledger, activity log), and all rows share one
 	transaction, so if any row is refused none is kept and the folio is
-	never left half-paid. Returns the folios touched and how many rows
+	never left half-paid. Rows with one reference on several folios are one
+	charge split between them. Returns the folios touched and how many rows
 	were posted."""
 	if isinstance(payments, str):
 		payments = json.loads(payments)
@@ -2195,28 +2205,33 @@ def add_folio_payments(payments, pin: str | None = None):
 	_with_snapshot_retry(lambda: _lock_folio_scope(
 		folios=[row["folio"] for row in payments], include_guest_windows=True,
 	))
+	from kamra.credit import _is_agent
+	from kamra.payment_reference import one_charge
+	# an assistant cannot decide that one charge pays several bills
+	pieces = [] if _is_agent() else [(row["folio"], row.get("reference")) for row in payments]
 	frappe.db.savepoint("split_payment")
 	try:
-		for row in payments:
-			posted = add_folio_payment(
-				row["folio"], row["mode"], float(row["amount"]),
-				reference=(row.get("reference") or "").strip() or None,
-				pin=pin, kind=row.get("kind") or "Payment",
-				currency=row.get("currency"), quote_id=row.get("quote_id"),
-				idempotency_key=row.get("idempotency_key"),
-			)
-			if posted.get("idempotent_replay"):
-				key = row["idempotency_key"].strip()
-				payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key)
-			else:
-				payment = posted["payments"][-1]
-			rows.append(dict(folio=row["folio"], payment=payment["name"], kind=payment["payment_kind"]))
-			receipt_details[payment["name"]] = {
-				"mode": payment.get("mode") or row.get("mode"),
-				"amount": abs(flt(payment.get("amount") or row.get("amount"))),
-			}
-			if row["folio"] not in folios:
-				folios.append(row["folio"])
+		with one_charge(pieces):
+			for row in payments:
+				posted = add_folio_payment(
+					row["folio"], row["mode"], float(row["amount"]),
+					reference=(row.get("reference") or "").strip() or None,
+					pin=pin, kind=row.get("kind") or "Payment",
+					currency=row.get("currency"), quote_id=row.get("quote_id"),
+					idempotency_key=row.get("idempotency_key"), shared_reference_reason=row.get("shared_reference_reason"),
+				)
+				if posted.get("idempotent_replay"):
+					key = row["idempotency_key"].strip()
+					payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key)
+				else:
+					payment = posted["payments"][-1]
+				rows.append(dict(folio=row["folio"], payment=payment["name"], kind=payment["payment_kind"]))
+				receipt_details[payment["name"]] = {
+					"mode": payment.get("mode") or row.get("mode"),
+					"amount": abs(flt(payment.get("amount") or row.get("amount"))),
+				}
+				if row["folio"] not in folios:
+					folios.append(row["folio"])
 	except Exception:
 		frappe.db.rollback(save_point="split_payment")
 		raise
@@ -4530,7 +4545,8 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
                       reference: str | None = None, pin: str | None = None,
                       credit_override_reason: str | None = None,
                       window_no: int | None = None, idempotency_key: str | None = None,
-                      currency: str | None = None, quote_id: str | None = None):
+                      currency: str | None = None, quote_id: str | None = None,
+                      shared_reference_reason: str | None = None):
 	"""Settle the group's master bill: take a payment on it (`mode`, and
 	`amount`, default the whole balance; required when `currency` is foreign) or, for a group whose company has
 	credit, move the balance to the city ledger. Pass `window_no` (1-8) to
@@ -4567,7 +4583,8 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 		if not flt(amount) and (currency or "").strip().upper() not in ("", home_currency(gb.property)):
 			frappe.throw(_("Enter the amount taken in {0}.").format(currency))
 		posted = add_folio_payment(folio, mode, flt(amount) or balance, reference=reference, pin=pin,
-		                           idempotency_key=key, currency=currency, quote_id=quote_id)
+		                           idempotency_key=key, currency=currency, quote_id=quote_id,
+		                           shared_reference_reason=shared_reference_reason)
 		if frappe.has_permission("Folio", "read", doc=locked):
 			payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key) if key else posted["payments"][-1]
 			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
@@ -8543,7 +8560,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
             fixed_rate_confirm_variance: int = 0, confirm_rate_variance: int = 0,
             dirty_room_reason: str | None = None,
             dirty_room_supervisor_user: str | None = None,
-            dirty_room_supervisor_pin: str | None = None):
+            dirty_room_supervisor_pin: str | None = None,
+            shared_reference_reason: str | None = None):
 	"""Walk-in in one step: book, register the ID, check into the chosen
 	room and take the money - the counter flow that used to be four screens.
 
@@ -8717,7 +8735,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 		folio = None
 		if amount:
 			advance = record_advance(reservation, amount, mode=payment_mode,
-			                       reference=payment_reference, pin=pin, currency=currency, quote_id=quote_id)
+			                       reference=payment_reference, pin=pin, currency=currency, quote_id=quote_id,
+			                       shared_reference_reason=shared_reference_reason)
 			folio, amount = advance["folio"], advance["paid"]
 		return {
 			"reservation": reservation, "room": room,
@@ -8741,7 +8760,8 @@ def walk_in(property: str, room_type: str, room: str, check_out_date: str,
 	if amount:
 		posted = add_folio_payment(folio, payment_mode, amount,
 		                  reference=payment_reference, pin=pin,
-		                  kind="Advance", currency=currency, quote_id=quote_id)
+		                  kind="Advance", currency=currency, quote_id=quote_id,
+		                  shared_reference_reason=shared_reference_reason)
 		amount = posted["payments"][-1]["amount"]
 
 	return {

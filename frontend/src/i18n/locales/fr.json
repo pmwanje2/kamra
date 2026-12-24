@@ -8802,5 +8802,7 @@
   "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "Les responsables approuvent ou refusent les dégrèvements ici ou sur la note du client. Personne n'approuve sa propre demande.",
   "Back Office": "Back-office",
   "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} n'accepte que la devise {home}. Pour encaisser {currencies}, la finance ajoute un mode {mode} avec un compte de règlement dans cette devise, dans Modes de paiement.",
-  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} n'accepte que la devise {home}. Choisissez {method} pour encaisser {currencies}."
+  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} n'accepte que la devise {home}. Choisissez {method} pour encaisser {currencies}.",
+  "This is one charge split over several bills. Say why:": "Il s'agit d'un seul débit réparti sur plusieurs factures. Indiquez le motif :",
+  "Reason for the split": "Motif de la répartition"
 }

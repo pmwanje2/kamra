@@ -32,6 +32,7 @@ import {
 import { currencyText } from "./ContractTariff"
 import { tenderNeedsReference } from "../lib/tender"
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
+import SplitReason, { useSplitReason } from "./SplitReason"
 import DepositPanel, { type DepositState } from "./DepositPanel"
 import GuestQuickFields from "./quick/GuestQuickFields"
 import RoomLine from "./quick/RoomLine"
@@ -212,6 +213,7 @@ export default function QuickReservationDialog({
       )
     })
     .find(Boolean)
+  const split = useSplitReason(error, s.payment_reference)
   const missingWalkInReference =
     s.mode === "Walk-in" &&
     s.payment_amount > 0 &&
@@ -268,7 +270,7 @@ export default function QuickReservationDialog({
       const req = bookingRequest(property, { ...s, quote_id: fx?.quote?.quote_id || "" }, key, rows, options)
       const out = await call<{ reservation: string; deposit?: DepositState; skipped?: { reason: string }[] }>(
         req.method,
-        req.args,
+        { ...req.args, ...split.args(s.payment_reference) },
       )
       onBooked()
       let due = s.mode === "Hold" ? undefined : out.deposit
@@ -456,6 +458,7 @@ export default function QuickReservationDialog({
                   {t(dialogAlert)}
                 </p>
               )}
+              <SplitReason {...split} />
               {attempted && issues.length > 0 && (
                 <section role="region" aria-label={t("Booking messages")} className="text-danger-ink">
                   {issues.map(([id, msg]) => (
@@ -501,7 +504,7 @@ export default function QuickReservationDialog({
               </button>
               <button
                 className="bg-accent-fill text-on-solid"
-                disabled={busy || !!blocked || rows.length !== s.rooms.length}
+                disabled={busy || !!blocked || split.missing || rows.length !== s.rooms.length}
                 aria-label={t(s.mode === "Confirm" ? "Confirm booking" : s.mode)}
                 onClick={submit}
               >

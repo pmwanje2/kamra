@@ -93,3 +93,4 @@ kamra.patches.v48.backfill_native_pos_order # Resolve dated transfer sources aft
 kamra.patches.v48.backfill_allowance_valid_until
 kamra.patches.v48.restrict_night_audit_hold_logs
 kamra.patches.v48.backfill_held_reservation_expiry
+kamra.patches.v48.backfill_payment_reference_key

@@ -990,7 +990,7 @@ def default_payment_terms(function: str, advance_percent: float | None = None,
 def record_receipt(function: str, amount: float, mode: str = "Bank Transfer",
                    kind: str = "Advance", reference: str | None = None,
                    receipt_date: str | None = None, settle_term: str | None = None,
-                   pin: str | None = None):
+                   pin: str | None = None, shared_reference_reason: str | None = None):
 	"""Money in against the function. Pass `settle_term` to tick off the
 	payment-term row it pays, so the schedule and the ledger agree.
 
@@ -1010,7 +1010,7 @@ def record_receipt(function: str, amount: float, mode: str = "Bank Transfer",
 		)
 	if _fiscal_bridge():
 		return _receipt_on_folio(doc, float(amount), mode, kind, reference,
-		                         settle_term, pin)
+		                         settle_term, pin, shared_reference_reason)
 	from kamra.localization import assert_pack_payment_mode, assert_payment_mode
 	if kind == "Refund":
 		assert_pack_payment_mode(doc.property, mode)
@@ -1040,7 +1040,7 @@ def record_receipt(function: str, amount: float, mode: str = "Bank Transfer",
 	        "balance_due": doc.balance_due}
 
 
-def _receipt_on_folio(doc, amount, mode, kind, reference, settle_term, pin):
+def _receipt_on_folio(doc, amount, mode, kind, reference, settle_term, pin, shared_reference_reason=None):
 	"""Function money is folio money under the bridge: it is taken on the
 	event folio, where the bridge books a native Payment Entry, and the
 	function sheet keeps a mirror line of it for its schedule and balance."""
@@ -1060,8 +1060,8 @@ def _receipt_on_folio(doc, amount, mode, kind, reference, settle_term, pin):
 			frappe.throw(_("No such payment term on this function."))
 	folio = _event_folio(doc)
 	from kamra.api import add_folio_payment
-	row = add_folio_payment(folio, mode, amount, reference=reference, pin=pin,
-	                        kind=kind)["payments"][-1]
+	row = add_folio_payment(folio, mode, amount, reference=reference, pin=pin, kind=kind,
+	                        shared_reference_reason=shared_reference_reason)["payments"][-1]
 	doc.append("receipts", {
 		"receipt_date": row["posting_date"], "kind": kind, "mode": mode,
 		"amount": row["amount"], "reference": reference,
@@ -2011,7 +2011,8 @@ def post_to_folio(function: str, folio: str | None = None):
 def settle_event_folio(function: str, to_city_ledger: int = 0,
                        mode: str | None = None, amount: float | None = None,
                        reference: str | None = None, pin: str | None = None,
-                       credit_override_reason: str | None = None):
+                       credit_override_reason: str | None = None,
+                       shared_reference_reason: str | None = None):
 	"""Settle and close a standalone event folio (OPERA event direct-bill /
 	city ledger settlement or final cash/tender settlement).
 
@@ -2045,7 +2046,8 @@ def settle_event_folio(function: str, to_city_ledger: int = 0,
 	elif amount and float(amount) > 0:
 		if not mode:
 			frappe.throw(_("Choose a payment mode for the settlement payment."))
-		add_folio_payment(folio.name, mode, float(amount), reference=reference, pin=pin)
+		add_folio_payment(folio.name, mode, float(amount), reference=reference, pin=pin,
+		                  shared_reference_reason=shared_reference_reason)
 	inv = close_folio(folio.name)
 	return {"ok": True, "folio": folio.name, "invoice_number": inv,
 	        "city_ledger": bool(int(to_city_ledger or 0))}

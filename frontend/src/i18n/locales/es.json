@@ -8366,5 +8366,7 @@
   "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "Los gerentes aprueban o rechazan las bonificaciones aquí o en la cuenta del huésped. Nadie aprueba su propia solicitud.",
   "Back Office": "Back office",
   "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} solo acepta {home}. Para cobrar {currencies}, Finanzas añade un método {mode} con una cuenta de liquidación en esa moneda, en Métodos de pago.",
-  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} solo acepta {home}. Elija {method} para cobrar {currencies}."
+  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} solo acepta {home}. Elija {method} para cobrar {currencies}.",
+  "This is one charge split over several bills. Say why:": "Es un solo cargo repartido entre varias cuentas. Indique el motivo:",
+  "Reason for the split": "Motivo del reparto"
 }

@@ -5,6 +5,7 @@
     add_folio_payment (cashier PIN and open till rules). */
 
 import { NoPaymentMethods } from "./TenderPicker"
+import SplitReason, { useSplitReason } from "./SplitReason"
 import TenderCurrency, { useTenderCurrency } from "./TenderCurrency"
 import { SettlementPreview } from "./SettlementPreview"
 import { useCallback, useEffect, useState } from "react"
@@ -270,6 +271,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
   const payFolio = folios?.find((f) => f.name === pay.folio)
   const payDue = payFolio ? Math.max(0, collectible(payFolio)) : 0
   const tender = useTenderCurrency(d.room?.property ?? "", loc, pay, { balance: payDue, folio: pay.folio || undefined, refusal: error })
+  const split = useSplitReason(error, pay.reference)
   // one key per Collect press: a retry after a lost response replays (#550)
   const { receipt, posted, prepare, preference } = usePostedReceipt(d.room?.property || null)
   const [payKey, setPayKey] = useState(newIdempotencyKey)
@@ -552,22 +554,24 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
               className={cn(inputCls, "mt-1")}
             />
           </label>
+          <SplitReason {...split} className={inputCls} />
         </div>
         {!tender.modes.length && <NoPaymentMethods currency={loc.currency} />}
         {tender.foreign && <SettlementPreview result={tender.result} amount={Number(tender.amount)} balance={payDue} decimals={tender.decimals} />}
         <Button
           className="min-h-11 px-4"
-          disabled={busy || !preference || !tender.ready || !pay.folio}
+          disabled={busy || split.missing || !preference || !tender.ready || !pay.folio}
           onClick={() => {
             const pending = prepare()
             void act(async () => {
               await call("kamra.api.add_folio_payment", {
                 folio: pay.folio, ...tender.args, kind: "Payment", amount: Number(tender.amount),
-                reference: pay.reference || undefined, idempotency_key: payKey,
+                reference: pay.reference || undefined, ...split.args(pay.reference), idempotency_key: payKey,
               })
               await posted(pay.folio, payKey, pending)
               setPayKey(newIdempotencyKey())
               setPay({ ...pay, amount: "", reference: "" })
+              split.clear()
             }, t("Payment recorded."), pending)
           }}
         >

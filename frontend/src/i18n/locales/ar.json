@@ -8330,5 +8330,7 @@
   "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "يوافق المديرون على الخصومات أو يرفضونها هنا أو في فاتورة الضيف. ولا يوافق أحد على طلبه بنفسه.",
   "Back Office": "المكتب الخلفي",
   "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} تقبل {home} فقط. لاستلام {currencies}، يضيف القسم المالي طريقة {mode} لها حساب تسوية بتلك العملة ضمن طرق الدفع.",
-  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} تقبل {home} فقط. اختر {method} لاستلام {currencies}."
+  "{mode} takes {home} only. Choose {method} to take {currencies}.": "{mode} تقبل {home} فقط. اختر {method} لاستلام {currencies}.",
+  "This is one charge split over several bills. Say why:": "هذه عملية تحصيل واحدة موزعة على عدة فواتير. اذكر السبب:",
+  "Reason for the split": "سبب التوزيع"
 }

@@ -1,6 +1,8 @@
 # Copyright (c) 2026, HeyKoala and contributors
 # For license information, please see license.txt
 
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -9,6 +11,21 @@ from frappe.utils import flt
 
 def charges_frozen(folio):
 	return folio and (folio.status == "Closed" or folio.invoice_number or folio.get("sales_invoice"))
+
+
+@contextmanager
+def committed_reader():
+	"""A second connection that sees what other transactions have committed since this one started."""
+	from frappe.database import get_db
+
+	writer = frappe.local.db
+	reader = get_db(socket=writer.socket, host=writer.host, port=writer.port, user=writer.user,
+	                password=writer.password, cur_db_name=writer.cur_db_name)
+	try:
+		reader.sql("START TRANSACTION READ ONLY")
+		yield reader
+	finally:
+		reader.close()
 
 
 class Folio(Document):
@@ -50,22 +67,17 @@ class Folio(Document):
 
 	def _load_committed_folio(self):
 		"""Read the newly committed document while the writer holds its primary-key lock."""
-		from frappe.database import get_db
-
 		writer = frappe.local.db
-		reader = get_db(socket=writer.socket, host=writer.host, port=writer.port, user=writer.user,
-		                password=writer.password, cur_db_name=writer.cur_db_name)
-		try:
-			# A second read view sees the concurrent join, including its child rows.
-			# Native folio saves serialize on the parent held by the original transaction.
-			reader.sql("START TRANSACTION READ ONLY")
-			frappe.local.db = reader
-			self.flags.for_update = False
-			return super().load_from_db()
-		finally:
-			self.flags.for_update = True
-			frappe.local.db = writer
-			reader.close()
+		# A second read view sees the concurrent join, including its child rows.
+		# Native folio saves serialize on the parent held by the original transaction.
+		with committed_reader() as reader:
+			try:
+				frappe.local.db = reader
+				self.flags.for_update = False
+				return super().load_from_db()
+			finally:
+				self.flags.for_update = True
+				frappe.local.db = writer
 
 	def update_child_table(self, fieldname, df=None):
 		# Frappe's delete-by-parent also gap-locks an empty child list. When
@@ -126,6 +138,11 @@ class Folio(Document):
 
 			return _currency_places(self.property)
 		return super().precision(fieldname, parentfield)
+
+	def before_validate(self):
+		# Before the ERP posts a payment entry for a new row.
+		from kamra.payment_reference import guard_references
+		guard_references(self)
 
 	def validate(self):
 		# Transfer history is server-owned. A Desk/API save can neither clear a

@@ -3481,3 +3481,9 @@ Enter the amount taken in {0}.,Introduzca el importe cobrado en {0}.
 "KMR-FX-004: {0} cannot be charged in {1} yet. It needs an enabled payment method with a settlement account in {1}. Finance adds it under Payment Methods. Until then, charge the card in {2}. Nothing was recorded.","KMR-FX-004: {0} todavía no se puede cobrar en {1}. Hace falta un método de pago activo con una cuenta de liquidación en {1}. Finanzas lo añade en Métodos de pago. Mientras tanto, cobre la tarjeta en {2}. No se registró nada."
 KMR-FX-004: {0} is charged in {1} at this property. Take {2} as cash or a bank transfer. Nothing was recorded.,KMR-FX-004: {0} se cobra en {1} en este establecimiento. Cobre {2} en efectivo o por transferencia bancaria. No se registró nada.
 KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recorded.,KMR-FX-004: {0} no se cobra en {1} aquí. Elija {2} para ello. No se registró nada.
+"KMR-PAY-003: {0} is already recorded: {1} by {2} on {3}, {4}. Nothing was recorded. A new charge has its own reference.","KMR-PAY-003: {0} ya está registrado: {1} con {2} en {3}, {4}. No se registró nada. Un cargo nuevo tiene su propia referencia."
+"KMR-PAY-004: {0} is already used: {1} by {2} on {3}, {4}. Nothing was recorded. If one charge pays several bills, confirm that and give the reason.","KMR-PAY-004: {0} ya se ha usado: {1} con {2} en {3}, {4}. No se registró nada. Si un solo cargo paga varias cuentas, confírmelo e indique el motivo."
+Another payment with this reference is being recorded. Try again.,Se está registrando otro pago con esta referencia. Inténtelo de nuevo.
+One payment split over several bills,Un pago repartido entre varias cuentas
+Reference Key,Clave de referencia
+Split Charge Reason,Motivo de la división del cargo

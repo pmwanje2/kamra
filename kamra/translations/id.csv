@@ -333,3 +333,9 @@ Enter the amount taken in {0}.,Masukkan jumlah yang diterima dalam {0}.
 "KMR-FX-004: {0} cannot be charged in {1} yet. It needs an enabled payment method with a settlement account in {1}. Finance adds it under Payment Methods. Until then, charge the card in {2}. Nothing was recorded.","KMR-FX-004: {0} belum dapat ditagih dalam {1}. Diperlukan metode pembayaran aktif dengan rekening penyelesaian dalam {1}. Bagian keuangan menambahkannya di Metode Pembayaran. Sementara itu, tagih kartu dalam {2}. Tidak ada yang dicatat."
 KMR-FX-004: {0} is charged in {1} at this property. Take {2} as cash or a bank transfer. Nothing was recorded.,KMR-FX-004: {0} ditagih dalam {1} di properti ini. Terima {2} secara tunai atau melalui transfer bank. Tidak ada yang dicatat.
 KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recorded.,KMR-FX-004: {0} tidak ditagih dalam {1} di sini. Pilih {2} untuk itu. Tidak ada yang dicatat.
+"KMR-PAY-003: {0} is already recorded: {1} by {2} on {3}, {4}. Nothing was recorded. A new charge has its own reference.","KMR-PAY-003: {0} sudah dicatat: {1} dengan {2} pada {3}, {4}. Tidak ada yang dicatat. Tagihan baru memiliki referensi sendiri."
+"KMR-PAY-004: {0} is already used: {1} by {2} on {3}, {4}. Nothing was recorded. If one charge pays several bills, confirm that and give the reason.","KMR-PAY-004: {0} sudah digunakan: {1} dengan {2} pada {3}, {4}. Tidak ada yang dicatat. Jika satu tagihan membayar beberapa folio, konfirmasikan dan berikan alasannya."
+Another payment with this reference is being recorded. Try again.,Pembayaran lain dengan referensi ini sedang dicatat. Coba lagi.
+One payment split over several bills,Satu pembayaran dibagi ke beberapa folio
+Reference Key,Kunci Referensi
+Split Charge Reason,Alasan Pembagian Tagihan

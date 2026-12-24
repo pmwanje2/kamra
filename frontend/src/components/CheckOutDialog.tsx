@@ -2,6 +2,7 @@ import { clearSettlementDifference, type SettlementDifference } from "../lib/set
 import CheckoutRefund, { type Capability, type RefundOptions } from "./CheckoutRefund"
 import { CheckoutEmail } from "./BillingOutput"
 import { cardAccountNote, homeTenderModeNames, NoPaymentMethods, tenderAmount, tenderModes, useTenderRates } from "./TenderPicker"
+import SplitReason, { useSplitReason } from "./SplitReason"
 import TenderCurrency, { currencyModes, hasForeignTender } from "./TenderCurrency"
 import { SettlementPreview, useSettlementQuotes } from "./SettlementPreview"
 import { erpPosUrl } from "../lib/erpBooks"
@@ -665,7 +666,8 @@ export default function CheckOutDialog(props: {
   const splitTotal = splitTotals(lines, owed, ctx?.currency, ctx?.currency_decimals)
   const splitIssue = splitProblem(lines, owed, t, ctx?.currency, ctx?.currency_decimals)
 
-  const collectReady = !!ctx && preference !== undefined && !splitIssue &&
+  const split = useSplitReason(error, payLines.map(line => line.reference).join("\n"))
+  const collectReady = !!ctx && preference !== undefined && !splitIssue && !split.missing &&
     lines.every(line => collectModes.some(({ mode }) => mode === line.mode))
   const refundReady = !!ctx && !!depositRefunds.length &&
     depositRefunds.every(r => ctx.payment_modes.includes(refundModes[r.kind + r.folio]))
@@ -704,6 +706,7 @@ export default function CheckOutDialog(props: {
   function collect() {
     if (!collectReady) return
     const payments = allocate(lines, ctx.collect, ctx.currency, ctx.currency_decimals)
+      .map(payment => ({ ...payment, ...split.args(payment.reference ?? "") }))
     // Reserve the receipt windows on the click, before a cashier PIN or posting can suspend it.
     const tabs = payments.map(() => prepare())
     return run(async () => {
@@ -737,6 +740,7 @@ export default function CheckOutDialog(props: {
         })
       }
       setPayLines([])
+      split.clear()
     }).finally(() => tabs.forEach(tab => tab?.close()))
   }
 
@@ -1753,6 +1757,7 @@ export default function CheckOutDialog(props: {
                     </span>
                   </div>
                   {!ctx.payment_modes.length && <NoPaymentMethods currency={ctx.currency} />}
+                  <SplitReason {...split} className={inputCls} />
                   {splitIssue && payLines.length > 0 && (
                     <p className="mt-1 text-xs text-warning-ink">{splitIssue}</p>
                   )}

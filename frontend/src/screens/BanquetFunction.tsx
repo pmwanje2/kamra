@@ -70,6 +70,7 @@ import Economics from "./banquet/Economics"
 import MenuComposer from "./banquet/MenuComposer"
 import { t as translate, useUILanguage } from "../lib/i18n"
 import { eventBilling } from "../lib/eventBilling"
+import SplitReason, { useSplitReason } from "../components/SplitReason"
 
 export default function BanquetFunction() {
   useUILanguage()
@@ -99,8 +100,11 @@ export default function BanquetFunction() {
       try {
         await work()
         load()
+        return null
       } catch (e) {
-        setError(serverError(e))
+        const refusal = serverError(e)
+        setError(refusal)
+        return refusal
       } finally {
         setBusy(false)
       }
@@ -237,7 +241,8 @@ export default function BanquetFunction() {
   )
 }
 
-type Act = (work: () => Promise<unknown>) => Promise<void>
+/** gives back why the server refused, or null */
+type Act = (work: () => Promise<unknown>) => Promise<string | null>
 
 function Money({
   label,
@@ -1708,6 +1713,8 @@ function MoneyTab({
     reference: string
     settle_term: string
   } | null>(null)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const split = useSplitReason(refusal, receipt?.reference ?? "")
   const [receiptDoc, setReceiptDoc] = useState<string | null>(null)
   useEffect(() => {
     setTerms(fn.payment_terms)
@@ -1861,6 +1868,8 @@ function MoneyTab({
           <Button
             onClick={() => {
               const modes = payModes()
+              setRefusal(null)
+              split.clear()
               setReceipt({
                 amount: "",
                 mode: modes.includes("Bank Transfer") ? "Bank Transfer" : (modes[0] ?? "Cash"),
@@ -1996,24 +2005,28 @@ function MoneyTab({
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setReceipt(null)}>{translate("Cancel")}</Button>
               <Button
-                disabled={busy || !Number(receipt.amount)}
+                disabled={busy || split.missing || !Number(receipt.amount)}
                 onClick={async () => {
-                  await act(() =>
+                  setRefusal(null)
+                  const refused = await act(() =>
                     banquet.recordReceipt(fn.name, {
                       amount: Number(receipt.amount),
                       mode: receipt.mode,
                       kind: receipt.kind,
                       reference: receipt.reference || null,
                       settle_term: receipt.settle_term || null,
+                      ...split.args(receipt.reference),
                     }),
                   )
-                  setReceipt(null)
+                  if (refused) setRefusal(refused)
+                  else setReceipt(null)
                 }}
               >{translate("Record it")}</Button>
             </div>
           }
         >
           <div className="space-y-3">
+            <ErrorNote error={refusal} />
             <Field label={translate("Amount")}>
               <input
                 type="number"
@@ -2050,6 +2063,7 @@ function MoneyTab({
                 }
               />
             </Field>
+            <SplitReason {...split} className={inputCls} />
             {fn.payment_terms.some((t) => t.status !== "Received") && (
               <Field label={translate("Ticks off which milestone")}>
                 <select

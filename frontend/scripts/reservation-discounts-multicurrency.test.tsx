@@ -421,6 +421,39 @@ describe("BookingDialog: Tankhill Walk-In USD 150 - USD 50 = USD 100 & Collect U
     await until(() => expect(text()).toContain("Collect USD 150.00 and continue to check-in"))
   })
 
+  it("takes a walk-in payment on a used card slip once the split is confirmed", async () => {
+    const answer = rpc.getMockImplementation()!
+    rpc.mockImplementation((method: string, args: Record<string, unknown>) =>
+      method === "kamra.api.walk_in" && !args.shared_reference_reason
+        ? Promise.reject(Object.assign(new Error(), { status: 417, body: JSON.stringify({ exc_type: "ValidationError",
+          _server_messages: JSON.stringify([JSON.stringify({ message: "KMR-PAY-004: AUTH 77 is already used." })]) }) }))
+        : answer(method, args))
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <BookingDialog
+            initial={{ walkIn: true, room_type: "STD", room: "STD-101", room_number: "101", guest_name: "Guest One", nights: 1 }}
+            onClose={() => {}}
+            onBooked={() => {}}
+          />
+        </MemoryRouter>,
+      )
+    })
+    const record = () => [...host.querySelectorAll("button")].find((b) => /and continue to check-in$/.test(b.textContent ?? ""))!
+    await until(() => expect(record()?.disabled).toBe(false))
+    await press("Card")
+    const slip = () => host.querySelector<HTMLInputElement>('input[placeholder^="Card slip"]')
+    await until(() => expect(slip()).not.toBeNull())
+    await typeInto(slip()!, "AUTH 77")
+    await act(async () => record().click())
+    await until(() => expect(byLabel("Reason for the split")).not.toBeNull())
+    expect(record().disabled).toBe(true)
+    await typeInto(byLabel<HTMLInputElement>("Reason for the split")!, "One slip for two rooms")
+    await act(async () => record().click())
+    await until(() => expect(calls("kamra.api.walk_in").map((sent) => sent.shared_reference_reason))
+      .toEqual([undefined, "One slip for two rooms"]))
+  })
+
   it("keeps Full amount current and switches to tenderable KWD after selecting a KWD plan", async () => {
     await act(async () => {
       root.render(

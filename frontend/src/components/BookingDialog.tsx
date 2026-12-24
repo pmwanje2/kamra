@@ -6,6 +6,7 @@ import {
 } from "../lib/quickReservation"
 import { fiscalBridge } from "../lib/brand"
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
+import SplitReason, { useSplitReason } from "./SplitReason"
 import TenderPicker, { TenderInput, resolveTender, takesExact, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
 import { RateOptionsCards, useRateOptions, readClosedPreference, type OverrideSignOff } from "./RateOptions"
 import { currencyText, formatFxRate, fxLockNote, TariffRoomTotal } from "./ContractTariff"
@@ -1265,7 +1266,7 @@ export function BookingDialog(props: {
         payment_mode: amount > 0 ? tender.mode : undefined,
         payment_amount: amount, currency: foreign ? payCurrency : undefined, quote_id: fx?.quote?.quote_id,
         extra_beds: extra.extra_beds || undefined,
-        payment_reference: walk.pay_reference.trim() || undefined,
+        payment_reference: walk.pay_reference.trim() || undefined, ...split.args(walk.pay_reference),
         idempotency_key: walkInKey,
         ...slotArgs,
         blacklist_override_reason: blacklistOverride,
@@ -1451,11 +1452,12 @@ export function BookingDialog(props: {
   const paymentInput = quote && matchingManualPayment ? manualPayment.amount : suggestedAmount
   const payAmount = Number(paymentInput) || 0
   const fx = useSettlementQuote(getCurrentProperty(), foreign && paymentReady ? payCurrency : "", payAmount, { refusal: error })
+  const split = useSplitReason(error, walk.pay_reference)
   // taking the walk-in's money needs the operator's till open
   const { till, refresh: refreshTill } = useTill(undefined, walkIn)
   const tillClosed = walkIn && payAmount > 0 && !!till && !till.open
   const walkInBlocked =
-    !!agreedProblem || !!rateProblem || blacklistBlocked ||
+    split.missing || !!agreedProblem || !!rateProblem || blacklistBlocked ||
     // the same discount checks as a booking, before any money or PIN
     !!discountProblem ||
     compProblem ||
@@ -2536,6 +2538,7 @@ export function BookingDialog(props: {
                           />
                         </Field>
                       )}
+                      <SplitReason {...split} className={inputCls} />
                     </div>
                     {foreign && <SettlementPreview result={fx} amount={payAmount} balance={grandTotal}/>}
                   </div>
