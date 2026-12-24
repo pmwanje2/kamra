@@ -108,9 +108,12 @@ def _security_deposit_row_ids(folio) -> set[int]:
 def without_cancelled_refunds(payments):
 	"""The payments without each refund the ERP cancelled and the line that cancelled it. The money is
 	back on the receipt, as if it had never been returned."""
-	restored = {p.get("reversal_of") for p in payments if float(p.amount or 0) > 0} - {None, ""}
-	return [p for p in payments if (p.get("payment_entry") if float(p.amount or 0) < 0 else p.get("reversal_of"))
-	        not in restored]
+	def key(row):
+		amount = float(row.amount or 0)
+		return row.get("payment_entry" if amount < 0 else "reversal_of"), round(abs(amount), 9)
+
+	restored = {key(p) for p in payments if float(p.amount or 0) > 0 and p.get("reversal_of")}
+	return [p for p in payments if key(p) not in restored]
 
 
 def _legacy_payment_balances(payments, allocations):
