@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 import frappe
@@ -4495,12 +4495,12 @@ def fx_to_home(fx_amount, rate, digits=2, *, fx_places: int | None = None) -> fl
 
 
 def home_to_fx(amount, rate, digits: int = 2) -> float:
-	"""Home amount -> foreign amount shown to the guest. Rounded UP to the
-	currency's minor unit so paying the shown figure always settles the bill;
-	any extra is change, given back in home currency."""
+	"""Home amount -> foreign amount shown to the guest: the nearest amount, which
+	is also what a card is charged. What conversion leaves is cleared as rounding
+	(settlement_difference). Notes may need the next amount up, with change."""
 	unit = Decimal(1).scaleb(-digits)
 	return float((_money(amount) / _money(rate)).quantize(
-		unit, rounding=ROUND_UP))
+		unit, rounding=ROUND_HALF_UP))
 
 
 def _settlement_window() -> int:

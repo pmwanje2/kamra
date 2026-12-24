@@ -571,18 +571,21 @@ def _conversion_rounding(doc, charges, payments, home, residual):
 	"""What is left on a hotel-currency bill whose rest was paid in the nearest amount of another currency.
 
 	At 3,700 no USD amount pays UGX 235,280 exactly: 63.59 posts 235,283. The paid amount is what was due,
-	converted and rounded to the currency's smallest coin, so the UGX 3 is conversion rounding, not money owed."""
+	converted and rounded to the currency's smallest coin, so the UGX 3 is conversion rounding, not money owed.
+	Each payment may leave half that coin once. Earlier clearings are in `residual` and count towards the total."""
 	if any(cur and cur != home for _row, cur, _rate in _contract_fx(doc, charges)):
 		return {}
+	found, limit = {}, Decimal(0)
 	for p in payments:
 		rate = _money(p.exchange_rate)
 		if (p.currency or home) == home or not rate.is_finite() or rate <= 0 or _money(p.fx_amount) <= 0:
 			continue
-		due = round_rate_amount((residual + _money(p.amount)) / rate, 0, currency=p.currency)
+		limit += round_rate_amount(rate * rate_quantum(currency=p.currency) / 2, 0, currency=home)
+		due = round_rate_amount((_money(doc.balance) + _money(p.amount)) / rate, 0, currency=p.currency)
 		if due == _money(p.fx_amount):
-			return dict(foreign_currency=p.currency, foreign_charges=float(due), foreign_payments=float(due),
-			            posting_rate=float(rate), payment_rate=float(rate))
-	return {}
+			found = dict(foreign_currency=p.currency, foreign_charges=float(due), foreign_payments=float(due),
+			             posting_rate=float(rate), payment_rate=float(rate))
+	return found if abs(residual) <= limit else {}
 
 
 def _foreign_analysis(doc, charges, payments, home):
