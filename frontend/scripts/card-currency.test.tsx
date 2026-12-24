@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import CheckOutDialog from "../src/components/CheckOutDialog"
+import DepositPanel from "../src/components/DepositPanel"
 import GroupControl from "../src/components/GroupControl"
 import { StayBilling } from "../src/components/RoomStayPanels"
 import SecurityDepositPanel, { type SecurityDepositState } from "../src/components/SecurityDepositPanel"
@@ -160,6 +161,50 @@ describe("card currency on the other payment screens", () => {
     expect(sent(".settle_group_bill")[0]).toMatchObject({ mode: "Card", amount: 20, currency: "USD", quote_id: "q-20" })
   })
 
+  it("clears the rounding of a group card payment, then closes the bill", async () => {
+    const answer = vi.mocked(call).getMockImplementation()!
+    const difference = { folio: "F", modified: "m1", residual: -3, clearable: true, kind: "fx" }
+    vi.mocked(call).mockImplementation(async (method, args) => {
+      if (method.endsWith(".settle_group_bill")) return args?.mode
+        ? { closed: false, balance: -3, window_no: 2, rows: [], difference }
+        : { closed: true, balance: 0, window_no: 2, rows: [], invoice_number: "INV-7" }
+      return answer(method, args)
+    })
+    await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
+    await click("Settle group bill")
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(CURRENCY, "USD")
+    await click("Collect and close")
+    const [paid, closed] = sent(".settle_group_bill")
+    expect(sent(".clear_settlement_difference")).toEqual([
+      { folio: "F", expected_modified: "m1", idempotency_key: `${paid.idempotency_key}:rounding` }])
+    expect(closed).toEqual({ group_booking: "G", window_no: 2 })
+    expect(host.textContent).toContain("Group bill closed, invoice INV-7.")
+  })
+
+  it("says why the rounding of a group card payment stays on the bill", async () => {
+    const answer = vi.mocked(call).getMockImplementation()!
+    vi.mocked(call).mockImplementation(async (method, args) => method.endsWith(".settle_group_bill")
+      ? { closed: false, balance: -3, window_no: 1, rows: [],
+        difference: { folio: "F", modified: "m1", residual: -3, clearable: false, kind: "fx", reason_if_not_clearable: "Finance sets the account of 9400." } }
+      : answer(method, args))
+    await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
+    await click("Settle group bill")
+    await click("Collect and close")
+    expect(sent(".settle_group_bill")).toHaveLength(1)
+    expect(sent(".clear_settlement_difference")).toHaveLength(0)
+    expect(host.textContent).toContain("Finance sets the account of 9400.")
+  })
+
+  it("fills a booking deposit with the nearest card amount", async () => {
+    await render(<DepositPanel reservation="R" property="Hotel" onChanged={vi.fn()}
+      deposit={{ pct: 100, due: 235_250, expected: 235_250, paid: 0, can_take: true, link_url: null, link_amount: null }} />)
+    await click("Record payment")
+    await click("Card")
+    await click("USD")
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')!.value).toBe("63.58")
+  })
+
   it("takes a group deposit in the card currency", async () => {
     await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
     await click(/Bill/)
@@ -253,7 +298,7 @@ describe("card currency on the other payment screens", () => {
 describe("a check-out split with a foreign line", () => {
   const line = (patch: Partial<PayLine>): PayLine => ({ id: "1", key: "k", mode: "Card", amount: "", reference: "A", ...patch })
   const usd = (amount: string, home: number, folio = "F1") => line({
-    id: "usd", key: "usd", amount, currency: "USD", folio, quote: { home_amount: home, quote_id: "q", unit: 37 } })
+    id: "usd", key: "usd", amount, currency: "USD", folio, quote: { home_amount: home, quote_id: "q", rate: 3700, unit: 37 } })
   const say = (s: string) => s
 
   it("counts the hotel-currency value and keeps the line on one bill", () => {
@@ -273,6 +318,18 @@ describe("a check-out split with a foreign line", () => {
     expect(problem(235_250, "63.58", 235_246)).toBeNull()
     expect(problem(235_250, "63.59", 235_283)).toBe("The lines add up to more than the balance.")
     expect(problem(235_280, "63.58", 235_246)).toBe("The lines do not cover the balance yet.")
+  })
+
+  it("accepts exactly the difference the hotel clears as rounding", () => {
+    const problem = (cash: string) => splitProblem([line({ mode: "Cash", amount: cash }), usd("63.59", 235_283)],
+      [{ folio: "F1", amount: 335_280 }], say, "UGX")
+    expect(["99979", "100015"].map(problem)).toEqual([null, null])
+    expect(problem("99978")).toBe("The lines do not cover the balance yet.")
+    expect(problem("100016")).toBe("The lines add up to more than the balance.")
+    // 1.00 is the nearest amount to UGX 3,742 at 3,760.5, although it posts UGX 19 more
+    const nearest = { ...usd("1", 3761), quote: { home_amount: 3761, quote_id: "q", rate: 3760.5, unit: 37.605 } }
+    expect(splitProblem([nearest], [{ folio: "F1", amount: 3742 }], say, "UGX")).toBeNull()
+    expect(splitProblem([nearest], [{ folio: "F1", amount: 3741 }], say, "UGX")).toBe("The lines add up to more than the balance.")
   })
 
   it("records the hotel-currency money as typed next to a rounded foreign line", () => {

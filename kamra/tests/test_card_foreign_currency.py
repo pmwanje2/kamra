@@ -221,10 +221,24 @@ class TestForeignPaymentRounding(CardForeignCurrencyCase):
 			self.assertFalse(view["clearable"])
 			self.assertIsNone(view["reason"])
 
-	def test_a_group_bill_closes_on_the_nearest_card_amount(self):
+	def test_a_group_bill_closes_after_its_rounding_is_cleared(self):
+		"""The ERP takes a clearing line from the clearing action only, so the payment must not write one itself."""
 		gb = self.group()
 		bill = folio_mod.open_group_folio(gb)
 		api.add_folio_charge(bill, "Room", "Group night", 235_280, gst_rate=0)
-		out = api.settle_group_bill(gb, mode="Card", amount=63.59, currency="USD", reference="AUTH-4", idempotency_key="g1")
-		self.assertEqual((out["closed"], out["balance"]), (True, 0))
-		self.assertEqual(frappe.get_doc("Folio", bill).charges[-1].transaction_code, "9400")
+		for _attempt in range(2):  # the payment, then a repeat after a lost answer
+			out = api.settle_group_bill(gb, mode="Card", amount=63.59, currency="USD", reference="AUTH-4", idempotency_key="g1")
+			left = out["difference"]
+			self.assertEqual((out["closed"], left["residual"], left["reason"], left["clearable"]),
+			                 (False, -3, "translation_rounding", True))
+		doc = frappe.get_doc("Folio", bill)
+		self.assertEqual((len(doc.payments), [c.transaction_code for c in doc.charges if c.transaction_code == "9400"]), (1, []))
+		api.clear_settlement_difference(bill, "g1:rounding", left["modified"])
+		done = api.settle_group_bill(gb, window_no=out["window_no"])
+		self.assertEqual((done["closed"], done["balance"]), (True, 0))
+
+	def test_a_group_bill_with_money_left_on_it_reports_no_rounding(self):
+		gb = self.group()
+		api.add_folio_charge(folio_mod.open_group_folio(gb), "Room", "Group night", 235_280, gst_rate=0)
+		out = api.settle_group_bill(gb, mode="Card", amount=63.58, currency="USD", reference="AUTH-5")
+		self.assertEqual((out["closed"], out["difference"]), (False, None))
