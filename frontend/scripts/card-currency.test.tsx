@@ -1,0 +1,232 @@
+// @vitest-environment jsdom
+// A card is taken in every currency the hotel has a card settlement account for.
+import { act, type ReactNode } from "react"
+import { createRoot, type Root } from "react-dom/client"
+import { MemoryRouter } from "react-router-dom"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import CheckOutDialog from "../src/components/CheckOutDialog"
+import GroupControl from "../src/components/GroupControl"
+import { StayBilling } from "../src/components/RoomStayPanels"
+import SecurityDepositPanel, { type SecurityDepositState } from "../src/components/SecurityDepositPanel"
+import TenderPicker, { tenderModes } from "../src/components/TenderPicker"
+import { call } from "../src/lib/api"
+import type { RoomDetail } from "../src/lib/rooms"
+import { allocate, splitProblem, splitTotals, type PayLine } from "../src/lib/splitPayment"
+
+const TYPES = { Cash: "Cash", Card: "Card", "Card USD": "Card", "Bank Transfer": "Bank Transfer", "Mobile Money": "Instant" }
+const vocabulary = {
+  currency: "UGX", fx_currencies: ["USD"], payment_tender_types: TYPES,
+  payment_modes: ["Cash", "Card", "Bank Transfer", "Mobile Money"], outlet_payment_modes: ["Cash", "Card"],
+}
+const CARD_USD = [{ mode: "Cash", currencies: ["UGX"] }, { mode: "Card", currencies: ["UGX", "USD"] },
+  { mode: "Mobile Money", currencies: ["UGX"] }]
+const CARD_HOME = [{ mode: "Cash", currencies: ["UGX", "USD"] }, { mode: "Card", currencies: ["UGX"] },
+  { mode: "Mobile Money", currencies: ["UGX"] }]
+let matrix: { mode: string; currencies: string[] }[] = CARD_USD
+vi.mock("../src/lib/money", async (original) => {
+  const money = await original<typeof import("../src/lib/money")>()
+  // one object per matrix, as the real hook gives: a new one each render would never settle
+  const known = new Map<unknown, unknown>()
+  const locale = () => {
+    if (!known.has(matrix)) known.set(matrix, { ...money.locale(), ...vocabulary, tender_modes: matrix })
+    return known.get(matrix)
+  }
+  return { ...money, locale, useLocale: locale }
+})
+vi.mock("../src/lib/api", async (original) => ({
+  ...await original<typeof import("../src/lib/api")>(), call: vi.fn(),
+}))
+vi.mock("../src/lib/auth", () => ({ useAuth: () => ({ roles: ["Hotel Admin"] }) }))
+vi.mock("../src/lib/cashierAuth", () => ({ useCashierAuth: () => ({ ensureUnlocked: async () => {} }) }))
+
+let host: HTMLDivElement
+let root: Root
+const quote = (args?: Record<string, unknown>) => ({
+  currency: "USD", home_currency: "UGX", rate: 3700, rate_date: "2031-03-11", fx_amount: args?.amount,
+  home_amount: Number(args?.amount) * 3700, home_decimals: 0, quote_id: `q-${args?.amount}`,
+})
+beforeEach(() => {
+  matrix = CARD_USD
+  vi.clearAllMocks()
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true)
+  host = document.createElement("div")
+  document.body.append(host)
+  root = createRoot(host)
+  vi.mocked(call).mockImplementation(async (method, args) => {
+    if (method.endsWith(".list_exchange_rates")) return { settlement_rates: [{ currency: "USD", rate: 3700, rate_date: "2031-03-11" }] }
+    if (method.endsWith(".payment_rate")) return quote(args)
+    if (method.endsWith(".receipt_print_preference")) return "never"
+    if (method.endsWith(".reservation_folios")) return [{ name: "F", status: "Open", folio_type: "Guest", balance: 74000 }]
+    if (method.endsWith(".group_master_folio")) return { folio: "F" }
+    if (method.endsWith(".settle_group_bill")) return { closed: false, rows: [] }
+    if (method.endsWith(".add_folio_payments")) return { rows: [] }
+    if (method.endsWith(".checkout_context")) return checkout()
+    if (method.endsWith(".group_detail")) return {
+      group: { name: "G", property: "Hotel", status: "Confirmed", group_name: "Conference", rooms_total: 1 },
+      pickup: [], money: { due: 74000, deposits: 0, deposit_due: 74000 }, attrition: {}, room_types: [], rooming_list: [],
+      master_folio: "F", master_folio_status: "Open", master_folio_balance: 74000,
+    }
+    return null
+  })
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.unstubAllGlobals()
+})
+
+function checkout() {
+  return {
+    reservation: { name: "R", status: "Checked In" }, property: "Hotel", currency: "UGX", currency_symbol: "UGX ",
+    payment_modes: ["Cash", "Card", "Mobile Money"], till_open: true, till: { open: true }, folios: [], groups: {},
+    totals: { owed: 74000, refund_due: 0 }, billing: { rules: [] }, actions: {}, sop: { steps: [] },
+    collect: [{ folio: "F", folio_type: "Guest", amount: 74000 }], refunds: [],
+    pending_bills: [], blockers: [], notices: [], companions: [], city_ledger: [],
+  }
+}
+async function render(panel: ReactNode) {
+  await act(async () => root.render(<MemoryRouter>{panel}</MemoryRouter>))
+}
+function button(label: string | RegExp) {
+  const match = [...host.querySelectorAll("button")].find(b => typeof label === "string"
+    ? b.textContent?.trim() === label : label.test(b.textContent ?? ""))
+  expect(match, String(label)).toBeDefined()
+  return match!
+}
+const click = (label: string | RegExp) => act(async () => button(label).click())
+async function set(selector: string, value: string) {
+  const field = host.querySelector<HTMLInputElement | HTMLSelectElement>(selector)
+  expect(field, selector).not.toBeNull()
+  const type = field instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(type.prototype, "value")!.set!.call(field, value)
+    field!.dispatchEvent(new Event(field instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }))
+  })
+}
+const sent = (method: string) => vi.mocked(call).mock.calls.filter(([m]) => m.endsWith(method)).map(([, args]) => args!)
+const CURRENCY = 'select[aria-label="Tender currency"]'
+
+describe("payment method currencies", () => {
+  it("follows the settlement accounts of a card, and of nothing else that was home only", () => {
+    const listed = tenderModes({ ...vocabulary, tender_modes: [
+      { mode: "Card", currencies: ["UGX", "USD"] }, { mode: "Card USD", currencies: ["USD"] },
+      { mode: "Mobile Money", currencies: ["UGX", "USD"] },
+    ] }, "UGX")
+    expect(Object.fromEntries(listed.map(m => [m.mode, m.currencies]))).toEqual({
+      Card: ["UGX", "USD"], "Card USD": ["USD"], "Mobile Money": ["UGX"],
+    })
+    const standalone = tenderModes({ ...vocabulary, tender_modes: null }, "UGX")
+    expect(standalone.find(m => m.mode === "Card")?.currencies).toEqual(["UGX"])
+  })
+
+  it("says which account a card is missing and who adds it", async () => {
+    matrix = CARD_HOME
+    const show = (mode: string, tender_modes: typeof matrix | null) => render(<TenderPicker home="UGX" chosen={{ mode, currency: "UGX" }}
+      modes={tenderModes({ ...vocabulary, tender_modes }, "UGX")} rates={{ USD: 3700 }} onChange={vi.fn()} />)
+    await show("Card", CARD_HOME)
+    expect(host.textContent).toContain("Card takes UGX only. To take USD, Finance adds a Card method with a settlement account in that currency, under Payment Methods.")
+    expect(button("USD").disabled).toBe(true)
+    await show("Mobile Money", CARD_HOME)
+    expect(host.textContent).toContain("Mobile Money accepts UGX only.")
+    expect(host.textContent).not.toContain("Finance")
+    // without the accounting link there is no account for Finance to add
+    await show("Card", null)
+    expect(host.textContent).toContain("Card accepts UGX only.")
+  })
+})
+
+describe("card currency on the other payment screens", () => {
+  it("settles a group bill in the card currency", async () => {
+    await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
+    await click("Settle group bill")
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(CURRENCY, "USD")
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Amount"]')!.value).toBe("20")
+    expect(host.textContent).toContain("Local equivalent")
+    await click("Collect and close")
+    expect(sent(".settle_group_bill")[0]).toMatchObject({ mode: "Card", amount: 20, currency: "USD", quote_id: "q-20" })
+  })
+
+  it("takes a group deposit in the card currency", async () => {
+    await render(<GroupControl row={{ name: "G" }} reload={vi.fn()} />)
+    await click(/Bill/)
+    await click("Take deposit")
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(CURRENCY, "USD")
+    await click("Receive")
+    expect(sent(".add_folio_payment")[0]).toMatchObject({ mode: "Card", amount: 20, currency: "USD", quote_id: "q-20", kind: "Advance" })
+  })
+
+  it("takes a room payment in the card currency", async () => {
+    await render(<StayBilling d={{ stay: { name: "R" }, room: { property: "Hotel" } } as RoomDetail} onChanged={vi.fn()} />)
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(CURRENCY, "USD")
+    await click("Record payment")
+    expect(sent(".add_folio_payment")[0]).toMatchObject({ mode: "Card", amount: 20, currency: "USD", quote_id: "q-20" })
+  })
+
+  it("keeps a home currency payment as it was", async () => {
+    await render(<StayBilling d={{ stay: { name: "R" }, room: { property: "Hotel" } } as RoomDetail} onChanged={vi.fn()} />)
+    expect(host.querySelector(CURRENCY)).toBeNull()
+    await click("Record payment")
+    expect(sent(".add_folio_payment")[0]).toMatchObject({ mode: "Cash", amount: 74000 })
+    expect(sent(".add_folio_payment")[0].currency).toBeUndefined()
+  })
+
+  it("takes a security deposit in the card currency only where its refund keeps it", async () => {
+    const deposit = { history: [], status: "Required", can_collect: true, due: 74000, refund_lane: "native" } as unknown as SecurityDepositState
+    await render(<SecurityDepositPanel reservation="R" property="Hotel" deposit={deposit} canStart onChanged={vi.fn()} />)
+    await click("Collect deposit")
+    await click("Card")
+    await set(CURRENCY, "USD")
+    await click(/^Collect USD 20/)
+    expect(sent(".collect_security_deposit")[0]).toMatchObject({ mode: "Card", amount: 20, currency: "USD", quote_id: "q-20" })
+    await render(<SecurityDepositPanel key="legacy" reservation="R" property="Hotel" deposit={{ ...deposit, refund_lane: "legacy" }} canStart onChanged={vi.fn()} />)
+    await click("Collect deposit")
+    await click("Card")
+    expect(host.querySelector(CURRENCY)).toBeNull()
+  })
+
+  it("collects at check-out in the card currency", async () => {
+    await render(<CheckOutDialog reservation="R" property="Hotel" onDone={vi.fn()} onClose={vi.fn()} />)
+    await click(/Payment/)
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(CURRENCY, "USD")
+    await set('input[aria-label="Reference"]', "AUTH-1")
+    await click(/^Collect UGX/)
+    expect(sent(".add_folio_payments")[0].payments).toEqual([
+      expect.objectContaining({ folio: "F", mode: "Card", amount: 20, currency: "USD", quote_id: "q-20", reference: "AUTH-1" }),
+    ])
+  })
+})
+
+describe("a check-out split with a foreign line", () => {
+  const line = (patch: Partial<PayLine>): PayLine => ({ id: "1", key: "k", mode: "Card", amount: "", reference: "A", ...patch })
+  const usd = (amount: string, home: number, folio = "F1") => line({
+    id: "usd", key: "usd", amount, currency: "USD", folio, quote: { home_amount: home, quote_id: "q", unit: 37 } })
+  const say = (s: string) => s
+
+  it("counts the hotel-currency value and keeps the line on one bill", () => {
+    const lines = [line({ amount: "1000" }), usd("20", 74000)]
+    expect(splitTotals(lines, 75000, "UGX")).toEqual({ entered: 75000, left: 0 })
+    expect(splitProblem(lines, [{ folio: "F1", amount: 74500 }, { folio: "F2", amount: 500 }], say, "UGX")).toBeNull()
+    expect(allocate(lines, [{ folio: "F1", amount: 74500 }, { folio: "F2", amount: 500 }], "UGX")).toEqual([
+      expect.objectContaining({ folio: "F1", amount: 20, currency: "USD", quote_id: "q", idempotency_key: "usd:F1" }),
+      expect.objectContaining({ folio: "F1", amount: 500, idempotency_key: "k:F1" }),
+      expect.objectContaining({ folio: "F2", amount: 500, idempotency_key: "k:F2" }),
+    ])
+  })
+
+  it("allows less than one foreign cent of rounding, and nothing more", () => {
+    expect(splitProblem([usd("20.28", 75036)], [{ folio: "F1", amount: 75000 }], say, "UGX")).toBeNull()
+    expect(splitProblem([usd("20.29", 75073)], [{ folio: "F1", amount: 75000 }], say, "UGX"))
+      .toBe("The lines add up to more than the balance.")
+  })
+
+  it("asks for the preview, and for one line per bill", () => {
+    expect(splitProblem([{ ...usd("20", 0), quote: undefined }], [{ folio: "F1", amount: 74000 }], say, "UGX"))
+      .toBe("Wait for the settlement preview.")
+    expect(splitProblem([usd("20", 74000)], [{ folio: "F1", amount: 40000 }, { folio: "F2", amount: 34000 }], say, "UGX"))
+      .toBe("A payment in another currency pays one bill. Add a line for each bill.")
+  })
+})
