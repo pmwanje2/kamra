@@ -107,7 +107,8 @@ def _security_deposit_row_ids(folio) -> set[int]:
 
 def without_cancelled_refunds(payments):
 	"""The payments without each refund the ERP cancelled and the line that cancelled it. The money is
-	back on the receipt, as if it had never been returned."""
+	back on the receipt, as if it had never been returned. The ERP cancels a payment entry as a whole, so
+	both lines have the same amount."""
 	def key(row):
 		amount = float(row.amount or 0)
 		return row.get("payment_entry" if amount < 0 else "reversal_of"), round(abs(amount), 9)
