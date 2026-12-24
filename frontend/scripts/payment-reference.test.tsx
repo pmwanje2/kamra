@@ -274,6 +274,22 @@ describe("a reference that is already used", () => {
     expect(host.querySelector(REASON)).toBeNull()
   })
 
+  it("asks for the reason when the reference has characters that a message escapes", async () => {
+    // Frappe sends each message as HTML
+    answer = async (args) => {
+      if (args.shared_reference_reason) return {}
+      throw refusal(SHARED.replace("AUTH 77", "A&amp;B &lt;C&gt; 77"))
+    }
+    await render(stay)
+    await set('select[aria-label="Payment mode"]', "Card")
+    await set(REFERENCE, "A&B <C> 77")
+    await click("Record payment")
+    expect(host.textContent).toContain("KMR-PAY-004: A&B <C> 77 is already used")
+    await set(REASON, "One slip for two rooms")
+    await click("Record payment")
+    expect(sent()[1]).toMatchObject({ reference: "A&B <C> 77", shared_reference_reason: "One slip for two rooms" })
+  })
+
   it("asks again when the reference is changed", async () => {
     await render(stay)
     await set('select[aria-label="Payment mode"]', "Card")

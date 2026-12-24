@@ -5,6 +5,7 @@ had its own retry key, so both were kept and a manager had to refund one. The
 reference on the slip is what tells the desk it is the same money.
 """
 
+import html
 import threading
 from unittest.mock import patch
 
@@ -248,6 +249,18 @@ class TestOtherBills(PaymentReferenceCase):
 		self.assertIn(first, self.refused(SHARED, self.pay, second))
 		self.pay(second, shared_reference_reason=SPLIT)
 		self.assertEqual(self.last(second).shared_reference_reason, SPLIT)
+
+	def test_a_reference_with_html_characters_is_refused_by_its_name(self):
+		for reference in ("A&B 77", "A<B 78", "A&B <C> 79", "A > B 80"):
+			with self.subTest(reference=reference):
+				first, second = self.folio(), self.folio()
+				self.pay(first, reference=reference)
+				frappe.clear_messages()
+				self.refused(SHARED, self.pay, second, reference=reference)
+				shown = html.unescape(frappe.message_log[-1]["message"])
+				self.assertTrue(shown.startswith(f"{SHARED}: {reference} is already used: "), shown)
+				self.pay(second, reference=reference, shared_reference_reason=SPLIT)
+				self.assertEqual(self.last(second).shared_reference_reason, SPLIT)
 
 	def test_another_hotel_or_an_old_slip_does_not_count(self):
 		first, second = self.folio(), self.folio()
