@@ -5,7 +5,10 @@ currency decides what the card terminal may charge. The bridge reports those
 currencies in the tender matrix.
 """
 
+import json
 from datetime import datetime
+from itertools import count
+from pathlib import Path
 from unittest.mock import patch
 
 import frappe
@@ -45,7 +48,7 @@ class CardForeignCurrencyCase(BookRateFixture, AuditTestCase):
 		make_property(PROP_A, country="Uganda", currency="UGX", business_date=TODAY, require_cashier_pin=0,
 		              security_deposit_amount=100_000)
 		self.rt = make_room_type(PROP_A, "UTC", base_price=100_000)
-		self.rooms = iter([make_room(PROP_A, self.rt, f"UTC{n}") for n in range(1, 4)])
+		self.rooms = (make_room(PROP_A, self.rt, f"UTC{n}") for n in count(1))
 		self.publish(TODAY, 3700, "USD")
 		self.session = cashier.open_session(PROP_A, 0)["name"]
 		self.matrix(CARD_USD)
@@ -202,7 +205,7 @@ class TestForeignPaymentRounding(CardForeignCurrencyCase):
 		folio = self.folio()
 		api.add_folio_charge(folio, "Misc", "Stay", amount, gst_rate=0)
 		for n, (mode, money, currency) in enumerate(paid):
-			api.add_folio_payment(folio, mode, money, reference=f"AUTH-{n}", currency=currency)
+			api.add_folio_payment(folio, mode, money, reference=f"{folio}-{n}", currency=currency)
 		return folio, api.settlement_difference_preview(folio)
 
 	def test_the_nearest_card_amount_settles_the_bill(self):
@@ -222,6 +225,51 @@ class TestForeignPaymentRounding(CardForeignCurrencyCase):
 			_folio, view = self.bill(235_280, ("Card", usd, "USD"))
 			self.assertFalse(view["clearable"])
 			self.assertIsNone(view["reason"])
+
+	def test_the_limit_is_half_the_smallest_unit_at_the_rate_used(self):
+		"""Half a cent at 3,700 is UGX 18.5. A larger difference is money and stays on the bill."""
+		for due, left in ((235_301, 18), (235_265, -18), (235_302, 19), (235_264, -19)):
+			folio, view = self.bill(due, ("Card", 63.59, "USD"))
+			self.assertEqual((view["residual"], view["clearable"]), (left, abs(left) <= 18.5))
+			if abs(left) > 18.5:
+				with self.assertRaisesRegex(frappe.ValidationError, "KMR-SET-001"):
+					api.clear_settlement_difference(folio, f"round-{due}")
+				self.assertEqual(frappe.get_doc("Folio", folio).balance, left)
+
+	def test_each_card_payment_has_its_own_limit(self):
+		"""A stay that pays by card twice may leave half a cent twice, but no payment covers for a third charge."""
+		folio, view = self.bill(235_295, ("Card", 63.59, "USD"))
+		self.assertEqual(api.clear_settlement_difference(folio, "first")["balance"], 0)
+		api.add_folio_charge(folio, "Misc", "Second night", 235_295, gst_rate=0)
+		api.add_folio_payment(folio, "Card", 63.59, reference=f"{folio}-second", currency="USD")
+		self.assertEqual(frappe.get_doc("Folio", folio).balance, 12)
+		view = api.settlement_difference_preview(folio)
+		self.assertEqual((view["reason"], view["clearable"]), ("translation_rounding", True))
+		self.assertEqual(api.clear_settlement_difference(folio, "second")["balance"], 0)
+		api.add_folio_charge(folio, "Misc", "Water", 15, gst_rate=0)
+		self.assertFalse(api.settlement_difference_preview(folio)["clearable"])
+		self.assertEqual(frappe.get_doc("Folio", folio).balance, 15)
+
+	def test_the_amount_on_screen_is_the_amount_charged_and_saved(self):
+		"""Bill, preview, server check and receipt agree to the cent. The screens' tests read the same table.
+		The digits come from the currency: none for yen, three for dinar."""
+		self.matrix([{"mode": "Card", "currencies": ["UGX", "USD", "EUR", "JPY", "KWD"]}])
+		for row in json.loads((Path(__file__).parent / "fixtures/card_amounts.json").read_text()):
+			with self.subTest(**row):
+				self.book_rows.clear()
+				self.publish(TODAY, row["rate"], row["currency"])
+				folio, _view = self.bill(row["due"])
+				self.assertEqual(ledger.folio_in_currency(folio, row["currency"])["balance"], row["amount"])
+				quote = ledger.payment_rate(PROP_A, row["currency"], row["amount"], folio=folio, mode="Card")
+				self.assertEqual((quote["fx_amount"], quote["home_amount"]), (row["amount"], row["posted"]))
+				api.add_folio_payment(folio, "Card", row["amount"], reference=folio, currency=row["currency"],
+				                      quote_id=quote["quote_id"])
+				paid = self.last(folio)
+				self.assertEqual((float(paid.fx_amount), float(paid.amount)), (row["amount"], row["posted"]))
+				view = api.settlement_difference_preview(folio)
+				self.assertEqual((view["residual"], view["reason"], view["clearable"]),
+				                 (row["due"] - row["posted"], "translation_rounding", True))
+				self.assertEqual(api.clear_settlement_difference(folio, "round")["balance"], 0)
 
 	def test_a_group_bill_closes_after_its_rounding_is_cleared(self):
 		"""The ERP takes a clearing line from the clearing action only, so the payment must not write one itself."""
@@ -273,6 +321,9 @@ class TestCardRoundingUnderTheERPFence(CardForeignCurrencyCase):
 		view = self.desk("settlement_difference_preview", folio)
 		self.assertEqual((view["residual"], view["reason"], view["clearable"]), (left, "translation_rounding", True))
 		self.assertEqual(self.desk("clear_settlement_difference", folio, f"{folio}:rounding", view["modified"])["balance"], 0)
+		doc.reload()
+		self.assertEqual((doc.balance, [(c.charge_type, c.total) for c in doc.charges if c.transaction_code == "9400"]),
+		                 (0, [("Exchange Difference", -left)]))
 
 	def test_a_group_bill(self):
 		for due, usd, left in ((235_250, 63.58, 4), (235_280, 63.59, -3)):

@@ -4,6 +4,7 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import cardAmounts from "../../kamra/tests/fixtures/card_amounts.json"
 import CheckOutDialog from "../src/components/CheckOutDialog"
 import DepositPanel from "../src/components/DepositPanel"
 import GroupControl from "../src/components/GroupControl"
@@ -11,6 +12,7 @@ import { StayBilling } from "../src/components/RoomStayPanels"
 import SecurityDepositPanel, { type SecurityDepositState } from "../src/components/SecurityDepositPanel"
 import TenderPicker, { tenderAmount, tenderModes } from "../src/components/TenderPicker"
 import { call } from "../src/lib/api"
+import { moneyDigits } from "../src/lib/money"
 import type { RoomDetail } from "../src/lib/rooms"
 import { allocate, lineDue, splitProblem, splitTotals, type PayLine } from "../src/lib/splitPayment"
 
@@ -150,6 +152,14 @@ describe("payment method currencies", () => {
     const fill = (due: number, nearest?: boolean) => tenderAmount(due, "USD", "UGX", { USD: 3700 }, undefined, nearest)
     expect([fill(235_280), fill(235_280, true)]).toEqual(["63.59", "63.59"])
     expect([fill(235_250), fill(235_250, true)]).toEqual(["63.59", "63.58"])
+  })
+
+  it.each(cardAmounts)("fills $currency $amount for $home $due at $rate, the amount the server charges and saves", (row) => {
+    const amount = tenderAmount(row.due, row.currency, row.home, { [row.currency]: row.rate }, undefined, true)
+    expect(Number(amount)).toBe(row.amount)
+    const quote = { home_amount: row.posted, quote_id: "q", rate: row.rate, unit: row.rate / 10 ** moneyDigits(row.currency) }
+    const paid: PayLine = { id: "1", key: "k", mode: "Card", amount, reference: "AUTH", currency: row.currency, folio: "F1", quote }
+    expect(splitProblem([paid], [{ folio: "F1", amount: row.due }], (s) => s, row.home)).toBeNull()
   })
 })
 
