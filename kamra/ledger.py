@@ -748,6 +748,8 @@ def record_payment_ledger(
 
 
 ADVANCE_APPLIED = "Advance applied to the stay"
+# The ERP books a refund as a Deposit debit on each advance the money came from, with this text and the refund's row.
+ADVANCE_REFUND = "Advance refund "
 
 
 def deposit_receipt_credits(payments) -> dict[str, Decimal]:
