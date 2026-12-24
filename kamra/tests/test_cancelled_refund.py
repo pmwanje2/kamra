@@ -7,7 +7,7 @@ cancellation is a second line with the same amount and `reversal_of`.
 import frappe
 
 from kamra import folio as folio_mod
-from kamra import receipts, settings
+from kamra import receipts, settings, stay_position
 from kamra.ledger import write_ledger_entry
 from kamra.payment_transfers import _remaining_transferable
 from kamra.tests.audit_fixtures import (
@@ -89,6 +89,12 @@ class TestCancelledRefund(AuditTestCase):
 		_, second = self.advances(100, 50)
 		self.cancelled(second, refund_of=second)
 		self.assertEqual(self.left(second), 50)
+
+	def test_the_check_in_screen_shows_the_same_deposits(self):
+		_, second = self.advances(100, 50)
+		self.cancelled(second, refund_of=second)
+		deposits, payments, held = stay_position._receipts(self.stay.name)
+		self.assertEqual((deposits, payments, held), (150, 0, 0))
 
 	def test_the_receipt_is_no_longer_void(self):
 		receipt, = self.advances(50)
