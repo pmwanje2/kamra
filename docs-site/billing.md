@@ -686,10 +686,11 @@ Rules worth knowing:
 
 - **Rounding.** The posted amount is rounded half up to the cent. A balance
   shown in a foreign currency is rounded to the **nearest** cent, and a card is
-  charged the same amount. That can leave up to half a cent on the bill for each
-  foreign payment, either way. Clear it at check-out, or when you settle a group
-  bill: it goes to Exchange Difference (9400). A larger difference stays on the
-  bill.
+  charged the same amount. That can leave a small amount on the bill, either
+  way: for each foreign payment, up to what half a cent of the foreign currency
+  is worth. At 3,700 to the US dollar that is 19 in your currency. Clear it at
+  check-out. Settling a group bill clears it for you. It goes to Exchange
+  Difference (9400). A larger difference stays on the bill.
 - **Change and refunds are in your currency.** If the guest overpays,
   refund the difference as usual (mode Cash for notes from the drawer).
 - **Foreign notes are kept out of the drawer count.** The till records a
