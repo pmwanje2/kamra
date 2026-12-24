@@ -4588,7 +4588,9 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	in_house = frappe.db.count("Reservation", {"group_booking": gb.name,
 	                                           "status": "Checked In"})
 	out["difference"] = None
-	if not out["closed"] and balance and locked.status == "Open":
+	# A repeat that runs beside the first request may not see its receipt yet. The first one then reports what is left.
+	current = not replay or locked.modified == frappe.db.get_value("Folio", folio, "modified")
+	if current and not out["closed"] and balance and locked.status == "Open":
 		# The desk clears conversion rounding with clear_settlement_difference, then closes the bill.
 		from kamra.settlement_difference import preview
 		view = preview(frappe.get_doc("Folio", folio))
