@@ -12,7 +12,7 @@ import frappe
 from kamra import api, folio
 from kamra.authz import require_roles
 from kamra.fixed_charges import booked_upsell_totals
-from kamra.folio import _security_deposit_row_ids, _typed_advance_total
+from kamra.folio import _security_deposit_row_ids, _typed_advance_total, without_cancelled_refunds
 from kamra.ledger import _money, round_money
 
 
@@ -31,7 +31,7 @@ def _receipts(reservation):
 	receipts = [row for row in rows if row.name not in security_ids and row.refund_of not in security_ids]
 	received = sum((_money(row.amount) for row in receipts), Decimal(0))
 	held = sum((_money(row.amount) for row in rows), Decimal(0)) - received
-	advance = _typed_advance_total(receipts)
+	advance = _typed_advance_total(without_cancelled_refunds(receipts))
 	return advance, received - advance, held
 
 

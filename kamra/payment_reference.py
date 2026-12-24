@@ -217,12 +217,10 @@ def _confirmed(reason) -> str:
 
 def _active(rows, property):
 	"""The receipts on one folio that still hold money, each with its reference."""
-	from kamra.folio import _security_deposit_row_ids
+	from kamra.folio import _security_deposit_row_ids, without_cancelled_refunds
 	from kamra.payment_transfers import _remaining_transferable
 
-	restored = {row.get("reversal_of") for row in rows if flt(row.amount) > 0} - {None, ""}
-	rows = [row for row in rows if not (flt(row.amount) > 0 and row.get("reversal_of"))
-	        and not (flt(row.amount) < 0 and row.get("payment_entry") in restored)]
+	rows = without_cancelled_refunds(rows)
 	folio = frappe._dict(name=rows[0].parent if rows else None, payments=rows)
 	left = {row.name: _remaining_transferable(folio, row, 3) for row in rows if flt(row.amount) > 0}
 	deposits = None

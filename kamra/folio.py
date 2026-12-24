@@ -105,6 +105,18 @@ def _security_deposit_row_ids(folio) -> set[int]:
 	return sec_idx
 
 
+def without_cancelled_refunds(payments):
+	"""The payments without each refund the ERP cancelled and the line that cancelled it. The money is
+	back on the receipt, as if it had never been returned. The ERP cancels a payment entry as a whole, so
+	both lines have the same amount."""
+	def key(row):
+		amount = float(row.amount or 0)
+		return row.get("payment_entry" if amount < 0 else "reversal_of"), round(abs(amount), 9)
+
+	restored = {key(p) for p in payments if float(p.amount or 0) > 0 and p.get("reversal_of")}
+	return [p for p in payments if key(p) not in restored]
+
+
 def _legacy_payment_balances(payments, allocations):
 	"""Unrefunded Deposit credits on untyped receipts, oldest first."""
 	from kamra.ledger import _money, deposit_receipt_credits
@@ -234,6 +246,7 @@ def reservation_advance_position(reservation, property, legacy_basis, *, changed
 			p for i, p in enumerate(doc.payments)
 			if i not in security_rows and p.get("mode") != "Company Credit"
 		)
+	payments = without_cancelled_refunds(payments)
 
 	has_typed_advance = any(p.get("payment_kind") == "Advance" and _money(p.amount) > 0 for p in payments)
 	collected = sum((_money(p.amount) for p in payments), Decimal(0))

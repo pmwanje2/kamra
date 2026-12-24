@@ -33,9 +33,13 @@ def _read_folio(name, lock=False):
 
 def _closing_reversal(doc, row, originals):
 	"""Return the row that extinguished the original home-currency amount."""
+	from kamra.folio import without_cancelled_refunds
+
 	remaining = abs(_money(row.amount))
+	standing = {p.name for p in without_cancelled_refunds(doc.payments)}
 	for other in doc.payments:
-		if other is row or (other.get("refund_of") not in originals and other.get("reversal_of") not in originals):
+		refund = other.get("refund_of") in originals and other.name in standing
+		if other is row or not (refund or other.get("reversal_of") in originals):
 			continue
 		amount = abs(_money(other.amount))
 		if amount:

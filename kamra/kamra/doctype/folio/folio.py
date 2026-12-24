@@ -100,7 +100,7 @@ class Folio(Document):
 		# Native cancellations append their refund before its ledger reversal.
 		# Document.save locks this folio during its timestamp check.
 		if self.reservation and self.folio_type != "Group" and any(
-			p.payment_kind in ("Advance", "Refund") and p.is_new() for p in self.payments or ()
+			(p.payment_kind in ("Advance", "Refund") or p.get("reversal_of")) and p.is_new() for p in self.payments or ()
 		):
 			from kamra.folio import lock_guest_deposit_windows
 			lock_guest_deposit_windows(self.reservation)
@@ -120,7 +120,8 @@ class Folio(Document):
 		previous = self.get_doc_before_save()
 		existing = {p.name for p in previous.payments} if previous else set()
 		new_rows = [p for p in self.payments if p.name not in existing]
-		linked_return = any(p.payment_kind == "Refund" and (p.get("refund_of") or p.get("reversal_of"))
+		# The ERP cancels a refund with a positive line, which puts the money back.
+		linked_return = any(p.get("reversal_of") or (p.payment_kind == "Refund" and p.get("refund_of"))
 		                    for p in new_rows)
 		advances = [p for p in self.payments if p.payment_kind == "Advance" and flt(p.amount) > 0]
 		new_receipt = any(p.name not in existing and not p.get("transferred_from") for p in advances)
