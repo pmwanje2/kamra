@@ -1,5 +1,5 @@
 import { SettlementPreview, useSettlementQuote } from "./SettlementPreview"
-import TenderPicker, { TenderInput, resolveTender, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
+import TenderPicker, { TenderInput, resolveTender, takesExact, tenderAmount, tenderModes, tenderReady, useTenderRates } from "./TenderPicker"
 /*  Take a deposit on a booking before arrival (#114): record it as paid at
     the desk, or send the guest a payment link. Either way it lands on the
     guest folio as an Advance, so the balance at check-in is right. Used in
@@ -195,7 +195,9 @@ export default function DepositPanel(props: {
   const payCurrency = tender.currency
   const foreign = mode === "record" && !!payCurrency && payCurrency !== loc.currency
   const paymentReady = tenderReady(tender, loc.currency, settlementRates)
-  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount), { reservation: props.reservation })
+  const [error, setError] = useState<string | null>(null)
+  const fx = useSettlementQuote(property, foreign && paymentReady ? payCurrency : "", Number(amount),
+    { reservation: props.reservation, refusal: error })
   const settlementDecimals = fx?.quote?.home_decimals ?? deposit.home_decimals
   const homeDecimals = Math.max(
     moneyDigits(loc.currency, settlementDecimals ?? loc.decimals ?? decimals[loc.currency]),
@@ -207,7 +209,6 @@ export default function DepositPanel(props: {
   // one key per "Take advance": a retry after a lost response replays
   const [advKey, setAdvKey] = useState(newIdempotencyKey)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [link, setLink] = useState<{ url: string; message: string; test_mode: boolean } | null>(
     null,
   )
@@ -223,11 +224,11 @@ export default function DepositPanel(props: {
     setAmount(String(deposit.due || ""))
   }
 
-  function fullAmount(currency: string) {
+  function fullAmount(currency: string, payMode = tender.mode) {
     // FX coverage uses the ledger's rounding even if an earlier payment has more digits.
     const places = currency === loc.currency || settlementDecimals === undefined
       ? decimals : { ...decimals, [loc.currency]: settlementDecimals }
-    return tenderAmount(deposit.due, currency, loc.currency, settlementRates, places)
+    return tenderAmount(deposit.due, currency, loc.currency, settlementRates, places, takesExact(loc, payMode))
   }
 
   async function record() {
@@ -383,7 +384,7 @@ export default function DepositPanel(props: {
           {mode === "record" && <TenderPicker home={loc.currency} chosen={tender} modes={modes} rates={settlementRates} rateDetails={rateDetails}
             onChange={(choice) => {
               setRequested(choice)
-              if (choice.currency !== payCurrency) setAmount(fullAmount(choice.currency))
+              if (choice.currency !== payCurrency || amount === fullAmount(payCurrency)) setAmount(fullAmount(choice.currency, choice.mode))
             }} />}
           <TenderInput currency={mode === "record" ? payCurrency : loc.currency} value={amount}
             decimals={decimals[mode === "record" ? payCurrency : loc.currency]}

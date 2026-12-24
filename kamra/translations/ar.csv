@@ -3477,3 +3477,7 @@ Tax breakdown could not be determined.,تعذّر تحديد التفصيل ال
 Tax breakdown response omitted charge {0}.,أغفلت استجابة التفصيل الضريبي الرسم {0}.
 "Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",لا يمكن تصحيح رسوم نقطة بيع المنفذ على كشف حساب الفندق. أرجع الفاتورة في نقطة بيع المنفذ، أو سجّل خصم تسوية على كشف الحساب.
 "Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",لا يمكن إلغاء رسوم نقطة بيع المنفذ على كشف حساب الفندق. أرجع الفاتورة في نقطة بيع المنفذ، أو سجّل خصم تسوية على كشف الحساب.
+Enter the amount taken in {0}.,أدخل المبلغ المستلم بعملة {0}.
+"KMR-FX-004: {0} cannot be charged in {1} yet. It needs an enabled payment method with a settlement account in {1}. Finance adds it under Payment Methods. Until then, charge the card in {2}. Nothing was recorded.",KMR-FX-004: لا يمكن بعد تحصيل {0} بعملة {1}. يلزم وجود طريقة دفع مفعّلة لها حساب تسوية بعملة {1}. يضيفها القسم المالي ضمن طرق الدفع. حتى ذلك الحين، حصّل البطاقة بعملة {2}. لم يُسجَّل شيء.
+KMR-FX-004: {0} is charged in {1} at this property. Take {2} as cash or a bank transfer. Nothing was recorded.,KMR-FX-004: يتم تحصيل {0} بعملة {1} في هذه المنشأة. استلم {2} نقدًا أو بتحويل مصرفي. لم يُسجَّل شيء.
+KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recorded.,KMR-FX-004: لا يتم تحصيل {0} بعملة {1} هنا. اختر {2} لذلك. لم يُسجَّل شيء.

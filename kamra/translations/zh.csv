@@ -2658,3 +2658,7 @@ Tax breakdown could not be determined.,无法确定税额明细。
 Tax breakdown response omitted charge {0}.,税额明细响应遗漏了费用 {0}。
 "Outlet POS charges can't be corrected on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",营业点 POS 费用不能在酒店客账上更正。请在营业点收银系统中办理退单，或在客账上录入减免。
 "Outlet POS charges can't be voided on the hotel folio. Return the check at the outlet point of sale, or post a folio allowance.",营业点 POS 费用不能在酒店客账上作废。请在营业点收银系统中办理退单，或在客账上录入减免。
+Enter the amount taken in {0}.,请输入以 {0} 收取的金额。
+"KMR-FX-004: {0} cannot be charged in {1} yet. It needs an enabled payment method with a settlement account in {1}. Finance adds it under Payment Methods. Until then, charge the card in {2}. Nothing was recorded.",KMR-FX-004：{0} 目前还不能以 {1} 收款。需要一个已启用且结算账户为 {1} 的支付方式，由财务在“支付方式”中添加。在此之前，请以 {2} 刷卡。未登记任何内容。
+KMR-FX-004: {0} is charged in {1} at this property. Take {2} as cash or a bank transfer. Nothing was recorded.,KMR-FX-004：本酒店的 {0} 以 {1} 收款。请以现金或银行转账收取 {2}。未登记任何内容。
+KMR-FX-004: {0} is not charged in {1} here. Choose {2} for it. Nothing was recorded.,KMR-FX-004：此处的 {0} 不以 {1} 收款。请改选 {2}。未登记任何内容。

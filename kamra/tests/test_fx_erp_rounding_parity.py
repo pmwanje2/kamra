@@ -11,7 +11,7 @@ minor unit under every `System Settings.rounding_method`:
 - "Banker's Rounding" (true half-even at every precision)
 - "Commercial Rounding" (round half away from zero)
 
-Also verifies that `home_to_fx` (`ROUND_UP`, R2 display rule) remains untouched.
+Also verifies that `home_to_fx`, the amount a bill shows, is the nearest amount under every method.
 Runs both siteless (`python3 -m unittest`) and inside a Frappe bench.
 """
 
@@ -616,16 +616,17 @@ class TestFxErpRoundingParitySiteless(unittest.TestCase):
 			"HSP-CASHIER-FX-AMOUNT must accept Kamra's quoted home amount",
 		)
 
-	def test_home_to_fx_still_rounds_up_regression(self):
-		"""Regression: home_to_fx keeps ROUND_UP regardless of System Settings.rounding_method."""
+	def test_home_to_fx_shows_the_nearest_amount(self):
+		"""A bill shows what a card is charged, regardless of System Settings.rounding_method."""
 		for method in ROUNDING_METHODS:
 			self.rounding_method = method
 			with self.subTest(method=method):
-				self.assertEqual(self.ns["home_to_fx"](1000, 83.10), 12.04)
+				self.assertEqual(self.ns["home_to_fx"](1000, 83.10), 12.03)
 				self.assertEqual(self.ns["home_to_fx"](209922, 4198.45, 2), 50.0)
-				self.assertEqual(self.ns["home_to_fx"](209923, 4198.45, 2), 50.01)
+				self.assertEqual(self.ns["home_to_fx"](209923, 4198.45, 2), 50.0)
 				self.assertEqual(self.ns["home_to_fx"](41984, 4198.45, 2), 10.0)
-				self.assertEqual(self.ns["home_to_fx"](41985, 4198.45, 2), 10.01)
+				self.assertEqual(self.ns["home_to_fx"](41985, 4198.45, 2), 10.0)
+				self.assertEqual(self.ns["home_to_fx"](42006, 4198.45, 2), 10.01)
 
 
 try:
@@ -756,12 +757,12 @@ if _real_frappe is not None:
 					refund_doc = _real_frappe.get_doc("Folio Payment", refunded["refund"])
 					self.assertEqual(refund_doc.amount, -expected)
 
-		def test_home_to_fx_unchanged_under_all_rounding_methods(self):
+		def test_home_to_fx_is_the_same_under_all_rounding_methods(self):
 			for method in ROUNDING_METHODS:
 				self._set_rounding_method(method)
-				self.assertEqual(_kamra_ledger.home_to_fx(1000, 83.10), 12.04)
+				self.assertEqual(_kamra_ledger.home_to_fx(1000, 83.10), 12.03)
 				self.assertEqual(_kamra_ledger.home_to_fx(209922, 4198.45, 2), 50.0)
-				self.assertEqual(_kamra_ledger.home_to_fx(209923, 4198.45, 2), 50.01)
+				self.assertEqual(_kamra_ledger.home_to_fx(209923, 4198.45, 2), 50.0)
 
 
 if __name__ == "__main__":

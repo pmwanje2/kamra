@@ -5,11 +5,13 @@
     server call; cashier PIN is checked where money or holds move. */
 
 import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
+import TenderCurrency, { useTenderCurrency } from "./TenderCurrency"
+import { SettlementPreview } from "./SettlementPreview"
 import { PendingRequest, type RefundOptions } from "./CheckoutRefund"
 import { receiptPath } from "../lib/routing"
 import { useState } from "react"
 import { CreditCard, ShieldCheck } from "lucide-react"
-import { call, newIdempotencyKey } from "../lib/api"
+import { call, getCurrentProperty, newIdempotencyKey } from "../lib/api"
 import { useAuth } from "../lib/auth"
 import { serverError } from "../lib/resource"
 import { useCashierAuth } from "../lib/cashierAuth"
@@ -44,6 +46,8 @@ export interface SecurityDepositState {
   folio: string | null
   folio_credit: number
   refund_lane?: "native" | "legacy"
+  /** a deposit can be taken, and refunded, in another currency than the hotel's */
+  foreign_currency?: boolean
   refund_options?: RefundOptions | null
   refund_policy?: { limit: number; approver_role: string; within_limit: boolean } | null
   preauth_hold?: string | null
@@ -159,9 +163,16 @@ export default function SecurityDepositPanel(props: {
   const [mode, setMode] = useState<Mode | null>(null)
   const [amount, setAmount] = useState("")
   const [requestedMode, setPayMode] = useState("")
-  const payMode = (mode === "refund" ? refundModes : modes).includes(requestedMode)
-    ? requestedMode
-    : (mode === "refund" ? refundModes[0] : modes[0]) ?? ""
+  const [requestedCurrency, setPayCurrency] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  // the server says when a deposit can be refunded in the currency it was taken in
+  const collectTender = useTenderCurrency(mode === "collect" ? props.property ?? getCurrentProperty() : "", loc,
+    { mode: requestedMode, currency: requestedCurrency, amount },
+    { balance: Number(d.due || d.policy_amount || 0), homeOnly: !d.foreign_currency, reservation: props.reservation, refusal: error })
+  const collectForeign = mode === "collect" && collectTender.foreign
+  const payMode = mode !== "refund" ? collectTender.mode
+    : refundModes.includes(requestedMode) ? requestedMode : refundModes[0] ?? ""
+  const payModes = mode === "refund" ? refundModes : collectTender.modes.map((item) => item.mode)
   const [reasonCode, setReasonCode] = useState("")
   const [refundLaneChoice, setRefundLaneChoice] = useState<"desk" | "treasury">("desk")
   const [text, setText] = useState("")
@@ -176,7 +187,6 @@ export default function SecurityDepositPanel(props: {
     (newCaptureDraft?.deposit === d ? newCaptureDraft.name : null)
   const [refundNotice, setRefundNotice] = useState<{ deposit: SecurityDepositState; message: string } | null>(null)
   const activeRefundNotice = refundNotice?.deposit === d ? refundNotice.message : null
-  const [error, setError] = useState<string | null>(null)
   // one key per Collect / native Refund press; reused on retry (#550)
   const [collectKey, setCollectKey] = useState(newIdempotencyKey)
   const [refundKey, setRefundKey] = useState(newIdempotencyKey)
@@ -225,7 +235,11 @@ export default function SecurityDepositPanel(props: {
     setCardBrand("")
     setCardLast4("")
     setExpiresOn("")
-    if (m === "collect") setAmount(String(d.due || d.policy_amount || ""))
+    if (m === "collect") {
+      setPayMode("")
+      setPayCurrency("")
+      setAmount(String(d.due || d.policy_amount || ""))
+    }
     if (m === "authorize") {
       setAmount(String(d.due || d.policy_amount || ""))
       setExpiresOn(defaultExpiryLocal())
@@ -245,6 +259,13 @@ export default function SecurityDepositPanel(props: {
         if (lastCollectedMode && modes.includes(lastCollectedMode)) setPayMode(lastCollectedMode)
       }
     }
+  }
+
+  function chooseCollect(m: string, code?: string) {
+    const next = collectTender.choose(m, code)
+    setPayMode(next.mode)
+    setPayCurrency(next.currency)
+    if (next.currency !== collectTender.currency) setAmount(collectTender.fullAmount(next.currency))
   }
 
   const last4Trimmed = cardLast4.trim()
@@ -287,7 +308,7 @@ export default function SecurityDepositPanel(props: {
           method = "kamra.api.collect_security_deposit"
           Object.assign(args, {
             amount: Number(amount),
-            mode: payMode,
+            ...collectTender.args,
             reference: text.trim() || undefined,
             idempotency_key: collectKey,
           })
@@ -425,10 +446,10 @@ export default function SecurityDepositPanel(props: {
                 ? !pendingCapture && amt > 0 && amt <= maxCapture + eps && text.trim().length > 0
                 : mode === "release"
                   ? true
-                  : amt > 0)
+                  : amt > 0 && (!collectForeign || collectTender.ready))
 
   const label: Record<Mode, string> = {
-    collect: t("Collect {amt}", { amt: fmt(amt) }),
+    collect: t("Collect {amt}", { amt: collectForeign ? `${collectTender.currency} ${amount}` : fmt(amt) }),
     waive: t("Waive deposit"),
     withhold: t("Withhold {amt}", { amt: fmt(amt) }),
     refund: isNativeRefund
@@ -673,8 +694,8 @@ export default function SecurityDepositPanel(props: {
                 type="number"
                 name="preauth_amount"
                 min={0}
-                step={step}
-                inputMode={digits === 0 ? "numeric" : "decimal"}
+                step={collectForeign ? collectTender.step : step}
+                inputMode={digits === 0 && !collectForeign ? "numeric" : "decimal"}
                 className={inputCls}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
@@ -755,14 +776,15 @@ export default function SecurityDepositPanel(props: {
 
           {(mode === "collect" || mode === "refund") && (
             <div role="radiogroup" aria-label={t("Payment mode")} className="flex flex-wrap gap-2">
-              {(mode === "refund" ? refundModes : modes).map((m) => (
+              {payModes.map((m) => (
                 <button
                   key={m}
                   type="button"
                   role="radio"
                   aria-checked={payMode === m}
                   onClick={() => {
-                    setPayMode(m)
+                    if (mode === "collect") chooseCollect(m)
+                    else setPayMode(m)
                     setReasonCode("")
                   }}
                   className={
@@ -778,7 +800,11 @@ export default function SecurityDepositPanel(props: {
             </div>
           )}
 
-          {(mode === "collect" || mode === "refund") && !(mode === "refund" ? refundModes : modes).length && <NoPaymentMethods currency={loc.currency} />}
+          {mode === "collect" && <TenderCurrency {...collectTender} className={inputCls}
+            onChange={(code) => chooseCollect(collectTender.mode, code)} />}
+          {collectForeign && <SettlementPreview result={collectTender.result} amount={amt} balance={d.due} decimals={collectTender.decimals} />}
+
+          {(mode === "collect" || mode === "refund") && !payModes.length && <NoPaymentMethods currency={loc.currency} />}
 
           {mode === "refund" && isNativeRefund && isCrossTenderRefund && (
             <div className="space-y-2 rounded-lg border border-warning-line bg-warning-subtle px-3 py-2 text-xs text-warning-ink">

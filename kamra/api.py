@@ -1132,17 +1132,19 @@ def security_deposit(reservation: str):
 def collect_security_deposit(reservation: str, amount: float,
                              mode: str = "Cash", reference: str | None = None,
                              pin: str | None = None,
-                             idempotency_key: str | None = None):
+                             idempotency_key: str | None = None,
+                             currency: str | None = None, quote_id: str | None = None):
 	"""Take a refundable security deposit (villas: the damage deposit). Lands
 	on the guest folio as a Security Deposit payment and in the Deposit
 	ledger - a liability held for the guest, never revenue. Cashier PIN and
-	open till as for any payment.
+	open till as for any payment. `currency` is the money taken, where the
+	deposit refund can return it in the same currency.
 
 	Pass idempotency_key (one per Collect press): a retry with the same key
 	returns the first result instead of posting again."""
 	from kamra.deposit import collect_deposit
 	return collect_deposit(reservation, amount, mode=mode, reference=reference,
-	                       pin=pin, idempotency_key=idempotency_key)
+	                       pin=pin, idempotency_key=idempotency_key, currency=currency, quote_id=quote_id)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -2013,8 +2015,9 @@ def add_folio_payment(folio: str, mode: str, amount: float,
 	refund_folio_payment so they can never be entered by accident.
 
 	currency: leave out (or pass the home currency) for a normal payment.
-	A foreign code means `amount` is the foreign money received (cash or a
-	bank transfer); the server converts it at the published settlement rate, posts the
+	A foreign code means `amount` is the foreign money received (cash, a bank
+	transfer, or a card with a settlement account in that currency); the server
+	converts it at the published settlement rate, posts the
 	home amount and keeps the foreign amount and rate on the row.
 	A retry with the same idempotency_key returns the folio without
 	posting again."""
@@ -2061,7 +2064,7 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 	assert_no_blocking_alerts(
 		"Cashier", doc.property, reservation=doc.reservation, guest=doc.guest
 	)
-	from kamra.localization import FOREIGN_CURRENCY_TENDER_TYPES, assert_payment_mode
+	from kamra.localization import assert_payment_mode
 	from kamra.masters import payment_tender_type
 	assert_payment_mode(doc.property, mode, currency)
 	from kamra.business_date import get_business_date
@@ -2080,12 +2083,11 @@ def _post_folio_payment(doc, mode, amount, reference, kind, currency, key, quote
 		if not foreign:
 			frappe.throw(_("Foreign Cash needs the currency of the notes received."))
 	if foreign:
-		if tender not in FOREIGN_CURRENCY_TENDER_TYPES:
-			frappe.throw("Foreign currency is taken as Cash or Bank Transfer "
-			             "only. A card is charged in the hotel's currency.")
 		if kind == "Security Deposit":
-			frappe.throw("Take a security deposit in the hotel's currency: "
-			             "it is refunded in that currency.")
+			from kamra.refunds import foreign_deposit_ready
+			if not foreign_deposit_ready():
+				frappe.throw("Take a security deposit in the hotel's currency: "
+				             "it is refunded in that currency.")
 		r = payment_rate(doc.property, currency, amount, folio=doc.name, mode=mode)
 		if quote_id and quote_id != r["quote_id"]:
 			frappe.throw("HSP-CASHIER-FX-RATE: The published rate changed. Refresh the preview and confirm again.")
@@ -2168,8 +2170,8 @@ def add_folio_payments(payments, pin: str | None = None):
 	"""Record several payments in one request: one guest settling a bill
 	part by cash, part by card, part by UPI.
 
-	`payments` is a list of {folio, mode, amount, reference?, kind?,
-	idempotency_key?}. Each row is posted exactly as add_folio_payment
+	`payments` is a list of {folio, mode, amount, currency?, quote_id?,
+	reference?, kind?, idempotency_key?}. Each row is posted exactly as add_folio_payment
 	posts it (till, ledger, activity log), and all rows share one
 	transaction, so if any row is refused none is kept and the folio is
 	never left half-paid. Returns the folios touched and how many rows
@@ -2200,7 +2202,7 @@ def add_folio_payments(payments, pin: str | None = None):
 				row["folio"], row["mode"], float(row["amount"]),
 				reference=(row.get("reference") or "").strip() or None,
 				pin=pin, kind=row.get("kind") or "Payment",
-				currency=row.get("currency"),
+				currency=row.get("currency"), quote_id=row.get("quote_id"),
 				idempotency_key=row.get("idempotency_key"),
 			)
 			if posted.get("idempotent_replay"):
@@ -4527,13 +4529,15 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
                       amount: float | None = None, to_city_ledger: int = 0,
                       reference: str | None = None, pin: str | None = None,
                       credit_override_reason: str | None = None,
-                      window_no: int | None = None, idempotency_key: str | None = None):
+                      window_no: int | None = None, idempotency_key: str | None = None,
+                      currency: str | None = None, quote_id: str | None = None):
 	"""Settle the group's master bill: take a payment on it (`mode`, and
-	`amount`, default the whole balance) or, for a group whose company has
+	`amount`, default the whole balance; required when `currency` is foreign) or, for a group whose company has
 	credit, move the balance to the city ledger. Pass `window_no` (1-8) to
 	target a specific group window; when omitted, prefers open Window 1 then
 	the lowest open window. The bill closes (and is invoiced) once nothing is
-	left on it. Allowed while rooms are still in house: the reply warns, and
+	left on it. What only conversion left on it comes back as `difference`: clear
+	it, then call this again without a payment to close the bill. Allowed while rooms are still in house: the reply warns, and
 	their later charges open a new group bill."""
 	gb, locked, key, replay = _lock_group_settlement(
 		group_booking, window_no, None if int(to_city_ledger or 0) else idempotency_key,
@@ -4559,7 +4563,11 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 	elif balance > eps:
 		if not mode:
 			frappe.throw(_("Choose how the group bill is paid."))
-		posted = add_folio_payment(folio, mode, flt(amount) or balance, reference=reference, pin=pin, idempotency_key=key)
+		from kamra.ledger import home_currency
+		if not flt(amount) and (currency or "").strip().upper() not in ("", home_currency(gb.property)):
+			frappe.throw(_("Enter the amount taken in {0}.").format(currency))
+		posted = add_folio_payment(folio, mode, flt(amount) or balance, reference=reference, pin=pin,
+		                           idempotency_key=key, currency=currency, quote_id=quote_id)
 		if frappe.has_permission("Folio", "read", doc=locked):
 			payment = next(p for p in posted["payments"] if p.get("idempotency_key") == key) if key else posted["payments"][-1]
 			rows.append(dict(folio=folio, payment=payment["name"], kind=payment["payment_kind"]))
@@ -4579,6 +4587,15 @@ def settle_group_bill(group_booking: str, mode: str | None = None,
 		out["closed"] = True
 	in_house = frappe.db.count("Reservation", {"group_booking": gb.name,
 	                                           "status": "Checked In"})
+	out["difference"] = None
+	# A repeat that runs beside the first request may not see its receipt yet. The first one then reports what is left.
+	current = not replay or locked.modified == frappe.db.get_value("Folio", folio, "modified")
+	if current and not out["closed"] and balance and locked.status == "Open":
+		# The desk clears conversion rounding with clear_settlement_difference, then closes the bill.
+		from kamra.settlement_difference import preview
+		view = preview(frappe.get_doc("Folio", folio))
+		if view["reason"] == "translation_rounding":
+			out["difference"] = view
 	if in_house and out["closed"]:
 		out["warning"] = _("{0} room(s) of the group are still in house. "
 		                   "Their new charges open a new group bill.").format(in_house)

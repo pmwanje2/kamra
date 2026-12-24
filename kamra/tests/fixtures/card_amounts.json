@@ -1,0 +1,11 @@
+[
+  {"home": "UGX", "due": 235250, "currency": "USD", "rate": 3700, "amount": 63.58, "posted": 235246},
+  {"home": "UGX", "due": 235280, "currency": "USD", "rate": 3700, "amount": 63.59, "posted": 235283},
+  {"home": "UGX", "due": 3742, "currency": "USD", "rate": 3760.5, "amount": 1, "posted": 3760},
+  {"home": "UGX", "due": 57, "currency": "USD", "rate": 3800, "amount": 0.02, "posted": 76},
+  {"home": "UGX", "due": 1000000, "currency": "EUR", "rate": 4025.75, "amount": 248.4, "posted": 999996},
+  {"home": "UGX", "due": 100000, "currency": "JPY", "rate": 24.5, "amount": 4082, "posted": 100009},
+  {"home": "UGX", "due": 1020, "currency": "JPY", "rate": 24, "amount": 43, "posted": 1032},
+  {"home": "UGX", "due": 100006, "currency": "KWD", "rate": 12000, "amount": 8.334, "posted": 100008},
+  {"home": "UGX", "due": 100000, "currency": "KWD", "rate": 12000, "amount": 8.333, "posted": 99996}
+]

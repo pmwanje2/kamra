@@ -1,4 +1,6 @@
-import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
+import { NoPaymentMethods } from "./TenderPicker"
+import TenderCurrency, { useTenderCurrency } from "./TenderCurrency"
+import { SettlementPreview } from "./SettlementPreview"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Plus, Star, Trash2 } from "lucide-react"
@@ -14,6 +16,7 @@ import {
 } from "../lib/api"
 import { useRealtime } from "../lib/realtime"
 import { serverError, type Row } from "../lib/resource"
+import { clearSettlementDifference, type SettlementDifference } from "../lib/settlementDifference"
 import LinkedRecords from "./LinkedRecords"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
@@ -184,7 +187,7 @@ export default function GroupControl({
   const [blocks, setBlocks] = useState<BlockDraft[]>([])
   const [cutoff, setCutoff] = useState("")
   const [terms, setTerms] = useState({ attrition_pct: "", deposit_due: "" })
-  const [deposit, setDeposit] = useState<{ amount: string; mode: string } | null>(null)
+  const [deposit, setDeposit] = useState<{ amount?: string; mode: string; currency?: string } | null>(null)
   // one key per Take deposit press; reused on retry (#550)
   const [depositKey, setDepositKey] = useState(newIdempotencyKey)
   const [pick, setPick] = useState({ room_type: "", guest_name: "", phone: "" })
@@ -194,7 +197,7 @@ export default function GroupControl({
     setCompSupervisor("")
     setCompPin("")
   }, [name])
-  const [settle, setSettle] = useState<{ mode: string; amount: string; cityLedger: boolean; key: string } | null>(null)
+  const [settle, setSettle] = useState<{ mode: string; currency?: string; amount?: string; cityLedger: boolean; key: string } | null>(null)
   const [checkingIn, setCheckingIn] = useState<string | null>(null)
   const [checkingOut, setCheckingOut] = useState<string | null>(null)
   // rooms checked in by the group button that still have steps to finish
@@ -203,9 +206,13 @@ export default function GroupControl({
   const { receipt, posted, prepare, preference, show } = usePostedReceipt(property || null, name)
   const loc = useLocale(property)
   const formatMoney = (n: number) => loc.currency ? fmtMoney(n || 0, loc) : "—"
-  const modes = homeTenderModeNames(loc, loc.currency)
-  const depositMode = deposit && modes.includes(deposit.mode) ? deposit.mode : modes[0] ?? ""
-  const settleMode = settle && modes.includes(settle.mode) ? settle.mode : modes[0] ?? ""
+  const masterFolio = d?.group.name === name ? d.master_folio ?? undefined : undefined
+  const depositDue = d ? roundMoney(Math.max(0, d.money.deposit_due - d.money.deposits), loc.currency, loc.decimals) : 0
+  const settleDue = d?.master_folio_status === "Open" ? Math.max(0, d.master_folio_balance) : 0
+  const noPayment = { mode: "", amount: "" }
+  const depositTender = useTenderCurrency(property, loc, deposit ?? noPayment, { balance: depositDue, folio: masterFolio, refusal: error })
+  const settleTender = useTenderCurrency(property, loc, settle && !settle.cityLedger ? settle : noPayment,
+    { balance: settleDue, folio: masterFolio, refusal: error })
   const { ensureUnlocked, status: cashierPinStatus } = useCashierAuth(property)
   const [names, setNames] = useState<Record<string, { guest_name: string; phone: string }>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -373,35 +380,45 @@ export default function GroupControl({
     })
 
   /** an advance for the whole group, paid into the group bill */
-  function takeDeposit(amount: number, mode: string) {
+  function takeDeposit(amount: number) {
     const pending = prepare()
     return act(async () => {
       const { folio } = await call<{ folio: string }>("kamra.api.group_master_folio", { group_booking: name })
       await call("kamra.api.add_folio_payment", {
-        folio, mode, amount, kind: "Advance", idempotency_key: depositKey,
+        folio, ...depositTender.args, amount, kind: "Advance", idempotency_key: depositKey,
       })
       await posted(folio, depositKey, pending)
       setDepositKey(newIdempotencyKey())
       setDeposit(null)
-      setNotice(translate("Deposit of {v0} received on the group bill.", { v0: formatMoney(amount) }))
+      setNotice(translate("Deposit of {v0} received on the group bill.",
+        { v0: depositTender.foreign ? `${depositTender.currency} ${amount}` : formatMoney(amount) }))
     }, true, pending)
   }
 
   function settleBill() {
     if (!settle) return
     const pending = settle.cityLedger ? null : prepare()
+    // the balance moves with the payment, a repeat must not
+    if (!settle.cityLedger) setSettle({ ...settle, amount: settleTender.amount })
     return act(async () => {
-      const out = await call<{ closed: boolean; invoice_number?: string; warning?: string; rows?: ReceiptRow[] }>(
-        "kamra.api.settle_group_bill", {
-          group_booking: name, idempotency_key: settle.cityLedger ? undefined : settle.key, mode: settle.cityLedger ? null : settleMode,
-          amount: settle.cityLedger ? null : Number(settle.amount) || null, to_city_ledger: settle.cityLedger ? 1 : 0,
-        })
-      const payment = out.rows?.[0]
+      type Settled = { closed: boolean; balance: number; window_no: number; invoice_number?: string; warning?: string
+        rows?: ReceiptRow[]; difference?: SettlementDifference | null }
+      const paid = await call<Settled>("kamra.api.settle_group_bill", {
+        group_booking: name, idempotency_key: settle.cityLedger ? undefined : settle.key, ...(settle.cityLedger ? { mode: null } : settleTender.args),
+        amount: settle.cityLedger ? null : Number(settleTender.amount) || null, to_city_ledger: settle.cityLedger ? 1 : 0,
+      })
+      // A foreign payment can leave a few units of rounding. They are cleared on their own, and then the bill closes.
+      // After a failure here the same button repeats the steps: the payment keeps its key and is not taken again.
+      const rounding = paid.difference
+      if (rounding?.clearable) await clearSettlementDifference(rounding, `${settle.key}:rounding`)
+      const out = !paid.closed && (rounding?.clearable || paid.balance === 0)
+        ? await call<Settled>("kamra.api.settle_group_bill", { group_booking: name, window_no: paid.window_no }) : paid
+      const payment = paid.rows?.[0]
       if (payment && preference) show(payment.folio, payment.payment, preference, pending)
       else pending?.close()
       setSettle(null)
       setNotice([out.closed ? translate("Group bill closed, invoice {v0}.", { v0: out.invoice_number ?? "" }) : "",
-        out.warning ?? ""].filter(Boolean).join(" ") || null)
+        (!out.closed && rounding?.reason_if_not_clearable) || "", out.warning ?? ""].filter(Boolean).join(" ") || null)
     }, true, pending)
   }
 
@@ -484,18 +501,14 @@ export default function GroupControl({
     const due = roundMoney(groupBillDue, loc.currency, loc.decimals)
     setSettle({
       key: newIdempotencyKey(),
-      mode: modes[0] ?? "",
+      mode: "",
       amount: due > eps ? due.toFixed(moneyDigits(loc.currency, loc.decimals)) : "",
       cityLedger: !!g.company,
     })
   }
   const openDeposit = () => {
     setTab("bill")
-    const rem = roundMoney(Math.max(0, d.money.deposit_due - d.money.deposits), loc.currency, loc.decimals)
-    setDeposit({
-      amount: rem > 0 ? String(rem) : "",
-      mode: modes[0] ?? "",
-    })
+    setDeposit({ amount: depositDue > 0 ? String(depositDue) : "", mode: "" })
   }
 
   function saveNames() {
@@ -1457,14 +1470,18 @@ export default function GroupControl({
                   <Button variant="outline" disabled={busy || !loc.currency || g.status === "Cancelled"} onClick={openDeposit}>{translate("Take deposit")}</Button>
                 ) : (
                   <>
-                    <input type="number" min={0} step={step} inputMode="decimal" aria-label={translate("Deposit amount")} className={`${inputSm} w-28`}
-                      value={deposit.amount} onChange={(e) => setDeposit({ ...deposit, amount: e.target.value })} />
-                    <select aria-label={translate("Payment mode")} className={inputSm} value={depositMode}
-                      onChange={(e) => setDeposit({ ...deposit, mode: e.target.value })}>
-                      {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
+                    <input type="number" min={0} step={depositTender.step} inputMode="decimal" aria-label={translate("Deposit amount")} className={`${inputSm} w-28`}
+                      value={depositTender.amount} onChange={(e) => setDeposit({ ...deposit, amount: e.target.value })} />
+                    <select aria-label={translate("Payment mode")} className={inputSm} value={depositTender.mode}
+                      onChange={(e) => setDeposit({ ...deposit, ...depositTender.choose(e.target.value) })}>
+                      {depositTender.modes.map(({ mode }) => <option key={mode} value={mode}>{translate(mode)}</option>)}
                     </select>
-                    {!modes.length && <NoPaymentMethods currency={loc.currency} />}
-                    <Button disabled={busy || !preference || !depositMode || !(Number(deposit.amount) > 0)} onClick={() => takeDeposit(Number(deposit.amount), depositMode)}>
+                    <TenderCurrency {...depositTender} className={inputSm}
+                      onChange={(currency) => setDeposit({ ...deposit, ...depositTender.choose(depositTender.mode, currency) })} />
+                    {!depositTender.modes.length && <NoPaymentMethods currency={loc.currency} />}
+                    {depositTender.foreign && <SettlementPreview result={depositTender.result} amount={Number(depositTender.amount)}
+                      balance={depositDue} decimals={depositTender.decimals} />}
+                    <Button disabled={busy || !preference || !depositTender.ready} onClick={() => takeDeposit(Number(depositTender.amount))}>
                       {translate("Receive")}
                     </Button>
                     <Button variant="outline" onClick={() => setDeposit(null)}>{translate("Cancel")}</Button>
@@ -1503,16 +1520,22 @@ export default function GroupControl({
                   <div className="flex flex-wrap items-center gap-2">
                     {!settle.cityLedger && (
                       <>
-                        <select className={inputSm} value={settleMode} onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), mode: e.target.value })}>
-                          {modes.map((m) => <option key={m} value={m}>{translate(m)}</option>)}
+                        <select aria-label={translate("Payment mode")} className={inputSm} value={settleTender.mode}
+                          onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), ...settleTender.choose(e.target.value) })}>
+                          {settleTender.modes.map(({ mode }) => <option key={mode} value={mode}>{translate(mode)}</option>)}
                         </select>
-                        <input type="number" min={0} step={step} inputMode="decimal" className={`${inputSm} w-32`} value={settle.amount}
+                        <TenderCurrency {...settleTender} className={inputSm}
+                          onChange={(currency) => setSettle({ ...settle, key: newIdempotencyKey(), ...settleTender.choose(settleTender.mode, currency) })} />
+                        <input type="number" min={0} step={settleTender.step} inputMode="decimal" aria-label={translate("Amount")}
+                          className={`${inputSm} w-32`} value={settleTender.amount}
                           onChange={(e) => setSettle({ ...settle, key: newIdempotencyKey(), amount: e.target.value })} />
+                        {settleTender.foreign && <SettlementPreview result={settleTender.result} amount={Number(settleTender.amount)}
+                          balance={settleDue} decimals={settleTender.decimals} />}
                       </>
                     )}
-                    {!settle.cityLedger && !modes.length && <NoPaymentMethods currency={loc.currency} />}
+                    {!settle.cityLedger && !settleTender.modes.length && <NoPaymentMethods currency={loc.currency} />}
                     <Button
-                      disabled={busy || !loc.currency || (!settle.cityLedger && (!settleMode || !preference))}
+                      disabled={busy || !loc.currency || (!settle.cityLedger && (!settleTender.mode || (settleTender.foreign && !settleTender.ready) || !preference))}
                       onClick={settleBill}
                     >{settle.cityLedger ? translate("Send to company") : translate("Collect and close")}</Button>
                     <Button variant="outline" onClick={() => setSettle(null)}>{translate("Cancel")}</Button>

@@ -61,6 +61,33 @@ it("fills the amount using the book rate and requests the corresponding settleme
   await act(async () => usdButton().click())
   expect(rpc).toHaveBeenCalledWith("kamra.ledger.payment_rate", { property: "Hotel", currency: "USD", amount: 100 })
 })
+it("fills the nearest amount again when notes are changed to a card in the same currency", async () => {
+  const original = rpc.getMockImplementation()!
+  rpc.mockImplementation(async (method, args) => {
+    const answer = await original(method, args)
+    if (method.endsWith("property_locale")) return { ...answer, payment_modes: ["Cash", "Card USD"],
+      payment_tender_types: { Cash: "Cash", "Card USD": "Card" },
+      tender_modes: [{ mode: "Cash", currencies: ["UGX", "USD"] }, { mode: "Card USD", currencies: ["USD"] }] }
+    // USD 100.004
+    if (method.endsWith("folio_invoice")) return { ...answer, folio: { ...answer.folio, balance: 419860, grand_total: 419860 } }
+    return answer
+  })
+  await openBill()
+  const press = (label: string) => act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === label)!.click())
+  const amount = () => host.querySelector<HTMLInputElement>('input[aria-label="Amount collected"]')!
+  await press("USD")
+  expect(amount().value).toBe("100.01")
+  await press("Card USD")
+  expect(amount().value).toBe("100")
+  await press("Cash")
+  await press("USD")
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(amount(), "40")
+    amount().dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await press("Card USD")
+  expect(amount().value).toBe("40")
+})
 it("discloses the selected book rate and validity window", async () => {
   await openBill()
   await act(async () => usdButton().click())

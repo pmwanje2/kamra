@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { call } from "../lib/api"
 import { serverError } from "../lib/resource"
 import { currencyText, formatFxRate, tariffDate } from "./ContractTariff"
@@ -19,38 +19,54 @@ type Quote = {
   quote_id: string
 }
 
+type Result = { key: string; quote?: Quote; error?: string }
+
+function askQuote(key: string, args: Record<string, unknown>): Promise<Result> {
+  return call<Quote>("kamra.ledger.payment_rate", args)
+    .then((quote) => !quote?.quote_id || !Number.isFinite(quote.rate) || quote.rate <= 0 ||
+        !quote.currency || !quote.home_currency || !quote.rate_date || !Number.isFinite(quote.home_amount)
+      ? { key, error: t("The stay currency exchange rate is unavailable.") }
+      : { key, quote })
+    .catch((e) => ({ key, error: serverError(e) }))
+}
+
+/** One quote for each payment line in another currency. A new `refusal` asks again: the rate may have changed. */
+export function useSettlementQuotes(property: string, lines: { currency?: string; amount: string; folio?: string }[],
+  refusal?: string | null) {
+  const [results, setResults] = useState<Record<string, Result>>({})
+  const keyOf = ({ currency, amount, folio }: (typeof lines)[number]) =>
+    property && currency && Number(amount) > 0 ? JSON.stringify([property, currency, Number(amount), folio]) : ""
+  const wanted = JSON.stringify([...new Set(lines.map(keyOf).filter(Boolean))].sort())
+  const keys = useMemo(() => JSON.parse(wanted) as string[], [wanted])
+  useEffect(() => {
+    let active = true
+    for (const key of keys) {
+      const [property, currency, amount, folio] = JSON.parse(key)
+      void askQuote(key, { property, currency, amount, ...(folio && { folio }) })
+        .then((result) => { if (active) setResults((known) => ({ ...known, [key]: result })) })
+    }
+    return () => { active = false }
+  }, [keys, refusal])
+  return (line: (typeof lines)[number]) => results[keyOf(line)] as Result | undefined
+}
+
 export function useSettlementQuote(
   property: string,
   currency: string,
   amount: number,
-  { folio, reservation }: { folio?: string; reservation?: string } = {},
+  { folio, reservation, refusal }: { folio?: string; reservation?: string; refusal?: string | null } = {},
 ) {
   const key = JSON.stringify([property, currency, amount, folio, reservation])
-  const [result, setResult] = useState<{
-    key: string
-    quote?: Quote
-    error?: string
-  }>()
+  const [result, setResult] = useState<Result>()
   useEffect(() => {
     if (!currency || !property || !(amount > 0)) return
     let active = true
-    call<Quote>("kamra.ledger.payment_rate", { property, currency, amount, ...(folio && { folio }), ...(reservation && { reservation }) })
-      .then((quote) => {
-        if (!active) return
-        if (!quote?.quote_id || !Number.isFinite(quote.rate) || quote.rate <= 0 ||
-            !quote.currency || !quote.home_currency || !quote.rate_date || !Number.isFinite(quote.home_amount)) {
-          setResult({ key, error: t("The stay currency exchange rate is unavailable.") })
-          return
-        }
-        setResult({ key, quote })
-      })
-      .catch((e) => {
-        if (active) setResult({ key, error: serverError(e) })
-      })
+    void askQuote(key, { property, currency, amount, ...(folio && { folio }), ...(reservation && { reservation }) })
+      .then((next) => { if (active) setResult(next) })
     return () => {
       active = false
     }
-  }, [property, currency, amount, folio, reservation, key])
+  }, [property, currency, amount, folio, reservation, key, refusal])
   return result?.key === key ? result : undefined
 }
 

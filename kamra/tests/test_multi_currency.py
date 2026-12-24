@@ -51,9 +51,9 @@ class MultiCurrencyTestCase(BookRateFixture, AuditTestCase):
 	def test_rounding_rules(self):
 		# half up to the cent on what is posted (float round() gives 2.34)
 		self.assertEqual(ledger.fx_to_home(1, 2.345), 2.35)
-		# the shown foreign figure rounds UP so paying it settles the bill
-		self.assertEqual(ledger.home_to_fx(1000, 83.10), 12.04)
-		self.assertGreaterEqual(ledger.fx_to_home(12.04, 83.10), 1000)
+		# the bill shows what a card is charged: the nearest cent, and the rest is cleared as rounding
+		self.assertEqual(ledger.home_to_fx(1000, 83.10), 12.03)
+		self.assertEqual(ledger.home_to_fx(1000, 83.03), 12.04)
 
 	def test_uganda_mobile_money_posts_to_folio_and_instant_till_bucket(self):
 		make_property(PROP_A, business_date=TODAY, country="Uganda", currency="UGX")
@@ -152,9 +152,10 @@ class MultiCurrencyTestCase(BookRateFixture, AuditTestCase):
 		shown = ledger.folio_in_currency(self.folio, "USD")
 		self.assertEqual(shown["balance"], ledger.home_to_fx(bal, 80))
 		self.assertEqual(shown["home_currency"], "INR")
-		api.add_folio_payment(self.folio, "Cash", shown["balance"], currency="USD")
+		# notes that need change: a cent more than the bill shows
+		api.add_folio_payment(self.folio, "Cash", shown["balance"] + 0.01, currency="USD")
 		change = -frappe.get_doc("Folio", self.folio).balance
-		self.assertTrue(0 <= change < 80 * 0.01 + 0.001, change)
+		self.assertTrue(0 < change < 80 * 0.015 + 0.001, change)
 		if change:
 			api.refund_folio_payment(self.folio, change, "Cash", "Change")
 			self.assertAlmostEqual(frappe.get_doc("Folio", self.folio).balance, 0, places=2)

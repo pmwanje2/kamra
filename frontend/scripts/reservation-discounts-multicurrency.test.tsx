@@ -396,6 +396,31 @@ describe("BookingDialog: Tankhill Walk-In USD 150 - USD 50 = USD 100 & Collect U
     })
   })
 
+  it("fills a walk-in card payment with the nearest amount, as notes fill the next one up", async () => {
+    const answer = rpc.getMockImplementation()!
+    // 612,890 is USD 150.004
+    rpc.mockImplementation(async (method: string, args: Record<string, unknown>) => method === "kamra.api.get_quote"
+      ? { ...await answer(method, args), amount_after_tax: 612_890, contract_summary: null } : answer(method, args))
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <BookingDialog
+            initial={{ walkIn: true, room_type: "STD", room: "STD-101", room_number: "101", guest_name: "Guest One", nights: 1 }}
+            onClose={() => {}}
+            onBooked={() => {}}
+          />
+        </MemoryRouter>,
+      )
+    })
+    await until(() => expect(text()).toContain("Collect UGX 612,890 and continue to check-in"))
+    const inUsd = () => press("USD", byLabel("Tender currency")!)
+    await inUsd()
+    await until(() => expect(text()).toContain("Collect USD 150.01 and continue to check-in"))
+    await press("Card")
+    await inUsd()
+    await until(() => expect(text()).toContain("Collect USD 150.00 and continue to check-in"))
+  })
+
   it("keeps Full amount current and switches to tenderable KWD after selecting a KWD plan", async () => {
     await act(async () => {
       root.render(
