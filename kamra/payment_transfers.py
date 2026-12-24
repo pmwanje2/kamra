@@ -62,11 +62,13 @@ def _assert_open_uninvoiced(folio_doc) -> None:
 
 def _remaining_transferable(src_doc, orig, places: int | None = None) -> Decimal:
 	"""Return recorded receipt credit, optionally rounded to the transfer precision."""
+	from kamra.folio import without_cancelled_refunds
+
 	orig_amt = Decimal(str(orig.amount or 0))
 	orig_pe = orig.get("payment_entry") or None
 	key_prefix = f"PT:{orig.name}:"
 	deductions = Decimal(0)
-	for p in src_doc.get("payments") or []:
+	for p in without_cancelled_refunds(src_doc.get("payments") or []):
 		if p.name == orig.name:
 			continue
 		amt = Decimal(str(p.amount or 0))
