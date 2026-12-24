@@ -170,13 +170,13 @@ class TestPaymentRateTenderableSiteless(unittest.TestCase):
 				return "Foreign Cash"
 			return "Cash"
 
-		def _currency_allows(tender_type, currency, home):
+		def _currency_allows(tender_type, currency, home, *, mapped=False):
 			if currency == home:
 				return tender_type != "Foreign Cash"
-			return tender_type in ("Cash", "Foreign Cash", "Bank Transfer")
+			return tender_type in ("Cash", "Foreign Cash", "Bank Transfer") or (mapped and tender_type == "Card")
 
 		def _matrix_allows(matrix, mode, currency, tender_type, *, property, home):
-			if not _currency_allows(tender_type, currency, home):
+			if not _currency_allows(tender_type, currency, home, mapped=matrix is not None):
 				return False
 			if currency != home and tender_type in ("Cash", "Foreign Cash") and mode in self.tender_types:
 				mapped = foreign_cash_mapping(property, matrix)
@@ -341,11 +341,11 @@ class TestPaymentRateTenderableSiteless(unittest.TestCase):
 		self.assertEqual(fn(self.prop, mode="Foreign Cash"), {"USD"})
 		self.assertEqual(fn(self.prop), {"USD"})
 
-		# Counterexample 2: Card row erroneously lists USD -> posting refuses, so _tender_currencies must too
+		# A card follows its settlement accounts, so a USD card account makes USD tenderable by card
 		self.matrix = [{"mode": "Card", "currencies": ["UGX", "USD"]}]
 		self.allowed_modes = None
-		self.assertEqual(fn(self.prop, mode="Card"), {"UGX"})
-		self.assertEqual(fn(self.prop), {"UGX"})
+		self.assertEqual(fn(self.prop, mode="Card"), {"UGX", "USD"})
+		self.assertEqual(fn(self.prop), {"UGX", "USD"})
 
 	def test_r2_p3_1_grouped_cash_bridge_with_cash_only_cashier_matches_posting(self):
 		"""Opus R2 P3-1: Cash-grouped bridge + cashier allowed only Cash -> USD is NOT tenderable."""

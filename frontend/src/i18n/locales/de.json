@@ -1838,5 +1838,6 @@
   "Above the no-PIN limit — enter your PIN to approve.": "Über dem Limit für Freigaben ohne PIN. Geben Sie zum Freigeben Ihre PIN ein.",
   "You requested this allowance; another manager must approve it.": "Sie haben diesen Nachlass beantragt; eine andere Führungskraft muss ihn freigeben.",
   "Managers approve or reject allowances here or on the guest's bill. Nobody approves their own request.": "Führungskräfte geben Nachlässe hier oder auf der Gastrechnung frei oder lehnen sie ab. Niemand gibt den eigenen Antrag frei.",
-  "Back Office": "Backoffice"
+  "Back Office": "Backoffice",
+  "{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.": "{mode} nimmt nur {home} an. Für {currencies} legt die Finanzabteilung unter Zahlungsmethoden eine Methode {mode} mit einem Verrechnungskonto in dieser Währung an."
 }

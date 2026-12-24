@@ -316,6 +316,7 @@ class TestFxErpRoundingParitySiteless(unittest.TestCase):
 		localization_mod.money_text = lambda prop, amt: f"{self.home_ccy} {amt:,.0f}"
 		localization_mod.tender_modes = lambda prop: None
 		localization_mod.foreign_cash_posting_mode = lambda prop: "Foreign Cash"
+		localization_mod.takes_currency = lambda prop, mode, currency: mode in localization_mod.FOREIGN_CURRENCY_TENDER_TYPES
 		localization_mod._matrix_allows = lambda matrix, mode, currency, tender_type, *, property, home: (
 			(tender_type != "Foreign Cash" if currency == home else tender_type in localization_mod.FOREIGN_CURRENCY_TENDER_TYPES)
 			and (matrix is None or any(row["mode"] == mode and currency in row["currencies"] for row in matrix))

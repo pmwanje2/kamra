@@ -1,7 +1,9 @@
 import { clearSettlementDifference, type SettlementDifference } from "../lib/settlementDifference"
 import CheckoutRefund, { type Capability, type RefundOptions } from "./CheckoutRefund"
 import { CheckoutEmail } from "./BillingOutput"
-import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
+import { homeTenderModeNames, NoPaymentMethods, tenderAmount, useTenderRates } from "./TenderPicker"
+import TenderCurrency, { currencyModes, hasForeignTender } from "./TenderCurrency"
+import { SettlementPreview, useSettlementQuotes } from "./SettlementPreview"
 import { erpPosUrl } from "../lib/erpBooks"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Check, ExternalLink, Lightbulb, Loader2, Printer, TriangleAlert } from "lucide-react"
@@ -14,7 +16,7 @@ import { serverError } from "../lib/resource"
 import { ruleKey, ruleLabel, type BillingRuleRow } from "../lib/billingRules"
 import { usePostedReceipt } from "./DepositPanel"
 import { receiptPath, toFullPath } from "../lib/routing"
-import { useLocale, activeMoneyLocale, fmtAmount, moneyDigits, moneyEps, moneyStep, roundMoney } from "../lib/money"
+import { useLocale, activeMoneyLocale, fmtAmount, moneyDigits, moneyEps, moneyStep, roundMoney, type TenderMode } from "../lib/money"
 import { useT, t as translate, useUILanguage } from "../lib/i18n"
 import { cn } from "../lib/utils"
 import { Button } from "./ui/button"
@@ -378,6 +380,20 @@ export default function CheckOutDialog(props: {
       : previous)
   }
   const [payLines, setPayLines] = useState<PayLine[]>([])
+  // what a line can be collected with; refunds and outlet bills stay in the hotel currency
+  const home = ctx?.currency ?? ""
+  const tenders = home && home === loc.currency ? currencyModes(loc, home) : []
+  const collectable = JSON.stringify(!ctx ? [] : [
+    ...ctx.payment_modes.map(mode => tenders.find(item => item.mode === mode) ?? { mode, currencies: [home] }),
+    ...tenders.filter(({ currencies }) => !currencies.includes(home)),
+  ])
+  const collectModes = useMemo(() => JSON.parse(collectable) as TenderMode[], [collectable])
+  const { today: fxRates, decimals: rateDecimals } = useTenderRates(ctx?.property ?? "",
+    !!ctx?.collect.length && hasForeignTender(collectModes, home))
+  const fxDecimals = { ...loc.currency_decimals, ...rateDecimals }
+  const inCurrency = useRef((amount: number, _currency: string) => String(amount))
+  inCurrency.current = (amount, currency) => tenderAmount(amount, currency, home, fxRates,
+    { ...fxDecimals, ...(ctx?.currency_decimals != null && { [home]: ctx.currency_decimals }) })
   const [refundModes, setRefundModes] = useState<Record<string, string>>({})
   const [refundReason, setRefundReason] = useState("")
   const [discountOn, setDiscountOn] = useState(false)
@@ -439,11 +455,14 @@ export default function CheckOutDialog(props: {
         return [{ id: newIdempotencyKey(), key: newIdempotencyKey(),
           mode: ctx.payment_modes[0], amount: String(due), reference: "" }]
       }
-      return ls.map(line => ({
-        ...line,
-        mode: ctx.payment_modes.includes(line.mode) ? line.mode : "",
-        amount: ls.length === 1 ? String(due) : line.amount,
-      }))
+      return ls.map(line => {
+        const taken = collectModes.find(({ mode }) => mode === line.mode)?.currencies ?? []
+        const currency = line.currency && taken.includes(line.currency) ? line.currency : undefined
+        return {
+          ...line, currency, mode: taken.length ? line.mode : "",
+          amount: ls.length > 1 ? line.amount : currency ? inCurrency.current(due, currency) : String(due),
+        }
+      })
     })
     setRefundModes((prev) => {
       const next: Record<string, string> = {}
@@ -458,7 +477,7 @@ export default function CheckOutDialog(props: {
     setLateDesc((d) => d || t("Late check-out"))
     if (ctx.late_checkout) setLateRate((r) => r || String(ctx.late_checkout?.tax_rate ?? 0))
     if (ctx.late_checkout) setLateAmt((a) => a || lateFeeDefault(ctx.late_checkout))
-  }, [ctx, t])
+  }, [ctx, collectModes, t])
 
   const sym = ctx?.currency_symbol ?? ""
   const eps = moneyEps(ctx?.currency, ctx?.currency_decimals)
@@ -635,15 +654,39 @@ export default function CheckOutDialog(props: {
   )
   const refundTotal = depositRefunds.reduce((s, r) => s + r.amount, 0)
 
-  const splitTotal = splitTotals(payLines, collectTotal, ctx?.currency, ctx?.currency_decimals)
-  const splitIssue = splitProblem(payLines, collectTotal, t, ctx?.currency, ctx?.currency_decimals)
+  const owed = ctx?.collect ?? []
+  // a line in another currency pays one folio, the first one unless the cashier picks another
+  const placedLines = payLines.map(line => line.currency
+    ? { ...line, folio: (owed.find(bill => bill.folio === line.folio) ?? owed[0])?.folio } : line)
+  const quoteOf = useSettlementQuotes(ctx?.property ?? "", placedLines)
+  const lines: PayLine[] = placedLines.map(line => {
+    const quote = line.currency ? quoteOf(line)?.quote : undefined
+    return quote ? { ...line, quote: { ...quote, unit: quote.rate / 10 ** moneyDigits(line.currency, fxDecimals[line.currency!]) } } : line
+  })
+  const splitTotal = splitTotals(lines, owed, ctx?.currency, ctx?.currency_decimals)
+  const splitIssue = splitProblem(lines, owed, t, ctx?.currency, ctx?.currency_decimals)
 
-  const collectReady = !!ctx && preference !== undefined && !splitIssue && payLines.every(line => ctx.payment_modes.includes(line.mode))
+  const collectReady = !!ctx && preference !== undefined && !splitIssue &&
+    lines.every(line => collectModes.some(({ mode }) => mode === line.mode))
   const refundReady = !!ctx && !!depositRefunds.length &&
     depositRefunds.every(r => ctx.payment_modes.includes(refundModes[r.kind + r.folio]))
 
   function updateLine(id: string, patch: Partial<PayLine>) {
     setPayLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)))
+  }
+
+  /** Change how a line is paid. The amount follows when its currency or folio changes. */
+  function chooseTender(line: PayLine, { mode = line.mode, currency = line.currency, folio = line.folio }: Partial<PayLine>) {
+    if (!ctx) return
+    const taken = collectModes.find(item => item.mode === mode)?.currencies ?? []
+    const code = [currency, home, ...taken].find(item => item && taken.includes(item)) ?? home
+    const foreign = code !== home
+    if (code === (line.currency ?? home) && folio === line.folio) return updateLine(line.id, { mode })
+    const others = lines.filter(({ id }) => id !== line.id)
+    const bill = owed.find(item => item.folio === folio) ?? owed[0]
+    const left = Math.min(splitTotals(others, owed, ctx.currency, ctx.currency_decimals).left, ...(foreign && bill
+      ? [splitTotals(others.filter(item => item.currency), [bill], ctx.currency, ctx.currency_decimals).left] : []))
+    updateLine(line.id, { mode, folio, currency: foreign ? code : undefined, amount: left > 0 ? inCurrency.current(left, code) : "" })
   }
 
   function addLine() {
@@ -661,7 +704,7 @@ export default function CheckOutDialog(props: {
 
   function collect() {
     if (!collectReady) return
-    const payments = allocate(payLines, ctx.collect, ctx.currency, ctx.currency_decimals)
+    const payments = allocate(lines, ctx.collect, ctx.currency, ctx.currency_decimals)
     // Reserve the receipt windows on the click, before a cashier PIN or posting can suspend it.
     const tabs = payments.map(() => prepare())
     return run(async () => {
@@ -1658,25 +1701,35 @@ export default function CheckOutDialog(props: {
                     </button>
                   )}
                   <div className="space-y-2">
-                    {payLines.map((l, i) => (
+                    {lines.map((l, i) => (
                       <div key={l.id} className="grid grid-cols-[1fr_7rem_auto] items-end gap-2 sm:grid-cols-[10rem_8rem_1fr_auto]">
                         <label className="block text-xs">
                           <span className="mb-1 block text-muted-ink">{t("Payment mode")}</span>
-                          <select className={inputCls} value={l.mode} onChange={(e) => updateLine(l.id, { mode: e.target.value })}>
+                          <select aria-label={t("Payment mode")} className={inputCls} value={l.mode}
+                            onChange={(e) => chooseTender(l, { mode: e.target.value })}>
                             {!l.mode && <option value="">{t("Select…")}</option>}
-                            {ctx.payment_modes.map((m) => <option key={m} value={m}>{t(m)}</option>)}
+                            {collectModes.map(({ mode }) => <option key={mode} value={mode}>{t(mode)}</option>)}
                           </select>
+                          <TenderCurrency home={home} currency={l.currency ?? home} rates={fxRates}
+                            currencies={collectModes.find(({ mode }) => mode === l.mode)?.currencies ?? []}
+                            className={cn(inputCls, "mt-1")} onChange={(currency) => chooseTender(l, { currency })} />
+                          {l.currency && owed.length > 1 && <select aria-label={t("Folio")} className={cn(inputCls, "mt-1")} value={l.folio}
+                            onChange={(e) => chooseTender(l, { folio: e.target.value })}>
+                            {owed.map((bill) => <option key={bill.folio} value={bill.folio}>
+                              {t("{type} folio", { type: t(bill.folio_type) })} · {fmt(bill.amount)}</option>)}
+                          </select>}
                         </label>
                         <label className="block text-xs">
                           <span className="mb-1 block text-muted-ink">{t("Amount")}</span>
-                          <input className={cn(inputCls, "tabular-nums")} type="number" min="0" step={step} inputMode="decimal"
+                          <input className={cn(inputCls, "tabular-nums")} type="number" min="0" inputMode="decimal"
+                            step={l.currency ? moneyStep(l.currency, fxDecimals[l.currency]) : step}
                             value={l.amount} onChange={(e) => updateLine(l.id, { amount: e.target.value })} />
                         </label>
                         <label className="col-span-2 block text-xs sm:col-span-1">
                           <span className="mb-1 block text-muted-ink">
                             {isCash(l.mode) ? t("Reference (optional)") : t("Reference (required)")}
                           </span>
-                          <input className={inputCls} value={l.reference}
+                          <input aria-label={t("Reference")} aria-required={!isCash(l.mode)} className={inputCls} value={l.reference}
                             onChange={(e) => updateLine(l.id, { reference: e.target.value })} />
                         </label>
                         <button type="button" aria-label={t("Remove payment line")}
@@ -1684,6 +1737,9 @@ export default function CheckOutDialog(props: {
                           disabled={payLines.length < 2} onClick={() => removeLine(l.id)}>
                           &times;<span className="sr-only">{i + 1}</span>
                         </button>
+                        {l.currency && <div className="col-span-full">
+                          <SettlementPreview result={quoteOf(l)} amount={Number(l.amount)} decimals={fxDecimals} />
+                        </div>}
                       </div>
                     ))}
                   </div>

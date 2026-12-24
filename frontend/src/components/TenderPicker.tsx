@@ -32,7 +32,11 @@ type Rate = {
   tenderable?: boolean
 }
 type Rates = { settlement_rates?: Rate[]; tender_rates?: Rate[] }
-type PickerMode = TenderMode & { useForeignCash?: boolean }
+type PickerMode = TenderMode & {
+  useForeignCash?: boolean
+  /** a card with no settlement account in the other currencies this hotel takes */
+  needsAccount?: boolean
+}
 type Choice = { mode: string; currency: string }
 type SettlementRates = Readonly<Record<string, number>>
 
@@ -87,7 +91,8 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
       ? [...currencies.filter((c) => c === home), ...cashCodes]
       : tt === "Foreign Cash"
         ? currencies.filter((c) => c !== home)
-        : tt === "Bank Transfer" || tt === "Cash"
+        // a card charges the currency of its settlement account, which only the posting matrix knows
+        : tt === "Bank Transfer" || tt === "Cash" || (tt === "Card" && !standalone)
           ? currencies
           : currencies.filter((c) => c === home)
     byMode.set(mode, [...(byMode.get(mode) ?? []), ...allowed])
@@ -105,6 +110,7 @@ export function tenderModes(loc: Vocabulary, home: string, paymentLink = false):
       mode,
       currencies: standalone ? codes.filter(c => allowed.includes(c)) : [...new Set(allowed)],
       ...(standalone && mode === "Cash" && cashUsesForeignNotes && byMode.has("Foreign Cash") ? { useForeignCash: true } : {}),
+      ...(!standalone && tenderTypeOf(loc, mode) === "Card" && allowed.every(c => c === home) ? { needsAccount: true } : {}),
     }))
     .filter(({ currencies }) => currencies.length > 0)
 }
@@ -218,6 +224,10 @@ export default function TenderPicker({
   }
   const homeOnly = !fixedCurrency && codes.length === 1 && codes[0] === home
   const foreignCurrencies = [...new Set(modes.flatMap(({ currencies }) => currencies.filter((c) => c !== home)))]
+  const homeOnlyReason = active?.needsAccount
+    ? t("{mode} takes {home} only. To take {currencies}, Finance adds a {mode} method with a settlement account in that currency, under Payment Methods.",
+      { mode: t(chosen.mode), home, currencies: foreignCurrencies.join(", ") })
+    : t("{mode} accepts {currency} only.", { mode: t(chosen.mode), currency: home })
   const displayed = homeOnly ? [home, ...foreignCurrencies] : codes
   const pill = (selected: boolean) => "rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-50 " +
     (selected ? "border-accent-control bg-accent-subtle text-accent-ink" : "border-line bg-surface text-secondary-ink")
@@ -245,7 +255,7 @@ export default function TenderPicker({
             {displayed.map((code) => {
               const wrongMode = homeOnly && code !== home
               const noRate = !fixedCurrency && code !== home && !(rates[code] > 0)
-              const reason = wrongMode ? t("{mode} accepts {currency} only.", { mode: t(chosen.mode), currency: home })
+              const reason = wrongMode ? homeOnlyReason
                 : noRate ? t("No published rate for {currency} on the business date.", { currency: code }) : ""
               return (
                 <button key={code} type="button" aria-pressed={code === chosen.currency}
@@ -273,9 +283,7 @@ export default function TenderPicker({
               })
               : t("{currency} 1 = {home} {rate} · Book rate ({type}) · valid from {from}", disclosure)}
           </p>}
-          {homeOnly && foreignCurrencies.length > 0 && <p className="text-xs">
-            {t("{mode} accepts {currency} only.", { mode: t(chosen.mode), currency: home })}
-          </p>}
+          {homeOnly && foreignCurrencies.length > 0 && <p className="text-xs">{homeOnlyReason}</p>}
           {!homeOnly && !fixedCurrency && codes.filter((code) => code !== home && !(rates[code] > 0)).map((code) =>
             <p key={code} className="text-xs">{t("No published rate for {currency} on the business date.", { currency: code })}</p>
           )}

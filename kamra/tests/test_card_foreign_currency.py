@@ -178,8 +178,9 @@ class TestReturnCardMoney(CardForeignCurrencyCase):
 		boss = ensure_user("ut.card.fx.sup@test.local", ["Finance"])
 		if not frappe.db.exists("Cashier PIN", boss):
 			frappe.get_doc({"doctype": "Cashier PIN", "user": boss, "pin": "8394"}).insert(ignore_permissions=True)
-		return api.correct_folio_payment(folio, row, reason_code="REV-ACCOUNT", reason_note="Typed wrong",
-		                                 idempotency_key=key, supervisor_user=boss, supervisor_pin="8394", **kwargs)
+		category = "Refund" if kwargs["action_type"] == "partial_refund" else "Payment Reversal"
+		return api.correct_folio_payment(folio, row, reason_code=ledger.list_reason_codes(category)[0].code,
+		                                 reason_note="Typed wrong", idempotency_key=key, supervisor_user=boss, supervisor_pin="8394", **kwargs)
 
 	def test_correction_keeps_the_currency_the_card_was_charged_in(self):
 		folio = self.folio()

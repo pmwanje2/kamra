@@ -4,7 +4,9 @@
     advance_ticket, post_stay_charge (billing rules pick the folio) and
     add_folio_payment (cashier PIN and open till rules). */
 
-import { homeTenderModeNames, NoPaymentMethods } from "./TenderPicker"
+import { NoPaymentMethods } from "./TenderPicker"
+import TenderCurrency, { useTenderCurrency } from "./TenderCurrency"
+import { SettlementPreview } from "./SettlementPreview"
 import { useCallback, useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { PostedReceiptLinks, type ReceiptRow, usePostedReceipt } from "./DepositPanel"
@@ -248,7 +250,6 @@ interface FolioDoc {
 export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => void }) {
   const { t } = useT()
   const loc = useLocale()
-  const modes = homeTenderModeNames(loc, loc.currency)
   const stay = d.stay!
   const { ensureUnlocked, status: pinStatus } = useCashierAuth()
   const [folios, setFolios] = useState<FolioRow[] | null>(null)
@@ -264,8 +265,11 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
     gst_rate: "0",
     is_alcohol: false,
   })
-  const [pay, setPay] = useState({ folio: "", mode: modes[0] ?? "", amount: "", reference: "" })
-  const payMode = modes.includes(pay.mode) ? pay.mode : modes[0] ?? ""
+  const [pay, setPay] = useState<{ folio: string; mode: string; currency: string; amount?: string; reference: string }>(
+    { folio: "", mode: "", currency: "", amount: "", reference: "" })
+  const payFolio = folios?.find((f) => f.name === pay.folio)
+  const payDue = payFolio ? Math.max(0, collectible(payFolio)) : 0
+  const tender = useTenderCurrency(d.room?.property ?? "", loc, pay, { balance: payDue, folio: pay.folio || undefined })
   // one key per Collect press: a retry after a lost response replays (#550)
   const { receipt, posted, prepare, preference } = usePostedReceipt(d.room?.property || null)
   const [payKey, setPayKey] = useState(newIdempotencyKey)
@@ -279,11 +283,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
         setFolios(rows)
         setGuest(g)
         const open = rows.find((r) => r.status === "Open" && r.folio_type === "Guest") ?? rows[0]
-        setPay((p) => {
-          const selected = rows.find((row) => row.name === p.folio) ?? open
-          const balance = selected ? collectible(selected) : 0
-          return { ...p, folio: selected?.name ?? "", amount: balance > 0 ? String(balance) : "" }
-        })
+        setPay((p) => ({ ...p, folio: (rows.find((row) => row.name === p.folio) ?? open)?.name ?? "", amount: undefined }))
       })
       .catch((e) => setError(serverError(e)))
   }, [stay.name])
@@ -507,11 +507,7 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
               {t("Folio")}
               <select
                 value={pay.folio}
-                onChange={(e) => {
-                  const selected = folios?.find((f) => f.name === e.target.value)
-                  const amount = selected ? collectible(selected) : 0
-                  setPay({ ...pay, folio: e.target.value, amount: amount > 0 ? String(amount) : "" })
-                }}
+                onChange={(e) => setPay({ ...pay, folio: e.target.value, amount: undefined })}
                 className={cn(inputCls, "mt-1")}
               >
                 {(folios ?? []).map((f) => (
@@ -525,22 +521,25 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
           <label className="block text-sm text-secondary-ink">
             {t("How")}
             <select
-              value={payMode}
-              onChange={(e) => setPay({ ...pay, mode: e.target.value })}
+              aria-label={t("Payment mode")}
+              value={tender.mode}
+              onChange={(e) => setPay({ ...pay, ...tender.choose(e.target.value) })}
               className={cn(inputCls, "mt-1")}
             >
-              {modes.map((m) => (
-                <option key={m} value={m}>
-                  {t(m)}
+              {tender.modes.map(({ mode }) => (
+                <option key={mode} value={mode}>
+                  {t(mode)}
                 </option>
               ))}
             </select>
+            <TenderCurrency {...tender} className={cn(inputCls, "mt-1")}
+              onChange={(currency) => setPay({ ...pay, ...tender.choose(tender.mode, currency) })} />
           </label>
           <label className="block text-sm text-secondary-ink">
             {t("Amount")}
             <input
               inputMode="decimal"
-              value={pay.amount}
+              value={tender.amount}
               onChange={(e) => setPay({ ...pay, amount: e.target.value })}
               className={cn(inputCls, "mt-1")}
             />
@@ -554,15 +553,16 @@ export function StayBilling({ d, onChanged }: { d: RoomDetail; onChanged: () => 
             />
           </label>
         </div>
-        {!modes.length && <NoPaymentMethods currency={loc.currency} />}
+        {!tender.modes.length && <NoPaymentMethods currency={loc.currency} />}
+        {tender.foreign && <SettlementPreview result={tender.result} amount={Number(tender.amount)} balance={payDue} decimals={tender.decimals} />}
         <Button
           className="min-h-11 px-4"
-          disabled={busy || !preference || !payMode || !pay.folio || !(Number(pay.amount) > 0)}
+          disabled={busy || !preference || !tender.ready || !pay.folio}
           onClick={() => {
             const pending = prepare()
             void act(async () => {
               await call("kamra.api.add_folio_payment", {
-                folio: pay.folio, mode: payMode, kind: "Payment", amount: Number(pay.amount),
+                folio: pay.folio, ...tender.args, kind: "Payment", amount: Number(tender.amount),
                 reference: pay.reference || undefined, idempotency_key: payKey,
               })
               await posted(pay.folio, payKey, pending)
